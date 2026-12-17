@@ -1,0 +1,131 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --navy-950: #071124;
+    --navy-900: #0b1830;
+    --navy-850: #0f203f;
+    --navy-800: #14284c;
+    --navy-700: #1e3766;
+    --gold-300: #f6dc8c;
+    --gold-400: #e8be59;
+    --gold-500: #d9a93e;
+    --gold-600: #b88725;
+    --ivory-100: #f4f1e8;
+    --ivory-300: #c7c4b8;
+    --ivory-400: #959bb0;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--navy-950);
+    color: var(--ivory-100);
+    font-family: "Noto Sans Devanagari", "Plus Jakarta Sans", system-ui, sans-serif;
+  }
+
+  body {
+    background-color: var(--navy-950);
+    color: var(--ivory-100);
+    letter-spacing: 0.01em;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: "Playfair Display", "Noto Sans Devanagari", Georgia, serif;
+    text-wrap: balance;
+  }
+
+  .font-mono-tabular {
+    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer utilities {
+  .pb-safe {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+}
+
+@keyframes splashLogoReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes splashFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes splashRingGlow {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+}
+
+@keyframes splashProgressScale {
+  0% {
+    transform: scaleX(0.06);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.splash-logo-reveal {
+  animation: splashLogoReveal 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.splash-ring-glow {
+  animation: splashRingGlow 1800ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
+}
+
+.splash-fade-up-1 {
+  animation: splashFadeUp 620ms cubic-bezier(0.16, 1, 0.3, 1) 240ms both;
+}
+
+.splash-fade-up-2 {
+  animation: splashFadeUp 620ms cubic-bezier(0.16, 1, 0.3, 1) 420ms both;
+}
+
+.splash-fade-up-3 {
+  animation: splashFadeUp 620ms cubic-bezier(0.16, 1, 0.3, 1) 580ms both;
+}
+
+.splash-progress-bar {
+  animation: splashProgressScale 2100ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

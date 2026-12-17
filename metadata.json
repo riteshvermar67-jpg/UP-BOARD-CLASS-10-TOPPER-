@@ -1,0 +1,8 @@
+{
+  "name": "UP BOARD CLASS 10 TOPPER",
+  "description": "Official UP Board Class 10 (Session 2026-27) study platform by MR. RITESH BABU (24x7 Support: 7458901336) featuring chapter-wise NCERT/UPMSP syllabus, notes, MCQs, board papers, mock tests, PDF library, and admin portal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

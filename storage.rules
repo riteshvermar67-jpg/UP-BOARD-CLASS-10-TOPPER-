@@ -1,0 +1,148 @@
+rules_version = '2';
+
+// Firebase Storage Security Rules — UP BOARD CLASS 10 TOPPER
+// Owner / Chief Admin: MR. RITESH BABU (riteshvermar67@gmail.com)
+// Firestore Database: ai-studio-upboardclass10to-dfae25e3-2567-4ab6-bdf0-c786386d230a
+//
+// Apply these rules in Firebase Console -> Storage -> Rules after enabling Firebase Storage.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny for all unmatched paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmailUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Strict Admin Check: Verified Firebase Custom Claim (admin: true or role: "admin"),
+    // Verified Owner Email, or Verified Firestore /admins/{uid} Registry
+    function isAdmin() {
+      return isVerifiedEmailUser() && (
+        request.auth.token.admin == true ||
+        request.auth.token.role == 'admin' ||
+        request.auth.token.email == 'riteshvermar67@gmail.com' ||
+        firestore.exists(
+          /databases/ai-studio-upboardclass10to-dfae25e3-2567-4ab6-bdf0-c786386d230a/documents/admins/$(request.auth.uid)
+        )
+      );
+    }
+
+    function isStudentDocActive(studentData) {
+      return !('accountStatus' in studentData) || studentData.accountStatus != 'inactive';
+    }
+
+    function isPremiumStudentData(studentData) {
+      return studentData.subscriptionStatus == 'active' && isStudentDocActive(studentData);
+    }
+
+    function isActiveStudent() {
+      return isSignedIn() &&
+        firestore.exists(
+          /databases/ai-studio-upboardclass10to-dfae25e3-2567-4ab6-bdf0-c786386d230a/documents/students/$(request.auth.uid)
+        ) &&
+        isStudentDocActive(
+          firestore.get(
+            /databases/ai-studio-upboardclass10to-dfae25e3-2567-4ab6-bdf0-c786386d230a/documents/students/$(request.auth.uid)
+          ).data
+        );
+    }
+
+    function hasActivePremium() {
+      return isSignedIn() &&
+        firestore.exists(
+          /databases/ai-studio-upboardclass10to-dfae25e3-2567-4ab6-bdf0-c786386d230a/documents/students/$(request.auth.uid)
+        ) &&
+        isPremiumStudentData(
+          firestore.get(
+            /databases/ai-studio-upboardclass10to-dfae25e3-2567-4ab6-bdf0-c786386d230a/documents/students/$(request.auth.uid)
+          ).data
+        );
+    }
+
+    function isValidPdfUpload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 25 * 1024 * 1024 &&
+        request.resource.contentType == 'application/pdf';
+    }
+
+    function isValidAvatarUpload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 2 * 1024 * 1024 &&
+        request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp'];
+    }
+
+    function isValidQrUpload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp'];
+    }
+
+    function isValidSubject(subject) {
+      return subject in ['hindi', 'english', 'maths', 'science', 'social_science', 'drawing'];
+    }
+
+    function isValidContentType(contentType) {
+      return contentType in [
+        'notes',
+        'pyq',
+        'book',
+        'model_paper',
+        'board_paper',
+        'syllabus',
+        'practice_sheet'
+      ];
+    }
+
+    // Free Study PDFs (Readable by students/visitors; Write/Delete strictly Admin-only)
+    match /pdfs/free/{contentType}/{subject}/{fileName} {
+      allow read: if isValidContentType(contentType) && isValidSubject(subject);
+      allow create, update: if isAdmin() &&
+        isValidContentType(contentType) &&
+        isValidSubject(subject) &&
+        fileName.matches('^[a-zA-Z0-9._\\-]{1,180}\\.pdf$') &&
+        isValidPdfUpload();
+      allow delete: if isAdmin();
+    }
+
+    // Premium Study PDFs (Readable ONLY by Active Premium Students or Admin; Write/Delete strictly Admin-only)
+    match /pdfs/premium/{contentType}/{subject}/{fileName} {
+      allow read: if isValidContentType(contentType) &&
+        isValidSubject(subject) &&
+        (isAdmin() || hasActivePremium());
+      allow create, update: if isAdmin() &&
+        isValidContentType(contentType) &&
+        isValidSubject(subject) &&
+        fileName.matches('^[a-zA-Z0-9._\\-]{1,180}\\.pdf$') &&
+        isValidPdfUpload();
+      allow delete: if isAdmin();
+    }
+
+    // Private Student Profile Avatars (Owner-only active-student write/delete; Owner or Admin read)
+    match /avatars/{uid}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if fileName.matches('^[a-zA-Z0-9._\\-]{1,120}\\.(jpg|jpeg|png|webp)$') &&
+        isValidAvatarUpload() &&
+        (isAdmin() || (request.auth.uid == uid && isActiveStudent()));
+      allow delete: if isSignedIn() && (isAdmin() || (request.auth.uid == uid && isActiveStudent()));
+    }
+
+    // Admin PhonePe UPI QR Code Image (Public checkout read; Write/Delete strictly Admin-only)
+    match /payment-qr/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin() &&
+        fileName.matches('^[a-zA-Z0-9._\\-]{1,180}\\.(jpg|jpeg|png|webp)$') &&
+        isValidQrUpload();
+      allow delete: if isAdmin();
+    }
+  }
+}

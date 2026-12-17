@@ -1,0 +1,1995 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator account registry for UP BOARD CLASS 10 TOPPER.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "ownerName", "createdAt"]
+    },
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Permanent student account profile and subscription metadata (PII isolated to owner and admin).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Gmail/email address, or empty string for Phone OTP students.",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "description": "E.164 Indian mobile number (+91XXXXXXXXXX) for Phone OTP students or optional contact number.",
+          "maxLength": 24
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Validated student profile photo URL (/api/avatars/... or https://...). Never stores raw base64 blobs.",
+          "maxLength": 300,
+          "pattern": "^(/api/avatars/[a-zA-Z0-9._\\-]+|https://[a-zA-Z0-9._\\-/=?&%:+~]+)$"
+        },
+        "className": {
+          "type": "string",
+          "description": "Student class label (e.g. Class 10).",
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student"]
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "inactive"],
+          "description": "Admin-controlled student account status (active or inactive). Students can never modify this field."
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": ["free", "active"]
+        },
+        "subscriptionExpiresAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "razorpayPaymentId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "completedChaptersCount": {
+          "type": "number"
+        },
+        "testAttemptsCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the student profile was first created."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the student's most recent login."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "email",
+        "phone",
+        "role",
+        "subscriptionStatus",
+        "completedChaptersCount",
+        "testAttemptsCount",
+        "createdAt",
+        "lastLoginAt",
+        "updatedAt"
+      ]
+    },
+    "StudentProgress": {
+      "title": "StudentProgress",
+      "description": "Per-chapter study completion record nested under a student.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[a-z][a-z0-9_]+$"
+        },
+        "chapterId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "completedNotes": {
+          "type": "boolean"
+        },
+        "completedBook": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "subjectId", "chapterId", "completedNotes", "completedBook", "updatedAt"]
+    },
+    "TestAttempt": {
+      "title": "TestAttempt",
+      "description": "Permanent practice or mock test score record nested under a student.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "testType": {
+          "type": "string",
+          "enum": ["chapter", "mock"]
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["all", "hindi", "english", "maths", "science", "social_science", "drawing"]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard", "mixed"]
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "scorePercent": {
+          "type": "number"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "testType",
+        "subjectId",
+        "totalQuestions",
+        "correctCount",
+        "scorePercent",
+        "durationSeconds",
+        "createdAt"
+      ]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Official UP Board Class 10 2026-27 subject metadata managed by Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[a-z][a-z0-9_]+$"
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "nameHi": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "nameEn": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "taglineHi": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "taglineEn": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "theoryMarks": {
+          "type": "number"
+        },
+        "internalMarks": {
+          "type": "number"
+        },
+        "bookTitleHi": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "bookTitleEn": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "examPatternHi": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "examPatternEn": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "session": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "totalChapters": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "nameHi",
+        "nameEn",
+        "taglineHi",
+        "taglineEn",
+        "theoryMarks",
+        "internalMarks",
+        "bookTitleHi",
+        "bookTitleEn",
+        "examPatternHi",
+        "examPatternEn",
+        "session",
+        "totalChapters",
+        "updatedAt"
+      ]
+    },
+    "Chapter": {
+      "title": "Chapter",
+      "description": "Official UP Board Class 10 2026-27 syllabus chapter managed by Admin.",
+      "type": "object",
+      "properties": {
+        "subjectId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[a-z][a-z0-9_]+$"
+        },
+        "unitHi": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "unitEn": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "chapterNumber": {
+          "type": "number"
+        },
+        "titleHi": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "titleEn": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "marksWeightage": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "syllabusNotesHi": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "syllabusNotesEn": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "subjectId",
+        "unitHi",
+        "unitEn",
+        "chapterNumber",
+        "titleHi",
+        "titleEn",
+        "marksWeightage",
+        "syllabusNotesHi",
+        "syllabusNotesEn",
+        "updatedAt"
+      ]
+    },
+    "StudyMaterial": {
+      "title": "StudyMaterial",
+      "description": "Admin-managed books, notes, Q&As, previous year board papers, and secure PDF references.",
+      "type": "object",
+      "properties": {
+        "subjectId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[a-z][a-z0-9_]+$"
+        },
+        "chapterId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "book",
+            "note",
+            "important_qa",
+            "very_short_answer",
+            "short_answer",
+            "long_answer",
+            "board_paper"
+          ]
+        },
+        "contentLabel": {
+          "type": "string",
+          "enum": ["verified", "practice"]
+        },
+        "titleHi": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "titleEn": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "contentHi": {
+          "type": "string",
+          "maxLength": 25000
+        },
+        "contentEn": {
+          "type": "string",
+          "maxLength": 25000
+        },
+        "answerHi": {
+          "type": "string",
+          "maxLength": 25000
+        },
+        "answerEn": {
+          "type": "string",
+          "maxLength": 25000
+        },
+        "examYear": {
+          "type": "number"
+        },
+        "pdfFilename": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "pdfOriginalName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "isPremium": {
+          "type": "boolean"
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "verifiedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "subjectId",
+        "category",
+        "contentLabel",
+        "titleHi",
+        "titleEn",
+        "contentHi",
+        "answerHi",
+        "isPremium",
+        "verifiedBy",
+        "updatedAt"
+      ]
+    },
+    "McqQuestion": {
+      "title": "McqQuestion",
+      "description": "Admin-managed OMR multiple choice question.",
+      "type": "object",
+      "properties": {
+        "subjectId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[a-z][a-z0-9_]+$"
+        },
+        "chapterId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "contentLabel": {
+          "type": "string",
+          "enum": ["verified", "practice"]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"]
+        },
+        "questionHi": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "questionEn": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "optionAHi": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "optionBHi": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "optionCHi": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "optionDHi": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "correctOption": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D"]
+        },
+        "explanationHi": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "isPremium": {
+          "type": "boolean"
+        },
+        "isMockEligible": {
+          "type": "boolean"
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "subjectId",
+        "contentLabel",
+        "questionHi",
+        "optionAHi",
+        "optionBHi",
+        "optionCHi",
+        "optionDHi",
+        "correctOption",
+        "isPremium",
+        "isMockEligible",
+        "updatedAt"
+      ]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Verified Razorpay UPI subscription payment record.",
+      "type": "object",
+      "properties": {
+        "studentUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "razorpayOrderId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "razorpayPaymentId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "planName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "amountPaise": {
+          "type": "number"
+        },
+        "upiApp": {
+          "type": "string",
+          "enum": ["phonepe", "google_pay", "paytm", "navi", "bhim", "other_upi"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["verified", "failed"]
+        },
+        "paymentDate": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "expiryDate": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "studentUid",
+        "razorpayOrderId",
+        "razorpayPaymentId",
+        "planName",
+        "amountPaise",
+        "upiApp",
+        "status",
+        "paymentDate",
+        "expiryDate"
+      ]
+    },
+    "PyqQuestion": {
+      "title": "PyqQuestion",
+      "description": "Previous Year Question (2016-2026) or labeled Practice Question managed strictly by Admin.",
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string",
+          "enum": ["hindi", "english", "maths", "science", "social_science", "drawing"]
+        },
+        "year": {
+          "type": "number"
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "chapterId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "questionNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "question": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "questionEn": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "questionType": {
+          "type": "string",
+          "enum": ["mcq", "very_short", "short", "long", "important"]
+        },
+        "marks": {
+          "type": "number"
+        },
+        "options": {
+          "type": "array",
+          "description": "Up to 4 MCQ options (empty array for subjective questions)."
+        },
+        "correctAnswer": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "answerEn": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "solutionSteps": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "explanation": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "explanationEn": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "answerVerified": {
+          "type": "boolean"
+        },
+        "isImportant": {
+          "type": "boolean"
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "isPremium": {
+          "type": "boolean"
+        },
+        "pdfFilename": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "pdfOriginalName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "storageProvider": {
+          "type": "string",
+          "enum": ["server", "firebase"]
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "storageUrl": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "repeatedYears": {
+          "type": "array",
+          "description": "Verified exam years (2016-2026, max 11) in which this question appeared."
+        },
+        "repeatCount": {
+          "type": "number",
+          "description": "Count of distinct verified exam years (1 to 11) in which this question appeared."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "subject",
+        "year",
+        "chapter",
+        "question",
+        "questionType",
+        "marks",
+        "options",
+        "correctAnswer",
+        "explanation",
+        "source",
+        "verified",
+        "published",
+        "isPremium",
+        "updatedAt"
+      ]
+    },
+    "StudentPyqBookmark": {
+      "title": "StudentPyqBookmark",
+      "description": "Student bookmark and practice completion record for a PYQ question.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pyqId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subject": {
+          "type": "string",
+          "enum": ["hindi", "english", "maths", "science", "social_science", "drawing"]
+        },
+        "year": {
+          "type": "number"
+        },
+        "bookmarked": {
+          "type": "boolean"
+        },
+        "practiced": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "pyqId", "subject", "year", "bookmarked", "practiced", "updatedAt"]
+    },
+    "StudyNote": {
+      "title": "StudyNote",
+      "description": "Structured chapter-wise study notes (Introduction, Definitions, Short/Long/Important Q&A, MCQs, Summary) managed strictly by Admin.",
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string",
+          "enum": ["hindi", "english", "maths", "science", "social_science", "drawing"]
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "chapterId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "introduction": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "englishExplanation": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "definitions": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "mathsSolutions": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "scienceFormulas": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "scienceDiagrams": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "diagramImageUrl": {
+          "type": "string",
+          "maxLength": 1500,
+          "pattern": "^https://.*$"
+        },
+        "shortAnswers": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "longAnswers": {
+          "type": "string",
+          "maxLength": 25000
+        },
+        "importantQuestions": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "mcqs": {
+          "type": "array",
+          "description": "Up to 30 structured MCQ items with question, options, correctAnswer, and explanation."
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "isPremium": {
+          "type": "boolean"
+        },
+        "pdfFilename": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "pdfOriginalName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "subject",
+        "chapter",
+        "title",
+        "introduction",
+        "definitions",
+        "shortAnswers",
+        "longAnswers",
+        "importantQuestions",
+        "mcqs",
+        "summary",
+        "source",
+        "verified",
+        "published",
+        "isPremium",
+        "updatedAt"
+      ]
+    },
+    "StudentNoteBookmark": {
+      "title": "StudentNoteBookmark",
+      "description": "Student bookmark record for a published chapter study note.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "noteId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subject": {
+          "type": "string",
+          "enum": ["hindi", "english", "maths", "science", "social_science", "drawing"]
+        },
+        "bookmarked": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "noteId", "subject", "bookmarked", "updatedAt"]
+    },
+    "OnlineTest": {
+      "title": "OnlineTest",
+      "description": "Published or draft online mock test metadata and sanitized questions (strictly excluding answer keys and explanations). Managed by Admin.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "subject": {
+          "type": "string",
+          "enum": ["all", "hindi", "english", "maths", "science", "social_science", "drawing"]
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "chapterId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "chapter_wise",
+            "subject_wise",
+            "full_syllabus",
+            "important_questions",
+            "previous_year_practice",
+            "model_paper"
+          ]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"]
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "totalMarks": {
+          "type": "number"
+        },
+        "questionCount": {
+          "type": "number"
+        },
+        "negativeMarking": {
+          "type": "boolean"
+        },
+        "negativeMarksPerWrong": {
+          "type": "number"
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "isPremium": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "subject",
+        "chapter",
+        "category",
+        "durationMinutes",
+        "totalMarks",
+        "questionCount",
+        "negativeMarking",
+        "negativeMarksPerWrong",
+        "source",
+        "verified",
+        "published",
+        "isPremium",
+        "updatedAt"
+      ]
+    },
+    "OnlineTestAnswerKey": {
+      "title": "OnlineTestAnswerKey",
+      "description": "Admin-only answer key and explanations for an online test. Strictly inaccessible to students prior to server-side submission.",
+      "type": "object",
+      "properties": {
+        "testId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "questionCount": {
+          "type": "number"
+        },
+        "questions": {
+          "type": "array",
+          "description": "Up to 150 MCQ items with correctOption and explanation (Admin-only)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["testId", "questionCount", "questions", "updatedAt"]
+    },
+    "StudentOnlineTestResult": {
+      "title": "StudentOnlineTestResult",
+      "description": "Server-graded online test result nested privately under a student profile.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "testId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "testTitle": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "subject": {
+          "type": "string",
+          "enum": ["all", "hindi", "english", "maths", "science", "social_science", "drawing"]
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "chapter_wise",
+            "subject_wise",
+            "full_syllabus",
+            "important_questions",
+            "previous_year_practice",
+            "model_paper"
+          ]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard", "mixed"]
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "totalMarks": {
+          "type": "number"
+        },
+        "obtainedMarks": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "wrongCount": {
+          "type": "number"
+        },
+        "unattemptedCount": {
+          "type": "number"
+        },
+        "negativeDeducted": {
+          "type": "number"
+        },
+        "percentage": {
+          "type": "number"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "testId",
+        "testTitle",
+        "subject",
+        "category",
+        "totalQuestions",
+        "totalMarks",
+        "obtainedMarks",
+        "correctCount",
+        "wrongCount",
+        "unattemptedCount",
+        "negativeDeducted",
+        "percentage",
+        "durationSeconds",
+        "createdAt"
+      ]
+    },
+    "CmsPdf": {
+      "title": "CmsPdf",
+      "description": "Admin-managed PDF documents (Notes, PYQ, Books, Model Papers, Board Papers, Syllabus) with subject/chapter/year taxonomy, SHA-256 duplicate tracking, and Free/Premium access control.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "subject": {
+          "type": "string",
+          "enum": ["hindi", "english", "maths", "science", "social_science", "drawing"]
+        },
+        "chapterId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "examYear": {
+          "type": "number"
+        },
+        "contentType": {
+          "type": "string",
+          "enum": ["notes", "pyq", "book", "model_paper", "board_paper", "syllabus", "practice_sheet"]
+        },
+        "storageProvider": {
+          "type": "string",
+          "enum": ["server", "firebase"]
+        },
+        "pdfFilename": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "pdfOriginalName": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "storageUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "fileSizeBytes": {
+          "type": "number"
+        },
+        "fileHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "isPremium": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "subject",
+        "chapter",
+        "contentType",
+        "storageProvider",
+        "pdfOriginalName",
+        "fileSizeBytes",
+        "fileHash",
+        "source",
+        "verified",
+        "published",
+        "isPremium",
+        "updatedAt"
+      ]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Admin-published announcements and board exam alerts sent to students (Admin-only write; students read published items matching audience).",
+      "type": "object",
+      "properties": {
+        "titleHi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "titleEn": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "messageHi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "messageEn": {
+          "type": "string",
+          "maxLength": 3000
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["info", "important", "exam_alert"]
+        },
+        "targetAudience": {
+          "type": "string",
+          "enum": ["all", "free", "premium"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["announcement", "new_chapter", "new_notes", "exam_reminder", "test_reminder"]
+        },
+        "actionTab": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "subjectId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "titleHi",
+        "titleEn",
+        "messageHi",
+        "messageEn",
+        "priority",
+        "targetAudience",
+        "published",
+        "createdBy",
+        "updatedAt"
+      ]
+    },
+    "StudentNotification": {
+      "title": "StudentNotification",
+      "description": "Private notification inbox item and read/delete receipt nested strictly under a student.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notifId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["announcement", "personal"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["announcement", "new_chapter", "new_notes", "exam_reminder", "test_reminder", "subscription_expiry"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["info", "important", "exam_alert"]
+        },
+        "titleHi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "titleEn": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "messageHi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "messageEn": {
+          "type": "string",
+          "maxLength": 3000
+        },
+        "actionTab": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "subjectId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "readAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "isDeleted": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "notifId",
+        "sourceType",
+        "category",
+        "priority",
+        "titleHi",
+        "titleEn",
+        "messageHi",
+        "messageEn",
+        "isRead",
+        "isDeleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentFcmToken": {
+      "title": "StudentFcmToken",
+      "description": "Firebase Cloud Messaging Web Push device registration token stored strictly under the owning student.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tokenId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "token": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 512
+        },
+        "platform": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "tokenId",
+        "token",
+        "platform",
+        "enabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentPlannerConfig": {
+      "title": "StudentPlannerConfig",
+      "description": "Private daily study targets, upcoming board exam countdown, and reminder preferences nested strictly under a student.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dailyTargetMinutes": {
+          "type": "number"
+        },
+        "dailyTargetTasks": {
+          "type": "number"
+        },
+        "examTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "examDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
+        },
+        "remindersEnabled": {
+          "type": "boolean"
+        },
+        "reminderTime": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^(|\\d{2}:\\d{2})$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "dailyTargetMinutes",
+        "dailyTargetTasks",
+        "examTitle",
+        "examDate",
+        "remindersEnabled",
+        "reminderTime",
+        "updatedAt"
+      ]
+    },
+    "StudentTimetableSlot": {
+      "title": "StudentTimetableSlot",
+      "description": "Private student study timetable slot across the 6 Class 10 subjects.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slotId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dayOfWeek": {
+          "type": "string",
+          "enum": ["daily", "mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+        },
+        "subject": {
+          "type": "string",
+          "enum": ["hindi", "english", "maths", "science", "social_science", "drawing"]
+        },
+        "startTime": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "endTime": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "focusTopic": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "reminderEnabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "slotId",
+        "dayOfWeek",
+        "subject",
+        "startTime",
+        "endTime",
+        "durationMinutes",
+        "focusTopic",
+        "reminderEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentPlannerTask": {
+      "title": "StudentPlannerTask",
+      "description": "Private student study task covering daily targets, chapter completion reminders, homework tracking, and revision schedules.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskType": {
+          "type": "string",
+          "enum": ["daily_target", "chapter_reminder", "homework", "revision"]
+        },
+        "subject": {
+          "type": "string",
+          "enum": ["hindi", "english", "maths", "science", "social_science", "drawing"]
+        },
+        "chapterId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "chapterTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "reminderTime": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^(|\\d{2}:\\d{2})$"
+        },
+        "plannedMinutes": {
+          "type": "number"
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "medium", "high"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "completed"]
+        },
+        "completedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "taskId",
+        "taskType",
+        "subject",
+        "chapterId",
+        "chapterTitle",
+        "title",
+        "notes",
+        "dueDate",
+        "reminderTime",
+        "plannedMinutes",
+        "priority",
+        "status",
+        "completedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AiDoubtSettings": {
+      "title": "AiDoubtSettings",
+      "description": "Global daily usage limits and AI Doubt Solver feature flags managed by Admin (strictly zero API keys).",
+      "type": "object",
+      "properties": {
+        "freeDailyLimit": {
+          "type": "number"
+        },
+        "premiumDailyLimit": {
+          "type": "number"
+        },
+        "aiEnabled": {
+          "type": "boolean"
+        },
+        "allowImageUpload": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "freeDailyLimit",
+        "premiumDailyLimit",
+        "aiEnabled",
+        "allowImageUpload",
+        "updatedAt"
+      ]
+    },
+    "StudentDoubtThread": {
+      "title": "StudentDoubtThread",
+      "description": "Private AI Doubt Solver conversation thread isolated strictly to the owning student.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "threadId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subject": {
+          "type": "string",
+          "enum": ["hindi", "english", "maths", "science", "social_science", "drawing"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "answerLanguage": {
+          "type": "string",
+          "enum": ["hi", "en", "bilingual"]
+        },
+        "messageCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "threadId",
+        "subject",
+        "title",
+        "answerLanguage",
+        "messageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentDoubtMessage": {
+      "title": "StudentDoubtMessage",
+      "description": "Private AI Doubt Solver turn message stored under a student's private thread.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "threadId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "messageId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sender": {
+          "type": "string",
+          "enum": ["student", "ai"]
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 30000
+        },
+        "hasImage": {
+          "type": "boolean"
+        },
+        "answerLanguage": {
+          "type": "string",
+          "enum": ["hi", "en", "bilingual"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "threadId",
+        "messageId",
+        "sender",
+        "content",
+        "hasImage",
+        "answerLanguage",
+        "createdAt"
+      ]
+    },
+    "PaymentSettings": {
+      "title": "PaymentSettings",
+      "description": "Admin-managed UPI ID, PhonePe payment number, QR Code image URL, and course price configuration (no secret keys).",
+      "type": "object",
+      "properties": {
+        "upiId": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^(|[a-zA-Z0-9._\\-]{2,}@[a-zA-Z0-9.\\-]{2,})$"
+        },
+        "phonePeNumber": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^(|\\+?[0-9]{10,15})$"
+        },
+        "payeeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "coursePriceInr": {
+          "type": "number"
+        },
+        "qrImageUrl": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "^(|/api/payment-qr/[a-zA-Z0-9._\\-]+|https://[a-zA-Z0-9._\\-/=?&%:+~]+)$"
+        },
+        "qrOriginalName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "manualUpiEnabled": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "upiId",
+        "phonePeNumber",
+        "payeeName",
+        "coursePriceInr",
+        "qrImageUrl",
+        "qrOriginalName",
+        "manualUpiEnabled",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "ManualUpiPayment": {
+      "title": "ManualUpiPayment",
+      "description": "Student-submitted UPI / UTR / Transaction ID awaiting Admin verification before granting paid access.",
+      "type": "object",
+      "properties": {
+        "submissionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "studentEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "studentPhone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "utrNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "amountInr": {
+          "type": "number"
+        },
+        "upiApp": {
+          "type": "string",
+          "enum": ["phonepe", "google_pay", "paytm", "navi", "bhim", "other_upi"]
+        },
+        "payerNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "screenshotUrl": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "^(|/api/payment-screenshots/[a-zA-Z0-9._\\-]+|https://[a-zA-Z0-9._\\-/=?&%:+~]+)$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "verifiedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "expiryDate": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "submissionId",
+        "studentUid",
+        "studentName",
+        "studentEmail",
+        "studentPhone",
+        "utrNumber",
+        "amountInr",
+        "upiApp",
+        "payerNote",
+        "screenshotUrl",
+        "status",
+        "adminNote",
+        "verifiedBy",
+        "expiryDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin accounts (owner M. RITESH BABU)."
+    },
+    "/students/{uid}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Permanent student profiles, progress totals, and subscription state."
+    },
+    "/students/{uid}/progress/{chapterId}": {
+      "schema": { "$ref": "#/entities/StudentProgress" },
+      "description": "Per-chapter progress for a student."
+    },
+    "/students/{uid}/testAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/TestAttempt" },
+      "description": "Permanent chapter practice and mock test score records for a student."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "All 6 official UP Board Class 10 2026-27 subjects with marks scheme and chapter counts."
+    },
+    "/chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/Chapter" },
+      "description": "Official UP Board 2026-27 chapters across all 6 subjects."
+    },
+    "/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/StudyMaterial" },
+      "description": "Admin-managed books, notes, Q&As, board papers, and PDF metadata."
+    },
+    "/mcqs/{mcqId}": {
+      "schema": { "$ref": "#/entities/McqQuestion" },
+      "description": "Admin-managed OMR multiple choice questions."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Verified ₹199 Razorpay UPI payment records."
+    },
+    "/pyqQuestions/{pyqId}": {
+      "schema": { "$ref": "#/entities/PyqQuestion" },
+      "description": "Previous Year Questions (2016-2026) with Admin-only write and published-only student read."
+    },
+    "/students/{uid}/pyqBookmarks/{pyqId}": {
+      "schema": { "$ref": "#/entities/StudentPyqBookmark" },
+      "description": "Per-student PYQ bookmarks and practiced status nested under student profile."
+    },
+    "/studyNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/StudyNote" },
+      "description": "Structured 7-section chapter-wise Notes & Study Material with Admin-only write and published-only student read."
+    },
+    "/students/{uid}/noteBookmarks/{noteId}": {
+      "schema": { "$ref": "#/entities/StudentNoteBookmark" },
+      "description": "Per-student saved Note bookmarks nested under student profile."
+    },
+    "/onlineTests/{testId}": {
+      "schema": { "$ref": "#/entities/OnlineTest" },
+      "description": "Online Test Series metadata (sanitized, without answers). Admin-only write; students read published only."
+    },
+    "/onlineTestAnswerKeys/{testId}": {
+      "schema": { "$ref": "#/entities/OnlineTestAnswerKey" },
+      "description": "Admin-only answer keys and explanations for online tests (zero student read/write access)."
+    },
+    "/students/{uid}/onlineTestResults/{resultId}": {
+      "schema": { "$ref": "#/entities/StudentOnlineTestResult" },
+      "description": "Private server-graded online test results isolated strictly to the owning student and Admin."
+    },
+    "/cmsPdfs/{pdfId}": {
+      "schema": { "$ref": "#/entities/CmsPdf" },
+      "description": "Admin-managed PDF metadata across subjects, chapters, years, and content types with Premium gating."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Admin announcements and board exam alerts sent to students with audience and published gating."
+    },
+    "/students/{uid}/plannerConfig/{configId}": {
+      "schema": { "$ref": "#/entities/StudentPlannerConfig" },
+      "description": "Private daily targets, exam countdown, and reminder preferences isolated strictly to the owning student."
+    },
+    "/students/{uid}/plannerTimetable/{slotId}": {
+      "schema": { "$ref": "#/entities/StudentTimetableSlot" },
+      "description": "Private custom study timetable slots across 6 subjects isolated strictly to the owning student."
+    },
+    "/students/{uid}/plannerTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/StudentPlannerTask" },
+      "description": "Private daily study targets, chapter completion reminders, homework, and revision schedule tasks isolated strictly to the owning student."
+    },
+    "/doubtSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/AiDoubtSettings" },
+      "description": "Admin-managed daily AI Doubt Solver usage limits and feature flags."
+    },
+    "/students/{uid}/doubtThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/StudentDoubtThread" },
+      "description": "Private AI Doubt Solver conversation threads isolated strictly to the owning student."
+    },
+    "/students/{uid}/doubtThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/StudentDoubtMessage" },
+      "description": "Private AI Doubt Solver messages under a student's thread."
+    },
+    "/students/{uid}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/StudentNotification" },
+      "description": "Private per-student notification inbox items and read/delete receipts."
+    },
+    "/students/{uid}/fcmTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/StudentFcmToken" },
+      "description": "Private per-student Firebase Cloud Messaging Web Push device tokens."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PaymentSettings" },
+      "description": "Admin-managed payment configuration document (/settings/payment) storing UPI ID, PhonePe number, QR URL, and ₹199 course price."
+    },
+    "/manualPayments/{submissionId}": {
+      "schema": { "$ref": "#/entities/ManualUpiPayment" },
+      "description": "Student-submitted UPI Transaction ID / UTR payment verifications with strict student-pending-create and Admin-only approval/rejection."
+    }
+  }
+}
