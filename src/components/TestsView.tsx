@@ -15,6 +15,7 @@ import {
   HelpCircle,
   History,
   Layers,
+  Lock,
   Play,
   RotateCcw,
   ShieldCheck,
@@ -459,6 +460,11 @@ export function TestsView({
         setPhase('running');
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } catch (err: any) {
+        if (err?.status === 401) {
+          onOpenAuth();
+        } else if (err?.status === 403) {
+          onOpenSubscription();
+        }
         setError(
           err?.message ||
             t(lang, 'ऑनलाइन टेस्ट शुरू करने में समस्या आई।', 'Could not start online test.')
@@ -467,7 +473,7 @@ export function TestsView({
         setLoading(false);
       }
     },
-    [mode, subjectId, chapterId, questionCount, difficulty, lang]
+    [mode, subjectId, chapterId, questionCount, difficulty, lang, onOpenAuth, onOpenSubscription]
   );
 
   const submitTest = useCallback(async () => {
@@ -547,6 +553,11 @@ export function TestsView({
 
       onTestCompleted();
     } catch (err: any) {
+      if (err?.status === 401) {
+        onOpenAuth();
+      } else if (err?.status === 403) {
+        onOpenSubscription();
+      }
       setError(
         err?.message ||
           t(lang, 'टेस्ट सबमिट करने में समस्या आई। कृपया पुनः प्रयास करें।', 'Failed to submit test. Please try again.')
@@ -554,7 +565,7 @@ export function TestsView({
     } finally {
       setSubmitting(false);
     }
-  }, [activeTestMeta, questions, submitting, answers, startTimeMs, lang, user, difficulty, onTestCompleted]);
+  }, [activeTestMeta, questions, submitting, answers, startTimeMs, lang, user, difficulty, onTestCompleted, onOpenAuth, onOpenSubscription]);
 
   submitTestRef.current = submitTest;
 
@@ -1415,6 +1426,37 @@ export function TestsView({
                     })}
                   </div>
 
+                  {(() => {
+                    const selIdx = keys.indexOf(item.selected as 'A' | 'B' | 'C' | 'D');
+                    const corIdx = keys.indexOf(item.correct_option as 'A' | 'B' | 'C' | 'D');
+                    const selText = selIdx >= 0 ? opts[selIdx] || '' : '';
+                    const corText = corIdx >= 0 ? opts[corIdx] || '' : '';
+                    return (
+                      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold">
+                        <span
+                          className={`rounded-lg border px-2.5 py-1 ${
+                            item.status === 'correct'
+                              ? 'border-emerald-500/60 bg-emerald-950/45 text-emerald-200'
+                              : item.status === 'wrong'
+                                ? 'border-rose-500/60 bg-rose-950/45 text-rose-200'
+                                : 'border-[#1E3766] bg-[#071124] text-[#C7C4B8]'
+                          }`}
+                        >
+                          {t(lang, 'आपका उत्तर:', 'Your Answer:')}{' '}
+                          {item.selected
+                            ? selText
+                              ? `${item.selected}. ${selText}`
+                              : item.selected
+                            : t(lang, 'छोड़ा गया', 'Skipped')}
+                        </span>
+                        <span className="rounded-lg border border-emerald-500/60 bg-emerald-950/45 px-2.5 py-1 text-emerald-200">
+                          {t(lang, 'सही उत्तर:', 'Correct Answer:')}{' '}
+                          {corText ? `${item.correct_option}. ${corText}` : item.correct_option}
+                        </span>
+                      </div>
+                    );
+                  })()}
+
                   {(item.explanation_hi || item.explanation_en) && (
                     <div className="mt-3 rounded-xl border border-[#1E3766] bg-[#071124] p-3.5 text-xs leading-6 text-[#D9D6CA]">
                       <span className="font-bold text-[#E8BE59]">
@@ -1854,23 +1896,46 @@ export function TestsView({
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => void launchOnlineTest()}
-              className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-6 py-3 text-sm font-bold text-[#071124] hover:bg-[#E8BE59] disabled:opacity-60 sm:w-auto"
-            >
-              <Play className="h-4 w-4" />
-              <span>
-                {loading
-                  ? t(lang, 'टेस्ट तैयार हो रहा है...', 'Preparing Online Test...')
-                  : t(
-                      lang,
-                      `ऑनलाइन टेस्ट शुरू करें (${questionCount === 'chapter_only' ? 'अध्याय MCQs' : `${questionCount} प्रश्न`} · 30 मिनट)`,
-                      `Start Online Test (${questionCount === 'chapter_only' ? 'Chapter MCQs' : `${questionCount} Qs`} · 30 Min)`
-                    )}
-              </span>
-            </button>
+            {(() => {
+              const isUnlocked = Boolean(
+                user && (user.role === 'admin' || user.subscription_status === 'active')
+              );
+              return (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    if (!user) {
+                      onOpenAuth();
+                    } else if (!isUnlocked) {
+                      onOpenSubscription();
+                    } else {
+                      void launchOnlineTest();
+                    }
+                  }}
+                  className={`flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-bold disabled:opacity-60 sm:w-auto ${
+                    isUnlocked
+                      ? 'bg-[#D9A93E] text-[#071124] hover:bg-[#E8BE59]'
+                      : 'border border-[#D9A93E]/60 bg-[#071124] text-[#F6DC8C] hover:bg-[#14284C]'
+                  }`}
+                >
+                  {isUnlocked ? <Play className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+                  <span>
+                    {loading
+                      ? t(lang, 'टेस्ट तैयार हो रहा है...', 'Preparing Online Test...')
+                      : !user
+                        ? t(lang, 'लॉगिन कर अनलॉक करें', 'Login to Unlock')
+                        : !isUnlocked
+                          ? t(lang, 'Buy Now ₹49 · मॉक टेस्ट अनलॉक करें', 'Buy Now ₹49 · Unlock Mock Test')
+                          : t(
+                              lang,
+                              `ऑनलाइन टेस्ट शुरू करें (${questionCount === 'chapter_only' ? 'अध्याय MCQs' : `${questionCount} प्रश्न`} · 30 मिनट)`,
+                              `Start Online Test (${questionCount === 'chapter_only' ? 'Chapter MCQs' : `${questionCount} Qs`} · 30 Min)`
+                            )}
+                  </span>
+                </button>
+              );
+            })()}
           </div>
 
           {/* Right Info / Exam Rules Panel */}

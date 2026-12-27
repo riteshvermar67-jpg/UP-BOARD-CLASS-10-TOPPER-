@@ -17,11 +17,21 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   static getDerivedStateFromError(error: Error): State {
-    let readable = error.message || 'अप्रत्याशित त्रुटि उत्पन्न हुई।';
+    let isEn = false;
+    try {
+      isEn = window.localStorage.getItem('topper_lang') === 'en';
+    } catch {
+      isEn = false;
+    }
+    let readable =
+      error.message ||
+      (isEn ? 'An unexpected error occurred.' : 'अप्रत्याशित त्रुटि उत्पन्न हुई।');
     try {
       const parsed = JSON.parse(error.message);
       if (parsed && parsed.operationType) {
-        readable = `डेटाबेस अनुमति या नेटवर्क त्रुटि (${parsed.operationType}: ${parsed.path || 'firestore'}) — कृपया पुनः लॉगिन या रिफ्रेश करें।`;
+        readable = isEn
+          ? `Database permission or network error (${parsed.operationType}: ${parsed.path || 'firestore'}) — please sign in again or refresh.`
+          : `डेटाबेस अनुमति या नेटवर्क त्रुटि (${parsed.operationType}: ${parsed.path || 'firestore'}) — कृपया पुनः लॉगिन या रिफ्रेश करें।`;
       }
     } catch {
       // plain error message
@@ -35,6 +45,12 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
+      let isEn = false;
+      try {
+        isEn = window.localStorage.getItem('topper_lang') === 'en';
+      } catch {
+        isEn = false;
+      }
       return (
         <div className="flex min-h-screen items-center justify-center bg-[#071124] px-4 text-[#F4F1E8]">
           <div className="max-w-md space-y-4 rounded-2xl border border-[#1E3766] bg-[#0B1830] p-6 text-center">
@@ -48,7 +64,7 @@ export class ErrorBoundary extends Component<Props, State> {
               onClick={() => window.location.reload()}
               className="min-h-[44px] rounded-xl bg-[#D9A93E] px-5 py-2.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
             >
-              पृष्ठ पुनः लोड करें (Reload App)
+              {isEn ? 'Reload App' : 'पृष्ठ पुनः लोड करें (Reload App)'}
             </button>
           </div>
         </div>

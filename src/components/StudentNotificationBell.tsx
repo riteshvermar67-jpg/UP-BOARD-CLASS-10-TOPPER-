@@ -365,7 +365,7 @@ export function StudentNotificationBell({
       case 'subject':
         return t(lang, 'विषय खोलें', 'Open Subject');
       case 'subscription':
-        return t(lang, '₹199 प्लान देखें', 'View Subscription');
+        return t(lang, '₹49 प्लान देखें', 'View Subscription');
       case 'planner':
         return t(lang, 'स्टडी प्लानर खोलें', 'Open Planner');
       default:

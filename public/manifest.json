@@ -1,14 +1,14 @@
 {
   "id": "/",
   "name": "UP BOARD CLASS 10 TOPPER",
-  "short_name": "Topper 10",
-  "description": "UP BOARD CLASS 10 TOPPER by M, RITESH BABU — YOUR SUCCESS, OUR MISSION. Official UPMSP Class 10 notes, 10-year PYQ, mock tests & PDF library.",
+  "short_name": "Topper Batch",
+  "description": "MR, RITESH BABU KA TOPPER BATCH — Official UP Board Class 10 notes, 5-year PYQ (2022–2026), mock tests & PDF library.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#071124",
-  "theme_color": "#071124",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FF6B00",
   "lang": "hi",
   "categories": ["education", "books"],
   "icons": [

@@ -640,7 +640,7 @@ export function StudentProfileSection({
                 }`}
               >
                 {user.subscription_status === 'active' || user.role === 'admin'
-                  ? t(lang, '₹199 प्रीमियम सक्रिय', 'Premium Active')
+                  ? t(lang, '₹49 प्रीमियम सक्रिय', 'Premium Active')
                   : t(lang, 'फ्री खाता', 'Free Plan')}
               </span>
             </div>
@@ -655,7 +655,7 @@ export function StudentProfileSection({
                 <span>
                   {user.subscription_status === 'active'
                     ? t(lang, 'सदस्यता विवरण देखें', 'View Subscription')
-                    : t(lang, '₹199 प्रीमियम अनलॉक करें', 'Upgrade ₹199 Plan')}
+                    : t(lang, '₹49 प्रीमियम अनलॉक करें', 'Upgrade ₹49 Plan')}
                 </span>
               </button>
 

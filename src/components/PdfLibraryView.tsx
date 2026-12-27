@@ -4,10 +4,10 @@ import {
   Calendar,
   Cloud,
   Crown,
-  Download,
   Eye,
   FileText,
   Filter,
+  Globe,
   HardDrive,
   Loader2,
   Lock,
@@ -26,7 +26,8 @@ import type {
   UserProfile,
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
-import { apiRequest, downloadPdfSecure, t } from '../lib/api.ts';
+import { apiRequest, isOfficialPublicPdfUrl, t } from '../lib/api.ts';
+import { pickPdfForLang } from '../lib/langText.ts';
 import { formatFileSize } from '../lib/firebaseStorage.ts';
 import { CMS_PDF_TYPE_OPTIONS } from './AdminPdfCmsManager.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
@@ -41,7 +42,7 @@ interface Props {
   onOpenAdmin: () => void;
 }
 
-const PDF_YEARS = [2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, 2016] as const;
+const PDF_YEARS = [2026, 2025, 2024, 2023, 2022] as const;
 
 function formatUploadDate(isoDate: string | undefined, lang: Language): string {
   if (!isoDate) return '—';
@@ -71,7 +72,6 @@ export function PdfLibraryView({
   const [chapters, setChapters] = useState<ChapterItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [actionError, setActionError] = useState('');
 
   const [selectedSubject, setSelectedSubject] = useState<SubjectId | 'all'>(initialSubject);
   const [selectedChapterId, setSelectedChapterId] = useState<string>('all');
@@ -80,7 +80,6 @@ export function PdfLibraryView({
   const [accessFilter, setAccessFilter] = useState<'all' | 'free' | 'premium'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const [downloadingId, setDownloadingId] = useState<number | null>(null);
   const [pdfModal, setPdfModal] = useState<{
     filename: string;
     externalUrl?: string | null;
@@ -156,8 +155,10 @@ export function PdfLibraryView({
         const subMeta = SUBJECT_MAP[item.subject];
         const haystack = [
           item.title,
+          item.title_en,
           item.description,
           item.chapter,
+          item.chapter_title_en,
           item.pdf_original_name,
           item.source,
           subMeta?.name_hi,
@@ -190,31 +191,6 @@ export function PdfLibraryView({
     setSearchQuery('');
   };
 
-  const handleDownload = async (item: CmsPdfItem) => {
-    if (item.locked) {
-      if (!user) onOpenAuth();
-      else onOpenSubscription();
-      return;
-    }
-    setActionError('');
-    setDownloadingId(item.id);
-    try {
-      await downloadPdfSecure({
-        filename: item.pdf_filename,
-        externalUrl: item.storage_provider === 'firebase' ? item.storage_url : null,
-        downloadName: item.pdf_original_name || `${item.title}.pdf`,
-      });
-    } catch (err: unknown) {
-      setActionError(
-        err instanceof Error && err.message
-          ? err.message
-          : t(lang, 'PDF डाउनलोड करने में त्रुटि हुई।', 'Failed to download PDF.')
-      );
-    } finally {
-      setDownloadingId(null);
-    }
-  };
-
   const getTypeLabel = (typeId: CmsPdfContentType) => {
     const found = CMS_PDF_TYPE_OPTIONS.find((opt) => opt.id === typeId);
     return found ? t(lang, found.hi, found.en) : typeId.replace('_', ' ');
@@ -240,7 +216,7 @@ export function PdfLibraryView({
           </p>
           <p className="mt-1 font-mono-tabular text-2xl font-bold text-emerald-300">{freeCount}</p>
           <p className="mt-1 text-[11px] text-[#C7C4B8]">
-            {t(lang, 'तुरंत प्रीव्यू व डाउनलोड', 'Instant preview & download')}
+            {t(lang, 'ऐप में तुरंत पढ़ें', 'Read instantly in app')}
           </p>
         </div>
 
@@ -250,7 +226,7 @@ export function PdfLibraryView({
           </p>
           <p className="mt-1 font-mono-tabular text-2xl font-bold text-[#F6DC8C]">{premiumCount}</p>
           <p className="mt-1 text-[11px] text-[#C7C4B8]">
-            {t(lang, '₹199 वार्षिक प्लान में शामिल', 'Included in ₹199 annual plan')}
+            {t(lang, '₹49 वार्षिक प्लान में शामिल', 'Included in ₹49 annual plan')}
           </p>
         </div>
 
@@ -377,7 +353,7 @@ export function PdfLibraryView({
             aria-label={t(lang, 'परीक्षा वर्ष', 'Filter by Year')}
             className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#071124] px-3 text-xs text-[#F4F1E8] focus:border-[#D9A93E] focus:outline-none"
           >
-            <option value="all">{t(lang, 'सभी वर्ष (2016–2026)', 'All Years (2016–2026)')}</option>
+            <option value="all">{t(lang, 'सभी वर्ष (2022–2026)', 'All Years (2022–2026)')}</option>
             {PDF_YEARS.map((y) => (
               <option key={y} value={String(y)}>
                 {y}
@@ -393,7 +369,7 @@ export function PdfLibraryView({
           >
             <option value="all">{t(lang, 'सभी (निःशुल्क + प्रीमियम)', 'All (Free + Premium)')}</option>
             <option value="free">{t(lang, 'केवल निःशुल्क PDF', 'Free PDFs Only')}</option>
-            <option value="premium">{t(lang, 'केवल प्रीमियम PDF (₹199)', 'Premium PDFs Only (₹199)')}</option>
+            <option value="premium">{t(lang, 'केवल प्रीमियम PDF (₹49)', 'Premium PDFs Only (₹49)')}</option>
           </select>
         </div>
 
@@ -424,12 +400,6 @@ export function PdfLibraryView({
         </div>
       )}
 
-      {actionError && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-950/40 p-4 text-xs text-rose-200">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-          <span>{actionError}</span>
-        </div>
-      )}
 
       {/* PDF Cards Grid */}
       {loading ? (
@@ -449,8 +419,8 @@ export function PdfLibraryView({
             {pdfs.length === 0
               ? t(
                   lang,
-                  'एडमिन द्वारा वास्तविक PDF नोट्स अपलोड और प्रकाशित होते ही वे यहाँ विषयवार और अध्यायवार प्रीव्यू व डाउनलोड के लिए उपलब्ध हो जाएँगे।',
-                  'As soon as the Admin uploads and publishes real PDF notes, they will appear here organized by subject and chapter for instant preview and download.'
+                  'एडमिन द्वारा वास्तविक PDF नोट्स अपलोड और प्रकाशित होते ही वे यहाँ विषयवार और अध्यायवार ऐप में पढ़ने के लिए उपलब्ध हो जाएँगे।',
+                  'As soon as the Admin uploads and publishes real PDF notes, they will appear here organized by subject and chapter for instant in-app reading.'
                 )
               : t(
                   lang,
@@ -485,7 +455,6 @@ export function PdfLibraryView({
           {filteredPdfs.map((item) => {
             const sub = SUBJECT_MAP[item.subject];
             const isLocked = Boolean(item.locked);
-            const isDownloading = downloadingId === item.id;
 
             return (
               <article
@@ -521,7 +490,7 @@ export function PdfLibraryView({
                     {item.is_premium === 1 ? (
                       <span className="inline-flex items-center gap-1 rounded-md bg-[#D9A93E]/15 px-2 py-0.5 font-semibold text-[#F6DC8C]">
                         <Crown className="h-3 w-3 text-[#D9A93E]" />
-                        {t(lang, '₹199 प्रीमियम', '₹199 Premium')}
+                        {t(lang, '₹49 प्रीमियम', '₹49 Premium')}
                       </span>
                     ) : (
                       <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
@@ -534,11 +503,12 @@ export function PdfLibraryView({
                   <div>
                     <h3 className="flex items-start gap-2 text-base font-bold text-[#F4F1E8] leading-snug">
                       <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#E8BE59]" />
-                      <span>{item.title}</span>
+                      <span>{pickPdfForLang(item, lang).title}</span>
                     </h3>
-                    {item.chapter && (
+                    {(lang === 'en' ? item.chapter_title_en || item.chapter : item.chapter) && (
                       <p className="mt-1 text-xs font-medium text-[#F6DC8C]/90">
-                        {t(lang, 'अध्याय:', 'Chapter:')} {item.chapter}
+                        {t(lang, 'अध्याय:', 'Chapter:')}{' '}
+                        {lang === 'en' ? item.chapter_title_en || item.chapter : item.chapter}
                       </p>
                     )}
                   </div>
@@ -564,10 +534,17 @@ export function PdfLibraryView({
                     </span>
                     <span className="inline-flex items-center gap-1 text-[#959BB0]">
                       {item.storage_provider === 'firebase' ? (
-                        <>
-                          <Cloud className="h-3.5 w-3.5 text-sky-300" />
-                          <span>Firebase Storage</span>
-                        </>
+                        isOfficialPublicPdfUrl(item.storage_url) ? (
+                          <>
+                            <Globe className="h-3.5 w-3.5 text-emerald-300" />
+                            <span>{t(lang, 'आधिकारिक स्रोत', 'Official Source')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Cloud className="h-3.5 w-3.5 text-sky-300" />
+                            <span>Firebase Storage</span>
+                          </>
+                        )
                       ) : (
                         <>
                           <HardDrive className="h-3.5 w-3.5 text-[#959BB0]" />
@@ -590,41 +567,27 @@ export function PdfLibraryView({
                       <span>
                         {!user
                           ? t(lang, 'प्रीमियम PDF हेतु लॉगिन करें', 'Login to Access Premium PDF')
-                          : t(lang, '₹199 प्रीमियम अनलॉक करें', 'Unlock ₹199 Premium')}
+                          : t(lang, 'Buy Now ₹49', 'Buy Now ₹49')}
                       </span>
                     </button>
                   ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPdfModal({
-                            filename: item.pdf_filename || '',
-                            externalUrl: item.storage_provider === 'firebase' ? item.storage_url : null,
-                            downloadName: item.pdf_original_name || `${item.title}.pdf`,
-                            title: item.chapter ? `${item.title} (${item.chapter})` : item.title,
-                          })
-                        }
-                        className="inline-flex min-h-[42px] flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border border-[#D9A93E]/50 bg-[#071124] px-4 py-2 text-xs font-semibold text-[#F6DC8C] transition-colors hover:bg-[#14284C]"
-                      >
-                        <Eye className="h-4 w-4 text-[#E8BE59]" />
-                        <span>{t(lang, 'PDF प्रीव्यू देखें', 'Preview PDF')}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={isDownloading}
-                        onClick={() => void handleDownload(item)}
-                        className="inline-flex min-h-[42px] flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-bold text-[#071124] transition-colors hover:bg-[#E8BE59] disabled:opacity-60"
-                      >
-                        {isDownloading ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Download className="h-4 w-4" />
-                        )}
-                        <span>{t(lang, 'डाउनलोड PDF', 'Download PDF')}</span>
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const picked = pickPdfForLang(item, lang);
+                        const chLabel = lang === 'en' ? item.chapter_title_en || item.chapter : item.chapter;
+                        setPdfModal({
+                          filename: picked.filename || '',
+                          externalUrl: picked.externalUrl,
+                          downloadName: picked.downloadName,
+                          title: chLabel ? `${picked.title} (${chLabel})` : picked.title,
+                        });
+                      }}
+                      className="inline-flex min-h-[42px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
+                    >
+                      <Eye className="h-4 w-4" />
+                      <span>{t(lang, 'PDF पढ़ें', 'Read PDF')}</span>
+                    </button>
                   )}
                 </div>
               </article>

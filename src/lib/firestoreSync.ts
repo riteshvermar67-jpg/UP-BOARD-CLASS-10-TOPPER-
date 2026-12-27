@@ -129,7 +129,7 @@ export async function ensureAdminDocInFirestore(fbUser: FirebaseUser): Promise<b
       await setDoc(ref, {
         uid: fbUser.uid,
         email: clamp(email, 160),
-        ownerName: clamp(fbUser.displayName || 'MR. RITESH BABU', 100, 'MR. RITESH BABU'),
+        ownerName: clamp(fbUser.displayName || 'MR, RITESH BABU', 100, 'MR, RITESH BABU'),
         createdAt: serverTimestamp(),
       });
     }
@@ -616,7 +616,7 @@ export async function syncMaterialToFirestore(
     answerEn: clamp(payload.answerEn || payload.answerHi || '', 25000),
     isPremium: Boolean(payload.isPremium),
     published: payload.published !== false,
-    verifiedBy: clamp(payload.verifiedBy || 'MR. RITESH BABU', 120, 'MR. RITESH BABU'),
+    verifiedBy: clamp(payload.verifiedBy || 'MR, RITESH BABU', 120, 'MR, RITESH BABU'),
     updatedAt: serverTimestamp(),
   };
 
@@ -806,7 +806,7 @@ export async function syncPyqToFirestore(
     isPremium: boolean;
     pdfFilename?: string | null;
     pdfOriginalName?: string | null;
-    storageProvider?: 'server' | 'firebase';
+    storageProvider?: 'server' | 'firebase' | 'supabase';
     storagePath?: string | null;
     storageUrl?: string | null;
     repeatedYears?: number[];
@@ -1478,7 +1478,7 @@ export async function syncCmsPdfToFirestore(
     chapter?: string;
     examYear?: number | null;
     contentType: CmsPdfContentType;
-    storageProvider: 'server' | 'firebase';
+    storageProvider: 'server' | 'firebase' | 'supabase';
     pdfFilename?: string | null;
     pdfOriginalName: string;
     storagePath?: string | null;
@@ -1502,7 +1502,7 @@ export async function syncCmsPdfToFirestore(
       contentType: payload.contentType,
       storageProvider: payload.storageProvider,
       pdfOriginalName: clamp(payload.pdfOriginalName, 250, 'document.pdf'),
-      fileSizeBytes: Math.max(0, Math.min(26214400, Math.round(Number(payload.fileSizeBytes) || 0))),
+      fileSizeBytes: Math.max(0, Math.min(262144000, Math.round(Number(payload.fileSizeBytes) || 0))),
       fileHash: clamp(payload.fileHash, 128),
       source: clamp(payload.source, 300),
       verified: Boolean(payload.verified),
@@ -1562,7 +1562,7 @@ export async function syncAnnouncementToFirestore(
       targetAudience: payload.targetAudience,
       category: payload.category || 'announcement',
       published: Boolean(payload.published),
-      createdBy: clamp(payload.createdBy || 'MR. RITESH BABU', 100, 'MR. RITESH BABU'),
+      createdBy: clamp(payload.createdBy || 'MR, RITESH BABU', 100, 'MR, RITESH BABU'),
       updatedAt: serverTimestamp(),
     };
     if (payload.actionTab) {
@@ -2178,11 +2178,11 @@ export async function savePaymentSettingsToFirestore(settings: PaymentSettings):
   const safeUpiId = /^[a-zA-Z0-9._\-]{2,}@[a-zA-Z0-9.\-]{2,}$/.test(rawUpiId) ? rawUpiId : '';
   const rawPhone = String(settings.phonepe_number || '').replace(/[\s\-()]/g, '').trim().slice(0, 24);
   const safePhone = /^\+?[0-9]{10,15}$/.test(rawPhone) ? rawPhone : '';
-  const safePrice = Math.max(1, Math.min(100000, Math.round(Number(settings.course_price_inr) || 199)));
-  const safePayee = clamp(settings.payee_name, 120, 'MR. RITESH BABU');
+  const safePrice = Math.max(1, Math.min(100000, Math.round(Number(settings.course_price_inr) || 49)));
+  const safePayee = clamp(settings.payee_name, 120, 'MR, RITESH BABU');
   const safeQrUrl = normalizeQrUrlForFirestore(settings.qr_image_url);
   const safeQrName = clamp(settings.qr_original_name, 200);
-  const safeUpdatedBy = clamp(settings.updated_by, 120, 'MR. RITESH BABU');
+  const safeUpdatedBy = clamp(settings.updated_by, 120, 'MR, RITESH BABU');
 
   try {
     await setDoc(doc(db, 'settings', 'payment'), {
@@ -2211,12 +2211,12 @@ export async function loadPaymentSettingsFromFirestore(): Promise<PaymentSetting
     return {
       upi_id: typeof raw.upiId === 'string' ? raw.upiId : '',
       phonepe_number: typeof raw.phonePeNumber === 'string' ? raw.phonePeNumber : '',
-      payee_name: typeof raw.payeeName === 'string' && raw.payeeName ? raw.payeeName : 'MR. RITESH BABU',
-      course_price_inr: Math.max(1, Math.min(100000, Number(raw.coursePriceInr) || 199)),
+      payee_name: typeof raw.payeeName === 'string' && raw.payeeName ? raw.payeeName : 'MR, RITESH BABU',
+      course_price_inr: Math.max(1, Math.min(100000, Number(raw.coursePriceInr) || 49)),
       qr_image_url: typeof raw.qrImageUrl === 'string' ? raw.qrImageUrl : '',
       qr_original_name: typeof raw.qrOriginalName === 'string' ? raw.qrOriginalName : '',
       manual_upi_enabled: raw.manualUpiEnabled !== false,
-      updated_by: typeof raw.updatedBy === 'string' ? raw.updatedBy : 'MR. RITESH BABU',
+      updated_by: typeof raw.updatedBy === 'string' ? raw.updatedBy : 'MR, RITESH BABU',
       updatedAt: firestoreTimestampToIso(raw.updatedAt) || new Date().toISOString(),
       updated_at: firestoreTimestampToIso(raw.updatedAt) || new Date().toISOString(),
     } as PaymentSettings;
@@ -2268,7 +2268,7 @@ export async function syncManualUpiSubmissionToFirestore(
         studentEmail: clamp(submission.student_email, 160),
         studentPhone: clamp(submission.student_phone, 24),
         utrNumber: safeUtr,
-        amountInr: Math.max(1, Math.min(100000, Math.round(Number(submission.amount_inr) || 199))),
+        amountInr: Math.max(1, Math.min(100000, Math.round(Number(submission.amount_inr) || 49))),
         upiApp: safeApp,
         payerNote: clamp(submission.payer_note, 300),
         screenshotUrl: safeScreenshotUrl,
@@ -2300,7 +2300,7 @@ export async function verifyManualUpiSubmissionInFirestore(params: {
   const safeUid = clamp(params.studentFirebaseUid || submission.student_uid || `local_${submission.student_id}`, 128);
   const safeStatus = action === 'approve' ? 'approved' : 'rejected';
   const safeAdminNote = clamp(params.adminNote ?? submission.admin_note, 300);
-  const safeVerifiedBy = clamp(params.verifiedBy || submission.verified_by || 'MR. RITESH BABU', 120, 'MR. RITESH BABU');
+  const safeVerifiedBy = clamp(params.verifiedBy || submission.verified_by || 'MR, RITESH BABU', 120, 'MR, RITESH BABU');
   const safeExpiry = action === 'approve' ? clamp(params.expiryDate || submission.expiry_date || '', 64) : '';
   const safeApp: UpiAppId = VALID_PAYMENT_UPI_APPS.has(submission.upi_app)
     ? submission.upi_app
@@ -2329,7 +2329,7 @@ export async function verifyManualUpiSubmissionInFirestore(params: {
         studentEmail: clamp(submission.student_email, 160),
         studentPhone: clamp(submission.student_phone, 24),
         utrNumber: safeUtr,
-        amountInr: Math.max(1, Math.min(100000, Math.round(Number(submission.amount_inr) || 199))),
+        amountInr: Math.max(1, Math.min(100000, Math.round(Number(submission.amount_inr) || 49))),
         upiApp: safeApp,
         payerNote: clamp(submission.payer_note, 300),
         screenshotUrl: safeScreenshotUrl,
@@ -2350,7 +2350,7 @@ export async function verifyManualUpiSubmissionInFirestore(params: {
         razorpayOrderId: submissionId,
         razorpayPaymentId: `UTR_${safeUtr}`.slice(0, 120),
         planName: 'Premium Student Plan',
-        amountPaise: Math.max(100, Math.min(1000000, Math.round((Number(submission.amount_inr) || 199) * 100))),
+        amountPaise: Math.max(100, Math.min(1000000, Math.round((Number(submission.amount_inr) || 49) * 100))),
         upiApp: safeApp,
         status: 'verified',
         paymentDate: new Date().toISOString(),

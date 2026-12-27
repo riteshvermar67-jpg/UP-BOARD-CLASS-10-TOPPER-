@@ -660,7 +660,7 @@ export function AiDoubtSolverView({
                 onClick={onOpenSubscription}
                 className="shrink-0 rounded-lg bg-[#D9A93E] px-3 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
               >
-                {t(lang, '₹199 प्रीमियम से अधिक सीमा पाएँ', 'Upgrade ₹199 for Higher Limit')}
+                {t(lang, '₹49 प्रीमियम से अधिक सीमा पाएँ', 'Upgrade ₹49 for Higher Limit')}
               </button>
             )}
           </div>

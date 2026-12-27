@@ -5,7 +5,13 @@ import {
   GoogleAuthProvider,
   setPersistence,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseAppletConfig from '../firebase-applet-config.json';
 
@@ -65,9 +71,23 @@ export const FIRESTORE_DATABASE_ID = resolvedFirestoreDbId || '(default)';
 export const FIREBASE_STORAGE_BUCKET = resolvedFirebaseConfig.storageBucket || '';
 
 export const app = getApps().length > 0 ? getApp() : initializeApp(resolvedFirebaseConfig);
-export const db = resolvedFirestoreDbId
-  ? getFirestore(app, resolvedFirestoreDbId)
-  : getFirestore(app);
+function createFirestoreInstance(): Firestore {
+  const settings = {
+    experimentalForceLongPolling: true,
+    ignoreUndefinedProperties: true,
+  };
+  try {
+    return resolvedFirestoreDbId
+      ? initializeFirestore(app, settings, resolvedFirestoreDbId)
+      : initializeFirestore(app, settings);
+  } catch {
+    return resolvedFirestoreDbId
+      ? getFirestore(app, resolvedFirestoreDbId)
+      : getFirestore(app);
+  }
+}
+
+export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 auth.useDeviceLanguage();
 void setPersistence(auth, browserLocalPersistence).catch(() => {
@@ -172,21 +192,62 @@ export async function getFirebaseAuthRoleClaims(forceRefresh = false): Promise<F
 }
 
 let connectionTested = false;
+let connectionTestInFlight: Promise<boolean> | null = null;
+let onlineRetryAttached = false;
+
+function scheduleConnectionRetryOnOnline(): void {
+  if (onlineRetryAttached || typeof window === 'undefined') return;
+  onlineRetryAttached = true;
+  window.addEventListener('online', () => {
+    if (!connectionTested) {
+      void testConnection();
+    }
+  });
+}
 
 export async function testConnection(): Promise<boolean> {
   if (connectionTested) return true;
-  connectionTested = true;
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-      return false;
-    }
-    // Missing document or permission response still confirms live server reachability
-    return true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    scheduleConnectionRetryOnOnline();
+    return false;
   }
+  if (connectionTestInFlight) return connectionTestInFlight;
+
+  connectionTestInFlight = (async () => {
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+      connectionTested = true;
+      return true;
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code || '').toLowerCase()
+          : '';
+      const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+
+      if (
+        code === 'unavailable' ||
+        code === 'deadline-exceeded' ||
+        message.includes('the client is offline') ||
+        message.includes('could not reach cloud firestore')
+      ) {
+        console.warn(
+          '[Firebase] Cloud Firestore is temporarily unreachable; operating in offline mode until connectivity returns.'
+        );
+        scheduleConnectionRetryOnOnline();
+        return false;
+      }
+
+      // Missing document (not-found) or permission-denied still confirms live server reachability
+      connectionTested = true;
+      return true;
+    } finally {
+      connectionTestInFlight = null;
+    }
+  })();
+
+  return connectionTestInFlight;
 }
 
+scheduleConnectionRetryOnOnline();
 void testConnection();

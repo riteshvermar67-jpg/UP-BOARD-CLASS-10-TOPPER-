@@ -1,0 +1,454 @@
+-- UP BOARD CLASS 10 TOPPER — MR, RITESH BABU
+-- Supabase PostgreSQL Schema & RLS (Complete, idempotent)
+
+create extension if not exists pgcrypto;
+
+-- 1. UTILITY TRIGGER: updated_at
+create or replace function public.handle_updated_at()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+-- 2. TABLES
+create table if not exists public.admins (
+  id uuid primary key default gen_random_uuid(),
+  auth_user_id uuid not null unique references auth.users(id) on delete cascade,
+  full_name text not null check (char_length(full_name) between 1 and 100),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.students (
+  id uuid primary key default gen_random_uuid(),
+  auth_user_id uuid unique references auth.users(id) on delete cascade,
+  local_user_id bigint unique,
+  firebase_uid text unique,
+  full_name text not null default 'Student' check (char_length(full_name) between 1 and 100),
+  email text not null default '' check (char_length(email) <= 160),
+  phone text not null default '' check (char_length(phone) <= 24),
+  class_name text not null default 'Class 10' check (char_length(class_name) <= 40),
+  account_status text not null default 'active' check (account_status in ('active', 'inactive')),
+  subscription_status text not null default 'free' check (subscription_status in ('free', 'active')),
+  payment_request_status text not null default 'free' check (payment_request_status in ('free', 'pending', 'active', 'rejected')),
+  subscription_expires_at timestamptz,
+  rejection_reason text not null default '',
+  subscription_status_12 text not null default 'free' check (subscription_status_12 in ('free', 'active')),
+  payment_request_status_12 text not null default 'free' check (payment_request_status_12 in ('free', 'pending', 'active', 'rejected')),
+  subscription_expires_at_12 timestamptz,
+  rejection_reason_12 text not null default '',
+  payment_screenshot_url text not null default '',
+  payment_date timestamptz,
+  last_login_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- Safe idempotent column additions for existing deployments
+alter table public.students alter column auth_user_id drop not null;
+alter table public.students add column if not exists local_user_id bigint unique;
+alter table public.students add column if not exists payment_request_status text not null default 'free';
+alter table public.students add column if not exists rejection_reason text not null default '';
+alter table public.students add column if not exists subscription_status_12 text not null default 'free';
+alter table public.students add column if not exists payment_request_status_12 text not null default 'free';
+alter table public.students add column if not exists subscription_expires_at_12 timestamptz;
+alter table public.students add column if not exists rejection_reason_12 text not null default '';
+alter table public.students add column if not exists payment_screenshot_url text not null default '';
+alter table public.students add column if not exists payment_date timestamptz;
+alter table public.students add column if not exists last_login_at timestamptz not null default now();
+create index if not exists idx_students_phone on public.students (phone);
+create index if not exists idx_students_class_status on public.students (class_name, subscription_status, payment_request_status);
+
+create table if not exists public.subjects (
+  id text primary key check (id ~ '^[a-z][a-z0-9_]{1,39}$'),
+  code text not null check (char_length(code) between 1 and 12),
+  name_hi text not null,
+  name_en text not null,
+  tagline_hi text not null default '',
+  tagline_en text not null default '',
+  theory_marks integer not null default 70 check (theory_marks between 0 and 100),
+  internal_marks integer not null default 30 check (internal_marks between 0 and 100),
+  book_title_hi text not null default '',
+  book_title_en text not null default '',
+  exam_pattern_hi text not null default '',
+  exam_pattern_en text not null default '',
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.chapters (
+  id bigint primary key,
+  subject_id text not null references public.subjects(id) on delete cascade,
+  unit_hi text not null default '',
+  unit_en text not null default '',
+  chapter_number integer not null check (chapter_number > 0),
+  title_hi text not null,
+  title_en text not null default '',
+  marks_weightage text not null default '',
+  is_official_2026_27 boolean not null default true,
+  syllabus_notes_hi text not null default '',
+  syllabus_notes_en text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.books (
+  id bigint generated by default as identity primary key,
+  subject_id text not null references public.subjects(id) on delete cascade,
+  chapter_id bigint references public.chapters(id) on delete set null,
+  title text not null,
+  description text not null default '',
+  chapter_label text not null default '',
+  content_type text not null default 'book'
+    check (content_type in ('book', 'syllabus', 'model_paper', 'board_paper', 'pyq', 'notes', 'practice_sheet')),
+  exam_year integer check (exam_year is null or exam_year between 2010 and 2035),
+  official_url text not null default '' check (official_url = '' or official_url ~ '^https://'),
+  source text not null default '',
+  is_premium boolean not null default false,
+  published boolean not null default true,
+  verified boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.questions (
+  id bigint generated by default as identity primary key,
+  external_key text unique,
+  subject_id text not null references public.subjects(id) on delete cascade,
+  chapter_id bigint references public.chapters(id) on delete set null,
+  question_type text not null
+    check (question_type in ('mcq', 'note', 'important_qa', 'very_short_answer', 'short_answer', 'long_answer')),
+  content_label text not null default 'verified' check (content_label in ('verified', 'practice')),
+  difficulty text not null default 'medium' check (difficulty in ('easy', 'medium', 'hard')),
+  question_hi text not null,
+  question_en text not null default '',
+  option_a_hi text,
+  option_b_hi text,
+  option_c_hi text,
+  option_d_hi text,
+  option_a_en text,
+  option_b_en text,
+  option_c_en text,
+  option_d_en text,
+  is_premium boolean not null default false,
+  is_mock_eligible boolean not null default false,
+  published boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.answers (
+  id bigint generated by default as identity primary key,
+  question_id bigint not null unique references public.questions(id) on delete cascade,
+  correct_option text check (correct_option is null or correct_option in ('A', 'B', 'C', 'D')),
+  answer_hi text not null default '',
+  answer_en text not null default '',
+  explanation_hi text not null default '',
+  explanation_en text not null default '',
+  is_premium boolean not null default false,
+  published boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.previous_year_questions (
+  id bigint generated by default as identity primary key,
+  subject_id text not null references public.subjects(id) on delete cascade,
+  chapter_id bigint references public.chapters(id) on delete set null,
+  exam_year integer not null check (exam_year between 2010 and 2035),
+  question_type text not null default 'short'
+    check (question_type in ('mcq', 'very_short', 'short', 'long', 'important')),
+  question_hi text not null,
+  question_en text not null default '',
+  answer_hi text not null default '',
+  answer_en text not null default '',
+  official_pdf_url text check (official_pdf_url is null or official_pdf_url ~ '^https://'),
+  source text not null default '',
+  verified boolean not null default false,
+  is_premium boolean not null default false,
+  published boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.payments (
+  id uuid primary key default gen_random_uuid(),
+  student_auth_user_id uuid not null references auth.users(id) on delete cascade,
+  plan_name text not null default 'Annual Premium (365 days)',
+  amount_inr integer not null default 199 check (amount_inr > 0),
+  payment_method text not null default 'manual_upi' check (payment_method in ('manual_upi', 'razorpay', 'admin_grant')),
+  utr_or_payment_ref text not null check (char_length(utr_or_payment_ref) between 4 and 120),
+  status text not null default 'pending' check (status in ('pending', 'verified', 'rejected')),
+  admin_note text not null default '',
+  verified_by uuid references auth.users(id) on delete set null,
+  expires_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- Ensure chapter_id exists on pre-existing tables before creating indexes
+alter table public.books add column if not exists chapter_id bigint references public.chapters(id) on delete set null;
+alter table public.questions add column if not exists chapter_id bigint references public.chapters(id) on delete set null;
+alter table public.previous_year_questions add column if not exists chapter_id bigint references public.chapters(id) on delete set null;
+
+-- 3. INDEXES
+create index if not exists idx_chapters_subject_id on public.chapters(subject_id);
+create index if not exists idx_books_subject_id on public.books(subject_id);
+create index if not exists idx_books_chapter_id on public.books(chapter_id);
+create index if not exists idx_questions_subject_chapter on public.questions(subject_id, chapter_id);
+create index if not exists idx_questions_type on public.questions(question_type);
+create index if not exists idx_answers_question_id on public.answers(question_id);
+create index if not exists idx_pyq_subject_year on public.previous_year_questions(subject_id, exam_year);
+create index if not exists idx_payments_student on public.payments(student_auth_user_id);
+
+-- 4. UPDATED_AT TRIGGERS
+do $$
+declare
+  t text;
+begin
+  foreach t in array array[
+    'admins', 'students', 'subjects', 'chapters', 'books',
+    'questions', 'answers', 'previous_year_questions', 'payments'
+  ] loop
+    execute format('drop trigger if exists trg_%I_updated_at on public.%I', t, t);
+    execute format(
+      'create trigger trg_%I_updated_at before update on public.%I for each row execute function public.handle_updated_at()',
+      t, t
+    );
+  end loop;
+end $$;
+
+-- 5. SECURITY DEFINER HELPERS
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.admins a
+    where a.auth_user_id = auth.uid() and a.is_active = true
+  );
+$$;
+
+create or replace function public.is_active_premium()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.students s
+    where s.auth_user_id = auth.uid()
+      and s.account_status = 'active'
+      and s.subscription_status = 'active'
+      and (s.subscription_expires_at is null or s.subscription_expires_at > now())
+  );
+$$;
+
+create or replace function public.guard_student_protected_fields()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.role() = 'service_role' or public.is_admin() then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    new.account_status := 'active';
+    new.subscription_status := 'free';
+    new.payment_request_status := 'free';
+    new.subscription_expires_at := null;
+    new.rejection_reason := '';
+    new.subscription_status_12 := 'free';
+    new.payment_request_status_12 := 'free';
+    new.subscription_expires_at_12 := null;
+    new.rejection_reason_12 := '';
+  elsif tg_op = 'UPDATE' then
+    new.auth_user_id := old.auth_user_id;
+    new.local_user_id := old.local_user_id;
+    new.account_status := old.account_status;
+    new.subscription_status := old.subscription_status;
+    new.payment_request_status := old.payment_request_status;
+    new.subscription_expires_at := old.subscription_expires_at;
+    new.rejection_reason := old.rejection_reason;
+    new.subscription_status_12 := old.subscription_status_12;
+    new.payment_request_status_12 := old.payment_request_status_12;
+    new.subscription_expires_at_12 := old.subscription_expires_at_12;
+    new.rejection_reason_12 := old.rejection_reason_12;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_guard_student_fields on public.students;
+create trigger trg_guard_student_fields
+  before insert or update on public.students
+  for each row execute function public.guard_student_protected_fields();
+
+-- 6. RLS ON CORE 9 TABLES
+alter table public.admins enable row level security;
+alter table public.students enable row level security;
+alter table public.subjects enable row level security;
+alter table public.chapters enable row level security;
+alter table public.books enable row level security;
+alter table public.questions enable row level security;
+alter table public.answers enable row level security;
+alter table public.previous_year_questions enable row level security;
+alter table public.payments enable row level security;
+
+drop policy if exists admins_select on public.admins;
+create policy admins_select on public.admins for select using (auth.uid() = auth_user_id or public.is_admin());
+drop policy if exists admins_admin_all on public.admins;
+create policy admins_admin_all on public.admins for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists students_select on public.students;
+create policy students_select on public.students for select using (auth.uid() = auth_user_id or public.is_admin());
+drop policy if exists students_insert on public.students;
+create policy students_insert on public.students for insert with check (auth.uid() = auth_user_id or public.is_admin());
+drop policy if exists students_update on public.students;
+create policy students_update on public.students for update using (auth.uid() = auth_user_id or public.is_admin()) with check (auth.uid() = auth_user_id or public.is_admin());
+drop policy if exists students_delete on public.students;
+create policy students_delete on public.students for delete using (public.is_admin());
+
+drop policy if exists subjects_select on public.subjects;
+create policy subjects_select on public.subjects for select using (true);
+drop policy if exists subjects_admin_all on public.subjects;
+create policy subjects_admin_all on public.subjects for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists chapters_select on public.chapters;
+create policy chapters_select on public.chapters for select using (true);
+drop policy if exists chapters_admin_all on public.chapters;
+create policy chapters_admin_all on public.chapters for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists books_select on public.books;
+create policy books_select on public.books for select using (public.is_admin() or (published = true and (is_premium = false or public.is_active_premium())));
+drop policy if exists books_admin_all on public.books;
+create policy books_admin_all on public.books for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists questions_select on public.questions;
+create policy questions_select on public.questions for select using (public.is_admin() or (published = true and (is_premium = false or public.is_active_premium())));
+drop policy if exists questions_admin_all on public.questions;
+create policy questions_admin_all on public.questions for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists answers_select on public.answers;
+create policy answers_select on public.answers for select using (public.is_admin() or (published = true and (is_premium = false or public.is_active_premium())));
+drop policy if exists answers_admin_all on public.answers;
+create policy answers_admin_all on public.answers for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists pyq_select on public.previous_year_questions;
+create policy pyq_select on public.previous_year_questions for select using (public.is_admin() or (published = true and (is_premium = false or public.is_active_premium())));
+drop policy if exists pyq_admin_all on public.previous_year_questions;
+create policy pyq_admin_all on public.previous_year_questions for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists payments_select on public.payments;
+create policy payments_select on public.payments for select using (auth.uid() = student_auth_user_id or public.is_admin());
+drop policy if exists payments_insert on public.payments;
+create policy payments_insert on public.payments for insert with check (public.is_admin() or (auth.uid() = student_auth_user_id and status = 'pending' and admin_note = '' and verified_by is null and expires_at is null));
+drop policy if exists payments_admin_update on public.payments;
+create policy payments_admin_update on public.payments for update using (public.is_admin()) with check (public.is_admin());
+drop policy if exists payments_admin_delete on public.payments;
+create policy payments_admin_delete on public.payments for delete using (public.is_admin());
+
+grant execute on function public.is_admin() to anon, authenticated;
+grant execute on function public.is_active_premium() to anon, authenticated;
+
+-- 7. ADMIN QUICK ITEMS (Server Service Role writes, safe column public READ)
+grant usage on schema public to anon, authenticated;
+
+create table if not exists public.admin_quick_items (
+  id bigint generated by default as identity primary key,
+  local_id bigint,
+  title text not null,
+  description text not null default '',
+  section_label text not null default 'नया अपडेट',
+  button_label text not null default '',
+  target_url text not null default '',
+  image_url text not null default '',
+  pdf_url text not null default '',
+  pdf_name text not null default '',
+  media_type text not null default 'image' check (media_type in ('image', 'pdf')),
+  is_premium integer not null default 1,
+  published integer not null default 1,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_admin_quick_items_published_created on public.admin_quick_items (published, created_at desc);
+
+revoke insert, update, delete on public.admin_quick_items from anon, authenticated;
+revoke select on public.admin_quick_items from anon, authenticated;
+grant select (id, local_id, title, description, section_label, button_label, image_url, pdf_name, media_type, is_premium, published, created_at) on public.admin_quick_items to anon, authenticated;
+
+alter table public.admin_quick_items enable row level security;
+
+drop policy if exists admin_quick_items_select on public.admin_quick_items;
+drop policy if exists admin_quick_items_public_read on public.admin_quick_items;
+drop policy if exists admin_quick_items_admin_all on public.admin_quick_items;
+drop policy if exists admin_quick_items_admin_insert on public.admin_quick_items;
+drop policy if exists admin_quick_items_admin_update on public.admin_quick_items;
+drop policy if exists admin_quick_items_admin_delete on public.admin_quick_items;
+
+create policy admin_quick_items_public_read on public.admin_quick_items for select to anon, authenticated using (published = 1);
+
+-- 8. ANNOUNCEMENTS (Server Service Role writes, Public READ)
+create table if not exists public.announcements (
+  id bigint generated by default as identity primary key,
+  local_id bigint,
+  title_hi text not null,
+  title_en text not null default '',
+  message_hi text not null,
+  message_en text not null default '',
+  priority text not null default 'info' check (priority in ('info', 'important', 'exam_alert')),
+  target_audience text not null default 'all' check (target_audience in ('all', 'free', 'premium')),
+  category text not null default 'announcement',
+  action_tab text not null default '',
+  subject_id text not null default '',
+  is_premium integer not null default 0,
+  published integer not null default 1,
+  created_by text not null default 'MR, RITESH BABU',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_announcements_published_created on public.announcements (published, created_at desc);
+
+drop trigger if exists trg_announcements_updated_at on public.announcements;
+create trigger trg_announcements_updated_at before update on public.announcements for each row execute function public.handle_updated_at();
+
+revoke insert, update, delete on public.announcements from anon, authenticated;
+grant select on public.announcements to anon, authenticated;
+
+alter table public.announcements enable row level security;
+
+drop policy if exists announcements_public_read on public.announcements;
+drop policy if exists announcements_admin_insert on public.announcements;
+drop policy if exists announcements_admin_update on public.announcements;
+drop policy if exists announcements_admin_delete on public.announcements;
+
+create policy announcements_public_read on public.announcements for select to anon, authenticated using (published = 1);
+
+-- 9. STORAGE BUCKETS ('pdfs' PRIVATE, 'photos' PUBLIC READ)
+insert into storage.buckets (id, name, public)
+values ('pdfs', 'pdfs', false), ('photos', 'photos', true)
+on conflict (id) do update set public = excluded.public;
+
+drop policy if exists quick_uploads_public_read on storage.objects;
+drop policy if exists quick_uploads_admin_insert on storage.objects;
+drop policy if exists quick_uploads_admin_update on storage.objects;
+drop policy if exists quick_uploads_admin_delete on storage.objects;
+drop policy if exists pdfs_photos_public_read on storage.objects;
+drop policy if exists pdfs_photos_admin_insert on storage.objects;
+drop policy if exists pdfs_photos_admin_update on storage.objects;
+drop policy if exists pdfs_photos_admin_delete on storage.objects;
+
+drop policy if exists photos_public_read on storage.objects;
+create policy photos_public_read on storage.objects for select to anon, authenticated using (bucket_id = 'photos');

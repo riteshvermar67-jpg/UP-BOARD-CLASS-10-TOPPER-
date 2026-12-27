@@ -9,8 +9,8 @@ import { ENGLISH_STUDY_PACK } from './englishPack.ts';
 import { SOCIAL_SCIENCE_STUDY_PACK } from './socialSciencePack.ts';
 import { DRAWING_STUDY_PACK } from './drawingPack.ts';
 
-export const STUDY_SYSTEM_SOURCE = 'UPMSP 2026-27 Practice Study System (MR. RITESH BABU)';
-export const STUDY_SYSTEM_VERIFIED_BY = 'MR. RITESH BABU (Study System Practice)';
+export const STUDY_SYSTEM_SOURCE = 'UPMSP 2026-27 Practice Study System (MR, RITESH BABU)';
+export const STUDY_SYSTEM_VERIFIED_BY = 'MR, RITESH BABU (Study System Practice)';
 
 export interface SeedStudyNoteItem {
   subject: SubjectId;

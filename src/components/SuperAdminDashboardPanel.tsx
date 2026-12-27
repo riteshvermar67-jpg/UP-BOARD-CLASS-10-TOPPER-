@@ -244,7 +244,7 @@ export function SuperAdminDashboardPanel({
             {overview.students.activeSubscribers}
           </p>
           <p className="mt-1 text-[11px] text-[#C7C4B8]">
-            {t(lang, '₹199 वार्षिक (365 दिन वैध)', '₹199/year · 365d active')}
+            {t(lang, '₹49 वार्षिक (365 दिन वैध)', '₹49/year · 365d active')}
           </p>
         </button>
 

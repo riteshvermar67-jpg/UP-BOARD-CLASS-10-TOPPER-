@@ -10,7 +10,9 @@ import net from 'node:net';
 import tls from 'node:tls';
 import Database from 'better-sqlite3';
 import multer from 'multer';
+import * as XLSX from 'xlsx';
 import { GoogleGenAI } from '@google/genai';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createServer as createViteServer } from 'vite';
 import {
   BOARD_PAPER_YEARS,
@@ -21,6 +23,12 @@ import {
   SUBJECT_MAP,
 } from './src/data/syllabus.ts';
 import type { OnlineTestCategory, SubjectId } from './src/types.ts';
+import { registerClass12Routes } from './serverClass12.ts';
+import {
+  registerChunkedUploadRoutes,
+  resolveUploadedClass10Pdf,
+} from './serverChunkedUpload.ts';
+import { seedDrawingKami4 } from './src/data/drawing/drawingKami4Seeder.ts';
 import {
   ALL_CMS_PRACTICE_MATERIALS,
   ALL_CMS_PRACTICE_MCQS,
@@ -36,6 +44,10 @@ import {
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
+const SERVER_STARTED_AT = new Date().toISOString();
+const APP_BUILD_VERSION = String(
+  process.env.APP_BUILD_VERSION || `2.0-${SERVER_STARTED_AT.replace(/[^0-9]/g, '').slice(0, 14)}`
+);
 const ROOT_DIR = process.cwd();
 const DATA_DIR = path.resolve(ROOT_DIR, 'data');
 const UPLOAD_PDF_DIR = path.resolve(ROOT_DIR, 'uploads', 'pdfs');
@@ -208,7 +220,7 @@ db.exec(`
     pdf_filename TEXT,
     pdf_original_name TEXT,
     is_premium INTEGER NOT NULL DEFAULT 0,
-    verified_by TEXT NOT NULL DEFAULT 'MR. RITESH BABU',
+    verified_by TEXT NOT NULL DEFAULT 'MR, RITESH BABU',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL
   );
@@ -297,12 +309,12 @@ db.exec(`
     id INTEGER PRIMARY KEY CHECK(id = 1),
     upi_id TEXT NOT NULL DEFAULT '',
     phonepe_number TEXT NOT NULL DEFAULT '',
-    payee_name TEXT NOT NULL DEFAULT 'MR. RITESH BABU',
-    course_price_inr INTEGER NOT NULL DEFAULT 199 CHECK(course_price_inr >= 1 AND course_price_inr <= 100000),
+    payee_name TEXT NOT NULL DEFAULT 'MR, RITESH BABU',
+    course_price_inr INTEGER NOT NULL DEFAULT 49 CHECK(course_price_inr >= 1 AND course_price_inr <= 100000),
     qr_image_url TEXT NOT NULL DEFAULT '',
     qr_original_name TEXT NOT NULL DEFAULT '',
     manual_upi_enabled INTEGER NOT NULL DEFAULT 1 CHECK(manual_upi_enabled IN (0, 1)),
-    updated_by TEXT NOT NULL DEFAULT 'MR. RITESH BABU',
+    updated_by TEXT NOT NULL DEFAULT 'MR, RITESH BABU',
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
@@ -311,8 +323,8 @@ db.exec(`
     qr_image_url, qr_original_name, manual_upi_enabled, updated_by
   )
   VALUES (
-    1, '7458901336@ibl', '7458901336', 'MR. RITESH BABU', 199,
-    '/api/payment-qr/phonepe-ritesh-qr.png', 'PhonePe_QR_Ritesh_Verma.png', 1, 'MR. RITESH BABU'
+    1, '7458901336@ibl', '7458901336', 'MR, RITESH BABU', 49,
+    '/api/payment-qr/phonepe-ritesh-qr.png', 'PhonePe_QR_Ritesh_Verma.png', 1, 'MR, RITESH BABU'
   );
 
   CREATE TABLE IF NOT EXISTS manual_upi_payments (
@@ -321,7 +333,7 @@ db.exec(`
     student_id INTEGER NOT NULL,
     student_uid TEXT NOT NULL DEFAULT '',
     utr_number TEXT NOT NULL,
-    amount_inr INTEGER NOT NULL DEFAULT 199 CHECK(amount_inr >= 1 AND amount_inr <= 100000),
+    amount_inr INTEGER NOT NULL DEFAULT 49 CHECK(amount_inr >= 1 AND amount_inr <= 100000),
     upi_app TEXT NOT NULL DEFAULT 'phonepe',
     payer_note TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
@@ -349,13 +361,48 @@ try {
 } catch {
   // column already exists
 }
+try {
+  db.exec("ALTER TABLE users ADD COLUMN payment_request_status TEXT NOT NULL DEFAULT 'free'");
+} catch {
+  // column already exists
+}
+try {
+  db.exec("ALTER TABLE manual_upi_payments ADD COLUMN class_level TEXT NOT NULL DEFAULT '10'");
+} catch {
+  // column already exists
+}
+try {
+  db.exec("ALTER TABLE users ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT ''");
+} catch {
+  // column already exists
+}
+try {
+  db.exec("ALTER TABLE users ADD COLUMN rejection_reason_12 TEXT NOT NULL DEFAULT ''");
+} catch {
+  // column already exists
+}
+try {
+  db.exec("ALTER TABLE cms_pdfs ADD COLUMN title_en TEXT NOT NULL DEFAULT ''");
+} catch {
+  // column already exists
+}
+try {
+  db.exec("ALTER TABLE cms_pdfs ADD COLUMN storage_url_en TEXT NOT NULL DEFAULT ''");
+} catch {
+  // column already exists
+}
+try {
+  db.exec('ALTER TABLE cms_pdfs ADD COLUMN pdf_filename_en TEXT');
+} catch {
+  // column already exists
+}
 
 db.exec(`
 
   CREATE TABLE IF NOT EXISTS pyq_questions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     subject TEXT NOT NULL CHECK(subject IN ('hindi', 'english', 'maths', 'science', 'social_science', 'drawing')),
-    year INTEGER NOT NULL CHECK(year >= 2016 AND year <= 2026),
+    year INTEGER NOT NULL CHECK(year >= 2015 AND year <= 2026),
     chapter_id INTEGER,
     chapter TEXT NOT NULL,
     question TEXT NOT NULL,
@@ -522,7 +569,7 @@ db.exec(`
     published INTEGER NOT NULL DEFAULT 1,
     source TEXT NOT NULL DEFAULT '',
     verified INTEGER NOT NULL DEFAULT 1,
-    uploaded_by TEXT NOT NULL DEFAULT 'MR. RITESH BABU',
+    uploaded_by TEXT NOT NULL DEFAULT 'MR, RITESH BABU',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL
@@ -641,7 +688,7 @@ db.exec(`
     action_tab TEXT NOT NULL DEFAULT '',
     subject_id TEXT NOT NULL DEFAULT '',
     published INTEGER NOT NULL DEFAULT 1 CHECK(published IN (0, 1)),
-    created_by TEXT NOT NULL DEFAULT 'MR. RITESH BABU',
+    created_by TEXT NOT NULL DEFAULT 'MR, RITESH BABU',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
@@ -930,7 +977,7 @@ function runCmsSchemaMigrations() {
             pdf_filename TEXT,
             pdf_original_name TEXT,
             is_premium INTEGER NOT NULL DEFAULT 0,
-            verified_by TEXT NOT NULL DEFAULT 'MR. RITESH BABU',
+            verified_by TEXT NOT NULL DEFAULT 'MR, RITESH BABU',
             created_at TEXT NOT NULL DEFAULT (datetime('now')),
             FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL
           );
@@ -955,7 +1002,7 @@ function runCmsSchemaMigrations() {
               pdf_filename, pdf_original_name, is_premium, verified_by, created_at
             )
             SELECT id, subject_id, chapter_id, category,
-              CASE WHEN category = 'board_paper' OR verified_by = 'MR. RITESH BABU' THEN 'verified' ELSE 'practice' END,
+              CASE WHEN category = 'board_paper' OR verified_by = 'MR, RITESH BABU' THEN 'verified' ELSE 'practice' END,
               title_hi, title_en, content_hi, content_en, answer_hi, answer_en, exam_year,
               pdf_filename, pdf_original_name, is_premium, verified_by, created_at
             FROM study_materials;
@@ -1523,15 +1570,15 @@ function seedInitialOfficialData() {
           m.answer_en,
           m.exam_year,
           m.is_premium,
-          'MR. RITESH BABU (Syllabus Demo)'
+          'MR, RITESH BABU (Syllabus Demo)'
         );
       }
     });
     tx();
   }
   // Ensure any previously seeded demo records reflect updated owner title
-  db.prepare("UPDATE study_materials SET verified_by = 'MR. RITESH BABU (Syllabus Demo)' WHERE verified_by = 'M. RITESH BABU (Syllabus Demo)'").run();
-  db.prepare("UPDATE study_materials SET verified_by = 'MR. RITESH BABU' WHERE verified_by = 'M. RITESH BABU'").run();
+  db.prepare("UPDATE study_materials SET verified_by = 'MR, RITESH BABU (Syllabus Demo)' WHERE verified_by = 'MR, RITESH BABU (Syllabus Demo)'").run();
+  db.prepare("UPDATE study_materials SET verified_by = 'MR, RITESH BABU' WHERE verified_by = 'MR, RITESH BABU'").run();
 
   const existingMcqs = db.prepare('SELECT COUNT(*) as count FROM mcq_questions').get() as { count: number };
   if (existingMcqs.count === 0) {
@@ -1755,7 +1802,7 @@ function seedInitialOfficialData() {
           CREATE TABLE pyq_questions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             subject TEXT NOT NULL CHECK(subject IN ('hindi', 'english', 'maths', 'science', 'social_science', 'drawing')),
-            year INTEGER NOT NULL CHECK(year >= 2016 AND year <= 2026),
+            year INTEGER NOT NULL CHECK(year >= 2015 AND year <= 2026),
             chapter_id INTEGER,
             chapter TEXT NOT NULL,
             question TEXT NOT NULL,
@@ -1780,7 +1827,7 @@ function seedInitialOfficialData() {
           CREATE TABLE pyq_questions_new (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             subject TEXT NOT NULL CHECK(subject IN ('hindi', 'english', 'maths', 'science', 'social_science', 'drawing')),
-            year INTEGER NOT NULL CHECK(year >= 2016 AND year <= 2026),
+            year INTEGER NOT NULL CHECK(year >= 2015 AND year <= 2026),
             chapter_id INTEGER,
             chapter TEXT NOT NULL,
             question TEXT NOT NULL,
@@ -1825,7 +1872,7 @@ function seedInitialOfficialData() {
       subject_id, chapter_id, category, content_label, title_hi, title_en,
       content_hi, content_en, answer_hi, answer_en,
       exam_year, is_premium, verified_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'MR. RITESH BABU (Syllabus Practice)')
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'MR, RITESH BABU (Syllabus Practice)')
   `);
   const updateSeedMatContent = db.prepare(`
     UPDATE study_materials
@@ -1851,7 +1898,7 @@ function seedInitialOfficialData() {
     DELETE FROM study_materials
     WHERE chapter_id = ?
       AND content_label = 'practice'
-      AND verified_by = 'MR. RITESH BABU (Syllabus Practice)'
+      AND verified_by = 'MR, RITESH BABU (Syllabus Practice)'
       AND (
         title_hi LIKE 'अध्याय नोट्स (%'
         OR title_hi LIKE '"%" अध्याय के मुख्य विषय-बिंदु%'
@@ -1909,7 +1956,25 @@ function seedInitialOfficialData() {
       }
     }
 
+    const hasOption2Qa =
+      ((
+        db
+          .prepare(
+            "SELECT COUNT(*) as c FROM study_materials WHERE verified_by IN ('UP Board PYQ (2022-2026)', 'UP Board Syllabus (Important Practice)')"
+          )
+          .get() as { c: number }
+      )?.c || 0) > 0;
+
     for (const item of ALL_CMS_PRACTICE_MATERIALS) {
+      if (
+        hasOption2Qa &&
+        (item.category === 'important_qa' ||
+          item.category === 'very_short_answer' ||
+          item.category === 'short_answer' ||
+          item.category === 'long_answer')
+      ) {
+        continue;
+      }
       const targetChapterId = getChapterId(item.subject_id, item.chapter_number);
       const exists = checkSeedMat.get(item.subject_id, item.category, item.title_hi) as
         | { id: number; verified_by: string }
@@ -1930,7 +1995,7 @@ function seedInitialOfficialData() {
         );
       } else if (
         targetChapterId &&
-        exists.verified_by === 'MR. RITESH BABU (Syllabus Practice)'
+        exists.verified_by === 'MR, RITESH BABU (Syllabus Practice)'
       ) {
         updateSeedMatContent.run(
           targetChapterId,
@@ -2066,7 +2131,13 @@ interface AuthContext {
     class_name?: string;
     role: 'student' | 'admin';
     subscription_status: 'free' | 'active';
+    payment_request_status?: 'free' | 'pending' | 'active' | 'rejected';
+    rejection_reason?: string;
     subscription_expires_at: string | null;
+    subscription_status_12?: 'free' | 'active';
+    payment_request_status_12?: 'free' | 'pending' | 'active' | 'rejected';
+    rejection_reason_12?: string;
+    subscription_expires_at_12?: string | null;
     created_at: string;
     firebase_uid?: string | null;
   };
@@ -2142,12 +2213,11 @@ function setSessionCookie(req: Request, res: Response, rawToken: string) {
   );
 }
 
-function clearSessionCookie(req: Request, res: Response) {
-  const secureAttrs = isHttpsRequest(req) ? '; SameSite=None; Secure; Partitioned' : '; SameSite=Lax';
-  res.setHeader(
-    'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; HttpOnly; Path=/; Max-Age=0${secureAttrs}`
-  );
+function clearSessionCookie(_req: Request, res: Response) {
+  res.setHeader('Set-Cookie', [
+    `${SESSION_COOKIE_NAME}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax`,
+    `${SESSION_COOKIE_NAME}=; HttpOnly; Path=/; Max-Age=0; SameSite=None; Secure; Partitioned`,
+  ]);
 }
 
 function resolveAuth(req: Request): AuthContext | null {
@@ -2178,12 +2248,18 @@ function resolveAuth(req: Request): AuthContext | null {
       role: 'admin',
       user: {
         id: 0,
-        name: 'MR. RITESH BABU (Admin)',
+        name: 'MR, RITESH BABU (Admin)',
         email: 'admin@upboardtopper.local',
         phone: '',
         role: 'admin',
         subscription_status: 'active',
+        payment_request_status: 'active',
+        rejection_reason: '',
         subscription_expires_at: null,
+        subscription_status_12: 'active',
+        payment_request_status_12: 'active',
+        rejection_reason_12: '',
+        subscription_expires_at_12: null,
         created_at: new Date().toISOString(),
       },
       hasPremium: true,
@@ -2194,7 +2270,7 @@ function resolveAuth(req: Request): AuthContext | null {
   enforceSubscriptionExpiry(sess.user_id);
   const user = db
     .prepare(
-      'SELECT id, name, email, phone, photo_url, class_name, role, account_status, subscription_status, subscription_expires_at, created_at, firebase_uid FROM users WHERE id = ?'
+      "SELECT id, name, email, phone, photo_url, class_name, role, account_status, subscription_status, COALESCE(payment_request_status, 'free') as payment_request_status, COALESCE(rejection_reason, '') as rejection_reason, subscription_expires_at, COALESCE(subscription_status_12, 'free') as subscription_status_12, COALESCE(payment_request_status_12, 'free') as payment_request_status_12, COALESCE(rejection_reason_12, '') as rejection_reason_12, subscription_expires_at_12, created_at, firebase_uid FROM users WHERE id = ?"
     )
     .get(sess.user_id) as
     | (AuthContext['user'] & { firebase_uid?: string | null; account_status?: string })
@@ -2211,9 +2287,9 @@ function resolveAuth(req: Request): AuthContext | null {
 
   return {
     userId: user.id,
-    role: user.role,
-    user,
-    hasPremium: active || user.role === 'admin',
+    role: 'student',
+    user: { ...user, role: 'student' },
+    hasPremium: active,
   };
 }
 
@@ -2509,8 +2585,8 @@ function getPaymentSettingsRow() {
       id, upi_id, phonepe_number, payee_name, course_price_inr,
       qr_image_url, qr_original_name, manual_upi_enabled, updated_by
     ) VALUES (
-      1, '7458901336@ibl', '7458901336', 'MR. RITESH BABU', 199,
-      '/api/payment-qr/phonepe-ritesh-qr.png', 'PhonePe_QR_Ritesh_Verma.png', 1, 'MR. RITESH BABU'
+      1, '7458901336@ibl', '7458901336', 'MR, RITESH BABU', 49,
+      '/api/payment-qr/phonepe-ritesh-qr.png', 'PhonePe_QR_Ritesh_Verma.png', 1, 'MR, RITESH BABU'
     )`
   ).run();
   const row = db
@@ -2536,12 +2612,12 @@ function getPaymentSettingsRow() {
   return {
     upi_id: row?.upi_id || '',
     phonepe_number: row?.phonepe_number || '',
-    payee_name: row?.payee_name || 'MR. RITESH BABU',
+    payee_name: row?.payee_name || 'MR, RITESH BABU',
     course_price_inr: Math.max(1, Math.min(100000, Number(row?.course_price_inr || SUBSCRIPTION_PRICE_INR))),
     qr_image_url: row?.qr_image_url || '',
     qr_original_name: row?.qr_original_name || '',
     manual_upi_enabled: row ? Number(row.manual_upi_enabled) === 1 : true,
-    updated_by: row?.updated_by || 'MR. RITESH BABU',
+    updated_by: row?.updated_by || 'MR, RITESH BABU',
     updated_at: row?.updated_at || new Date().toISOString(),
   };
 }
@@ -2599,10 +2675,6 @@ app.use((req, res, next) => {
     next();
     return;
   }
-  if (req.path === '/api/payments/webhook') {
-    next();
-    return;
-  }
   const hasBearer = Boolean((req.headers.authorization || '').startsWith('Bearer '));
   const hasCookie = Boolean(parseSessionCookie(req));
   if (!hasBearer && hasCookie) {
@@ -2629,6 +2701,9 @@ app.use((req, res, next) => {
 
 // --- Health & App Overview ---
 app.get('/api/overview', (req, res) => {
+  const lang: 'hi' | 'en' = String(req.query.lang || '').toLowerCase() === 'en' ? 'en' : 'hi';
+  const hasPremiumAccess = Boolean(req.authCtx?.hasPremium || req.authCtx?.role === 'admin');
+
   const countsBySubject = db
     .prepare(
       `SELECT subject_id,
@@ -2655,12 +2730,142 @@ app.get('/api/overview', (req, res) => {
     )
     .all() as { subject_id: string; count: number }[];
 
+  const noteLangCond =
+    lang === 'en'
+      ? "TRIM(COALESCE(content_en, '')) != ''"
+      : "TRIM(COALESCE(content_hi, '')) != ''";
+  const qaLangCond =
+    lang === 'en'
+      ? "(TRIM(COALESCE(content_en, '')) != '' OR TRIM(COALESCE(title_en, '')) != '')"
+      : "(TRIM(COALESCE(content_hi, '')) != '' OR TRIM(COALESCE(title_hi, '')) != '')";
+  const mcqLangCond =
+    lang === 'en'
+      ? "TRIM(COALESCE(question_en, '')) != ''"
+      : "TRIM(COALESCE(question_hi, '')) != ''";
+  const pyqLangCond =
+    lang === 'en'
+      ? "TRIM(COALESCE(question_en, '')) != ''"
+      : "TRIM(COALESCE(question, '')) != ''";
+  const paperLangCond =
+    lang === 'en'
+      ? "TRIM(COALESCE(title_en, '')) != ''"
+      : "TRIM(COALESCE(title_hi, '')) != ''";
+
+  const upmspPaperRows = db
+    .prepare(
+      `SELECT subject as subject_id,
+              COUNT(*) as total,
+              SUM(CASE WHEN COALESCE(is_premium, 0) = 0 THEN 1 ELSE 0 END) as free_c
+       FROM upmsp_papers
+       WHERE COALESCE(published, 1) = 1 AND ${paperLangCond}
+       GROUP BY subject`
+    )
+    .all() as { subject_id: string; total: number; free_c: number }[];
+
+  const chRowsFull = db
+    .prepare(
+      `SELECT subject_id,
+              COUNT(*) as total,
+              SUM(CASE WHEN COALESCE(is_premium, 0) = 0 THEN 1 ELSE 0 END) as free_c
+       FROM chapters
+       GROUP BY subject_id`
+    )
+    .all() as { subject_id: string; total: number; free_c: number }[];
+
+  const noteRowsFull = db
+    .prepare(
+      `SELECT subject_id,
+              COUNT(*) as total,
+              SUM(CASE WHEN COALESCE(is_premium, 0) = 0 THEN 1 ELSE 0 END) as free_c
+       FROM study_materials
+       WHERE COALESCE(published, 1) = 1 AND category = 'note' AND ${noteLangCond}
+       GROUP BY subject_id`
+    )
+    .all() as { subject_id: string; total: number; free_c: number }[];
+
+  const qaRowsFull = db
+    .prepare(
+      `SELECT subject_id,
+              COUNT(*) as total,
+              SUM(CASE WHEN COALESCE(is_premium, 0) = 0 THEN 1 ELSE 0 END) as free_c
+       FROM study_materials
+       WHERE COALESCE(published, 1) = 1
+         AND category IN ('important_qa', 'very_short_answer', 'short_answer', 'long_answer')
+         AND ${qaLangCond}
+       GROUP BY subject_id`
+    )
+    .all() as { subject_id: string; total: number; free_c: number }[];
+
+  const mcqRowsFull = db
+    .prepare(
+      `SELECT subject_id,
+              COUNT(*) as total,
+              SUM(CASE WHEN COALESCE(is_premium, 0) = 0 THEN 1 ELSE 0 END) as free_c
+       FROM mcq_questions
+       WHERE COALESCE(published, 1) = 1 AND ${mcqLangCond}
+       GROUP BY subject_id`
+    )
+    .all() as { subject_id: string; total: number; free_c: number }[];
+
+  const pyqRowsFull = db
+    .prepare(
+      `SELECT c.subject_id as subject_id,
+              COUNT(*) as total,
+              SUM(CASE WHEN COALESCE(p.is_premium, 0) = 0 THEN 1 ELSE 0 END) as free_c
+       FROM pyq_questions p
+       LEFT JOIN chapters c ON c.id = p.chapter_id
+       WHERE COALESCE(p.published, 1) = 1 AND ${pyqLangCond.replace(/question/g, 'p.question')}
+       GROUP BY c.subject_id`
+    )
+    .all() as { subject_id: string | null; total: number; free_c: number }[];
+
+  const smBoardPaperRows = db
+    .prepare(
+      `SELECT subject_id,
+              COUNT(*) as total,
+              SUM(CASE WHEN COALESCE(is_premium, 0) = 0 THEN 1 ELSE 0 END) as free_c
+       FROM study_materials
+       WHERE COALESCE(published, 1) = 1 AND category = 'board_paper' AND ${paperLangCond}
+       GROUP BY subject_id`
+    )
+    .all() as { subject_id: string; total: number; free_c: number }[];
+
+  const onlineTestRows = db
+    .prepare(
+      `SELECT subject, is_premium
+       FROM online_tests
+       WHERE COALESCE(published, 1) = 1`
+    )
+    .all() as { subject: string; is_premium: number }[];
+
   const totalChapters = countsBySubject.reduce((s, r) => s + r.chapter_count, 0);
   const totalMaterials = materialCounts.reduce((s, r) => s + r.count, 0);
   const totalMcqs = mcqCounts.reduce((s, r) => s + r.count, 0);
-  const totalBoardPapers = materialCounts
+  const totalUpmspPapers = upmspPaperRows.reduce((s, r) => s + Number(r.total || 0), 0);
+  const totalSmBoardPapers = materialCounts
     .filter((r) => r.category === 'board_paper')
     .reduce((s, r) => s + r.count, 0);
+  const totalBoardPapers = totalUpmspPapers + totalSmBoardPapers;
+
+  const mapBySub = (rows: Array<{ subject_id: string | null; total: number; free_c: number }>) => {
+    const m = new Map<string, { total: number; free: number }>();
+    for (const r of rows) {
+      const k = String(r.subject_id || 'other');
+      const prev = m.get(k) || { total: 0, free: 0 };
+      m.set(k, {
+        total: prev.total + Number(r.total || 0),
+        free: prev.free + Number(r.free_c || 0),
+      });
+    }
+    return m;
+  };
+
+  const chMap = mapBySub(chRowsFull);
+  const noteMap = mapBySub(noteRowsFull);
+  const qaMap = mapBySub(qaRowsFull);
+  const mcqMap2 = mapBySub(mcqRowsFull);
+  const pyqMap = mapBySub(pyqRowsFull);
+  const bpMap = mapBySub([...upmspPaperRows, ...smBoardPaperRows]);
 
   const dbSubjectRows = db
     .prepare(
@@ -2697,6 +2902,66 @@ app.get('/api/overview', (req, res) => {
     };
   });
 
+  const buildMockCountForSub = (subId: string, onlyFree: boolean) =>
+    onlineTestRows.filter((t) => {
+      const matchSub = t.subject === subId || t.subject === 'all';
+      return matchSub && (!onlyFree || Number(t.is_premium || 0) === 0);
+    }).length;
+
+  const totalBySubject = mergedSubjects.map((s) => ({
+    subject_id: s.id,
+    chapters: chMap.get(s.id)?.total ?? 0,
+    notes: noteMap.get(s.id)?.total ?? 0,
+    importantQa: qaMap.get(s.id)?.total ?? 0,
+    mcqs: mcqMap2.get(s.id)?.total ?? 0,
+    pyqs: pyqMap.get(s.id)?.total ?? 0,
+    mockTests: buildMockCountForSub(s.id, false),
+    boardPapers: bpMap.get(s.id)?.total ?? 0,
+  }));
+
+  const freeBySubject = mergedSubjects.map((s) => ({
+    subject_id: s.id,
+    chapters: chMap.get(s.id)?.free ?? 0,
+    notes: noteMap.get(s.id)?.free ?? 0,
+    importantQa: qaMap.get(s.id)?.free ?? 0,
+    mcqs: mcqMap2.get(s.id)?.free ?? 0,
+    pyqs: pyqMap.get(s.id)?.free ?? 0,
+    mockTests: buildMockCountForSub(s.id, true),
+    boardPapers: bpMap.get(s.id)?.free ?? 0,
+  }));
+
+  const sumRows = (rows: Array<{ total: number; free: number }>) =>
+    rows.reduce((acc, r) => ({ total: acc.total + r.total, free: acc.free + r.free }), { total: 0, free: 0 });
+  const chSum = sumRows(Array.from(chMap.values()));
+  const noteSum = sumRows(Array.from(noteMap.values()));
+  const qaSum = sumRows(Array.from(qaMap.values()));
+  const mcqSum = sumRows(Array.from(mcqMap2.values()));
+  const pyqSum = sumRows(Array.from(pyqMap.values()));
+  const bpSum = sumRows(Array.from(bpMap.values()));
+  const mtTotalAll = onlineTestRows.length;
+  const mtFreeAll = onlineTestRows.filter((t) => Number(t.is_premium || 0) === 0).length;
+
+  const fullCounts = {
+    chapters: chSum.total,
+    notes: noteSum.total,
+    importantQa: qaSum.total,
+    mcqs: mcqSum.total,
+    pyqs: pyqSum.total,
+    mockTests: mtTotalAll,
+    boardPapers: bpSum.total,
+    bySubject: totalBySubject,
+  };
+  const freeCounts = {
+    chapters: chSum.free,
+    notes: noteSum.free,
+    importantQa: qaSum.free,
+    mcqs: mcqSum.free,
+    pyqs: pyqSum.free,
+    mockTests: mtFreeAll,
+    boardPapers: bpSum.free,
+    bySubject: freeBySubject,
+  };
+
   res.json({
     subjects: mergedSubjects,
     stats: {
@@ -2704,6 +2969,16 @@ app.get('/api/overview', (req, res) => {
       totalMaterials,
       totalMcqs,
       totalBoardPapers,
+      totalNotes: fullCounts.notes,
+      totalImportantQa: fullCounts.importantQa,
+      totalPyqs: fullCounts.pyqs,
+      totalMockTests: fullCounts.mockTests,
+      lang,
+      hasPremium: hasPremiumAccess,
+      libraryCounts: {
+        accessible: hasPremiumAccess ? fullCounts : freeCounts,
+        total: fullCounts,
+      },
       bySubject: countsBySubject,
       materialsBySubject: materialCounts,
       mcqsBySubject: mcqCounts,
@@ -2712,23 +2987,172 @@ app.get('/api/overview', (req, res) => {
       plan_name: 'Premium Student Plan',
       price_inr: getActiveCoursePriceInr(),
       validity_days: SUBSCRIPTION_VALIDITY_DAYS,
-      razorpay_configured: Boolean(process.env.RAZORPAY_KEY_ID?.trim() && process.env.RAZORPAY_KEY_SECRET?.trim()),
-      webhook_configured: Boolean(process.env.RAZORPAY_WEBHOOK_SECRET?.trim()),
-      razorpay_key_id: process.env.RAZORPAY_KEY_ID?.trim() || null,
-      razorpay_mode:
-        process.env.RAZORPAY_KEY_ID?.trim() && process.env.RAZORPAY_KEY_SECRET?.trim()
-          ? process.env.RAZORPAY_KEY_ID.trim().startsWith('rzp_test_')
-            ? 'test'
-            : 'live'
-          : 'not_configured',
       payment_settings: getPaymentSettingsRow(),
     },
     user: req.authCtx?.user || null,
   });
 });
 
+// --- Student Class Normalization, Safe Screenshot Cleanup & Supabase Students Sync ---
+function normalizeStudentClassName(raw: unknown): 'Class 10' | 'Class 12' {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === '12' || s.includes('12')) return 'Class 12';
+  return 'Class 10';
+}
+
+function removePaymentScreenshotFileSafe(screenshotUrl: string): void {
+  const trimmed = String(screenshotUrl || '').trim();
+  const match = trimmed.match(/^\/api\/payment-screenshots\/([a-zA-Z0-9._\-]+)$/);
+  if (!match) return;
+  const safeName = path.basename(match[1].split('?')[0]);
+  if (!safeName || safeName.includes('..')) return;
+  const resolved = path.resolve(UPLOAD_PAYMENT_SCREENSHOT_DIR, safeName);
+  if (resolved.startsWith(UPLOAD_PAYMENT_SCREENSHOT_DIR + path.sep) && fs.existsSync(resolved)) {
+    try {
+      fs.unlinkSync(resolved);
+    } catch {
+      // ignore non-fatal file cleanup failure
+    }
+  }
+}
+
+async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
+  const supa = getSupabaseServerAdminClient();
+  if (!supa || !Number.isInteger(userId) || userId <= 0) return false;
+  try {
+    const row = db
+      .prepare(
+        `SELECT id, name, email, phone, firebase_uid,
+                COALESCE(NULLIF(class_name, ''), 'Class 10') as class_name,
+                COALESCE(account_status, 'active') as account_status,
+                COALESCE(subscription_status, 'free') as subscription_status,
+                COALESCE(payment_request_status, 'free') as payment_request_status,
+                subscription_expires_at,
+                COALESCE(rejection_reason, '') as rejection_reason,
+                COALESCE(subscription_status_12, 'free') as subscription_status_12,
+                COALESCE(payment_request_status_12, 'free') as payment_request_status_12,
+                subscription_expires_at_12,
+                COALESCE(rejection_reason_12, '') as rejection_reason_12,
+                last_login_at, created_at
+         FROM users WHERE id = ? AND role = 'student' LIMIT 1`
+      )
+      .get(userId) as
+      | {
+          id: number;
+          name: string;
+          email: string;
+          phone: string;
+          firebase_uid: string | null;
+          class_name: string;
+          account_status: string;
+          subscription_status: string;
+          payment_request_status: string;
+          subscription_expires_at: string | null;
+          rejection_reason: string;
+          subscription_status_12: string;
+          payment_request_status_12: string;
+          subscription_expires_at_12: string | null;
+          rejection_reason_12: string;
+          last_login_at: string | null;
+          created_at: string;
+        }
+      | undefined;
+    if (!row) return false;
+
+    const latestShot = db
+      .prepare(
+        "SELECT screenshot_url, created_at FROM manual_upi_payments WHERE student_id = ? ORDER BY id DESC LIMIT 1"
+      )
+      .get(userId) as { screenshot_url?: string; created_at?: string } | undefined;
+
+    const payload = {
+      local_user_id: row.id,
+      firebase_uid: row.firebase_uid || null,
+      full_name: String(row.name || 'Student').slice(0, 100),
+      email: String(row.email || '').slice(0, 160),
+      phone: String(row.phone || '').slice(0, 24),
+      class_name: normalizeStudentClassName(row.class_name),
+      account_status: row.account_status === 'inactive' ? 'inactive' : 'active',
+      subscription_status: row.subscription_status === 'active' ? 'active' : 'free',
+      payment_request_status: ['free', 'pending', 'active', 'rejected'].includes(row.payment_request_status)
+        ? row.payment_request_status
+        : 'free',
+      subscription_expires_at: row.subscription_expires_at || null,
+      rejection_reason: row.rejection_reason || '',
+      subscription_status_12: row.subscription_status_12 === 'active' ? 'active' : 'free',
+      payment_request_status_12: ['free', 'pending', 'active', 'rejected'].includes(row.payment_request_status_12)
+        ? row.payment_request_status_12
+        : 'free',
+      subscription_expires_at_12: row.subscription_expires_at_12 || null,
+      rejection_reason_12: row.rejection_reason_12 || '',
+      payment_screenshot_url: latestShot?.screenshot_url || '',
+      payment_date: latestShot?.created_at || null,
+      last_login_at: row.last_login_at || new Date().toISOString(),
+      created_at: row.created_at || new Date().toISOString(),
+    };
+
+    const { error } = await supa
+      .from('students')
+      .upsert(payload, { onConflict: 'local_user_id' });
+    if (error) {
+      // Fallback for older schemas missing optional columns
+      const { error: fallbackErr } = await supa
+        .from('students')
+        .upsert(
+          {
+            local_user_id: payload.local_user_id,
+            full_name: payload.full_name,
+            email: payload.email,
+            phone: payload.phone,
+            class_name: payload.class_name,
+            account_status: payload.account_status,
+            subscription_status: payload.subscription_status,
+            subscription_expires_at: payload.subscription_expires_at,
+          },
+          { onConflict: 'local_user_id' }
+        );
+      return !fallbackErr;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function deleteStudentFromSupabaseSafely(userId: number): Promise<void> {
+  const supa = getSupabaseServerAdminClient();
+  if (!supa || !Number.isInteger(userId) || userId <= 0) return;
+  try {
+    await supa.from('students').delete().eq('local_user_id', userId);
+  } catch {
+    // non-fatal
+  }
+}
+
+async function fetchStudentsFromSupabaseAdmin(searchLower: string): Promise<any[] | null> {
+  const supa = getSupabaseServerAdminClient();
+  if (!supa) return null;
+  try {
+    const { data, error } = await supa
+      .from('students')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(500);
+    if (error || !Array.isArray(data)) return null;
+    if (!searchLower) return data;
+    return data.filter(
+      (s: any) =>
+        String(s.full_name || '').toLowerCase().includes(searchLower) ||
+        String(s.phone || '').toLowerCase().includes(searchLower) ||
+        String(s.class_name || '').toLowerCase().includes(searchLower)
+    );
+  } catch {
+    return null;
+  }
+}
+
 // --- Student Authentication ---
-app.post('/api/auth/signup', authRateLimit, (req, res) => {
+app.post('/api/auth/signup', authRateLimit, async (req, res) => {
   const name = String(req.body?.name || '').trim();
   const email = String(req.body?.email || '').trim().toLowerCase();
   const phone = String(req.body?.phone || '').trim();
@@ -2753,12 +3177,13 @@ app.post('/api/auth/signup', authRateLimit, (req, res) => {
     return;
   }
 
+  const rawClass = normalizeStudentClassName(req.body?.class_name);
   const passwordHash = hashPassword(password);
   const result = db
     .prepare(
-      "INSERT INTO users (name, email, phone, password_hash, role, subscription_status) VALUES (?, ?, ?, ?, 'student', 'free')"
+      "INSERT INTO users (name, email, phone, class_name, password_hash, role, subscription_status, payment_request_status, last_login_at) VALUES (?, ?, ?, ?, ?, 'student', 'free', 'free', datetime('now'))"
     )
-    .run(name, email, phone.slice(0, 20), passwordHash);
+    .run(name, email, phone.slice(0, 20), rawClass, passwordHash);
 
   const userId = Number(result.lastInsertRowid);
   logStudentActivity(
@@ -2770,18 +3195,19 @@ app.post('/api/auth/signup', authRateLimit, (req, res) => {
     'New Student Registered',
     email
   );
+  await syncStudentToSupabaseSafely(userId);
   const token = createSessionToken(userId, 'student');
   setSessionCookie(req, res, token);
   const user = db
     .prepare(
-      'SELECT id, name, email, phone, photo_url, class_name, role, subscription_status, subscription_expires_at, created_at, firebase_uid FROM users WHERE id = ?'
+      "SELECT id, name, email, phone, photo_url, class_name, role, subscription_status, COALESCE(payment_request_status, 'free') as payment_request_status, COALESCE(rejection_reason, '') as rejection_reason, subscription_expires_at, COALESCE(subscription_status_12, 'free') as subscription_status_12, COALESCE(payment_request_status_12, 'free') as payment_request_status_12, COALESCE(rejection_reason_12, '') as rejection_reason_12, subscription_expires_at_12, created_at, firebase_uid FROM users WHERE id = ?"
     )
     .get(userId);
 
   res.status(201).json({ token, user });
 });
 
-app.post('/api/auth/login', authRateLimit, (req, res) => {
+app.post('/api/auth/login', authRateLimit, async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
 
@@ -2828,17 +3254,18 @@ app.post('/api/auth/login', authRateLimit, (req, res) => {
   db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").run(row.id);
   if (row.role === 'student') {
     logStudentActivity(row.id, 'student', 'login', 'student_login', 'छात्र लॉगिन', 'Student Logged In', row.email);
+    await syncStudentToSupabaseSafely(row.id);
   }
   enforceSubscriptionExpiry(row.id);
   const refreshed = db
     .prepare(
-      'SELECT id, name, email, phone, photo_url, class_name, role, account_status, subscription_status, subscription_expires_at, created_at, firebase_uid FROM users WHERE id = ?'
+      "SELECT id, name, email, phone, photo_url, class_name, role, account_status, subscription_status, COALESCE(payment_request_status, 'free') as payment_request_status, COALESCE(rejection_reason, '') as rejection_reason, subscription_expires_at, COALESCE(subscription_status_12, 'free') as subscription_status_12, COALESCE(payment_request_status_12, 'free') as payment_request_status_12, COALESCE(rejection_reason_12, '') as rejection_reason_12, subscription_expires_at_12, created_at, firebase_uid FROM users WHERE id = ?"
     )
     .get(row.id);
 
-  const token = createSessionToken(row.id, row.role);
+  const token = createSessionToken(row.id, 'student');
   setSessionCookie(req, res, token);
-  res.json({ token, user: refreshed });
+  res.json({ token, user: refreshed ? { ...refreshed, role: 'student' } : null });
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -2858,17 +3285,111 @@ app.post('/api/auth/logout', (req, res) => {
 });
 
 app.get('/api/auth/me', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({ user: req.authCtx?.user || null });
 });
 
+// --- Device-Isolated Student Name + Mobile Login (No OTP, Never Fetches Other Users by Phone) ---
+app.post('/api/auth/phone-login', authRateLimit, async (req, res) => {
+  const rawName = String(req.body?.name || '').trim().slice(0, 80);
+  const rawDigits = String(req.body?.phone || '').replace(/\D/g, '');
+  const rawDeviceKey = String(req.body?.device_key || '').trim();
+  const normalizedClassName = normalizeStudentClassName(req.body?.class_name);
+
+  if (rawName.length < 3) {
+    res.status(400).json({ error: 'कृपया कम से कम 3 अक्षरों का अपना नाम लिखें।' });
+    return;
+  }
+  if (rawDigits.length !== 10 || !/^[6-9]\d{9}$/.test(rawDigits)) {
+    res.status(400).json({
+      error: 'मोबाइल नंबर ठीक 10 अंकों का होना चाहिए और 6, 7, 8 या 9 से शुरू होना चाहिए।',
+    });
+    return;
+  }
+
+  // Strictly isolate login to this phone using a random device key.
+  // Never look up existing student or admin accounts by phone number!
+  const effectiveDeviceKey = /^[a-zA-Z0-9_-]{16,128}$/.test(rawDeviceKey)
+    ? rawDeviceKey
+    : crypto.randomBytes(18).toString('hex');
+  const deviceHash = sha256(`device-login:${effectiveDeviceKey}`).slice(0, 32);
+  const deviceEmail = `device_${deviceHash}@device.local`;
+
+  const existing = db
+    .prepare("SELECT id, account_status FROM users WHERE role = 'student' AND email = ? LIMIT 1")
+    .get(deviceEmail) as { id: number; account_status?: string } | undefined;
+
+  let userId: number;
+  if (existing) {
+    if (existing.account_status === 'inactive') {
+      res.status(403).json({ error: 'आपका खाता अस्थायी रूप से बंद है। कृपया MR, RITESH BABU से संपर्क करें।' });
+      return;
+    }
+    userId = existing.id;
+    db.prepare("UPDATE users SET name = ?, phone = ?, class_name = ?, last_login_at = datetime('now') WHERE id = ?").run(
+      rawName,
+      rawDigits,
+      normalizedClassName,
+      userId
+    );
+    enforceSubscriptionExpiry(userId);
+    logStudentActivity(
+      userId,
+      'student',
+      'login',
+      'device_phone_login',
+      `डिवाइस लॉगिन (${normalizedClassName})`,
+      `Device-Local Phone Login (${normalizedClassName})`,
+      rawDigits
+    );
+  } else {
+    const randomPassHash = hashPassword(crypto.randomBytes(24).toString('hex'));
+    const info = db
+      .prepare(
+        "INSERT INTO users (name, email, phone, class_name, password_hash, role, account_status, subscription_status, payment_request_status, last_login_at) VALUES (?, ?, ?, ?, ?, 'student', 'active', 'free', 'free', datetime('now'))"
+      )
+      .run(rawName, deviceEmail, rawDigits, normalizedClassName, randomPassHash);
+    userId = Number(info.lastInsertRowid);
+    logStudentActivity(
+      userId,
+      'student',
+      'registration',
+      'device_phone_registered',
+      `नया डिवाइस छात्र पंजीकरण (${normalizedClassName})`,
+      `New Device-Local Student Registered (${normalizedClassName})`,
+      rawDigits
+    );
+  }
+
+  const supabaseSynced = await syncStudentToSupabaseSafely(userId);
+
+  const refreshed = db
+    .prepare(
+      "SELECT id, name, email, phone, photo_url, class_name, role, account_status, subscription_status, COALESCE(payment_request_status, 'free') as payment_request_status, COALESCE(rejection_reason, '') as rejection_reason, subscription_expires_at, COALESCE(subscription_status_12, 'free') as subscription_status_12, COALESCE(payment_request_status_12, 'free') as payment_request_status_12, COALESCE(rejection_reason_12, '') as rejection_reason_12, subscription_expires_at_12, created_at, firebase_uid FROM users WHERE id = ?"
+    )
+    .get(userId);
+
+  const token = createSessionToken(userId, 'student');
+  setSessionCookie(req, res, token);
+  res.json({ token, user: refreshed, supabase_synced: supabaseSynced });
+});
+
 // --- Cryptographic RS256 Firebase ID Token Verification (Zero-IAM Google x509 Certs) ---
-const OWNER_ADMIN_EMAIL = (
-  process.env.OWNER_ADMIN_EMAIL ||
-  process.env.VITE_OWNER_ADMIN_EMAIL ||
-  'riteshvermar67@gmail.com'
-)
-  .trim()
-  .toLowerCase();
+const OWNER_ADMIN_EMAIL = (process.env.OWNER_ADMIN_EMAIL || 'riteshvermar67@gmail.com').trim().toLowerCase();
+
+function isAuthorizedFirebaseAdmin(verified: VerifiedFirebaseClaims): boolean {
+  const isVerifiedOwnerAdmin = Boolean(
+    OWNER_ADMIN_EMAIL && verified.emailVerified && verified.email === OWNER_ADMIN_EMAIL
+  );
+  const dbAdminMatch = Boolean(
+    verified.emailVerified &&
+      verified.email &&
+      db
+        .prepare("SELECT id FROM users WHERE LOWER(TRIM(email)) = ? AND role = 'admin' LIMIT 1")
+        .get(verified.email)
+  );
+  return Boolean(verified.isCustomClaimAdmin || isVerifiedOwnerAdmin || dbAdminMatch);
+}
 
 let cachedFirebaseProjectId = '';
 try {
@@ -3029,10 +3550,9 @@ app.post('/api/auth/firebase-session', authRateLimit, async (req, res) => {
     return;
   }
 
-  const isVerifiedOwnerAdmin = Boolean(verified.emailVerified && verified.email === OWNER_ADMIN_EMAIL);
-  const isAuthorizedAdmin = Boolean(verified.isCustomClaimAdmin || isVerifiedOwnerAdmin);
+  const isAuthorizedAdmin = isAuthorizedFirebaseAdmin(verified);
 
-  if (mode === 'admin' || (mode === 'auto' && isAuthorizedAdmin)) {
+  if (mode === 'admin') {
     if (!isAuthorizedAdmin) {
       res.status(403).json({
         error:
@@ -3046,18 +3566,27 @@ app.post('/api/auth/firebase-session', authRateLimit, async (req, res) => {
       token,
       user: {
         id: 0,
-        name: verified.name && verified.email !== OWNER_ADMIN_EMAIL ? `${verified.name} (Admin)` : 'MR. RITESH BABU (Admin)',
+        name: verified.name && verified.email !== OWNER_ADMIN_EMAIL ? `${verified.name} (Admin)` : 'MR, RITESH BABU (Admin)',
         email: verified.email,
         phone: '',
         role: 'admin',
         subscription_status: 'active',
         subscription_expires_at: null,
+        subscription_status_12: 'active',
+        subscription_expires_at_12: null,
+        payment_request_status_12: 'active',
         created_at: new Date().toISOString(),
         firebase_uid: verified.uid,
         auth_method: verified.isCustomClaimAdmin ? 'firebase_custom_claim' : 'verified_owner_email',
         custom_claims_admin: verified.isCustomClaimAdmin,
       },
     });
+    return;
+  }
+
+  // Never silently auto-login authorized admin accounts during background Firebase restore
+  if (mode === 'auto' && isAuthorizedAdmin) {
+    res.json({ token: null, user: null, requiresAdminLogin: true });
     return;
   }
 
@@ -3091,6 +3620,11 @@ app.post('/api/auth/firebase-session', authRateLimit, async (req, res) => {
         firebase_uid: string | null;
       }
     | undefined;
+
+  if (existing && existing.role === 'admin' && mode === 'auto') {
+    res.json({ token: null, user: null, requiresAdminLogin: true });
+    return;
+  }
 
   if (existing && existing.role === 'student' && existing.account_status === 'inactive') {
     res.status(403).json({
@@ -3142,15 +3676,17 @@ app.post('/api/auth/firebase-session', authRateLimit, async (req, res) => {
   }
 
   enforceSubscriptionExpiry(userId);
+  void syncStudentToSupabaseSafely(userId);
   const user = db
     .prepare(
-      'SELECT id, name, email, phone, photo_url, class_name, role, account_status, subscription_status, subscription_expires_at, created_at, firebase_uid FROM users WHERE id = ?'
+      "SELECT id, name, email, phone, photo_url, class_name, role, account_status, subscription_status, COALESCE(payment_request_status, 'free') as payment_request_status, COALESCE(rejection_reason, '') as rejection_reason, subscription_expires_at, COALESCE(subscription_status_12, 'free') as subscription_status_12, COALESCE(payment_request_status_12, 'free') as payment_request_status_12, COALESCE(rejection_reason_12, '') as rejection_reason_12, subscription_expires_at_12, created_at, firebase_uid FROM users WHERE id = ?"
     )
-    .get(userId);
+    .get(userId) as { role?: 'student' | 'admin' } | undefined;
 
-  const token = createSessionToken(userId, 'student');
+  const sessionRole: 'student' | 'admin' = 'student';
+  const token = createSessionToken(userId, sessionRole);
   setSessionCookie(req, res, token);
-  res.json({ token, user });
+  res.json({ token, user: user ? { ...user, role: 'student' } : null });
 });
 
 // --- Secure Admin Access (Env Override OR First-Run Atomic Claim) ---
@@ -3163,7 +3699,10 @@ function getAdminMode(): 'env' | 'claimed' | 'unclaimed' {
 }
 
 app.get('/api/admin/status', (_req, res) => {
-  res.json({ mode: getAdminMode() });
+  res.json({
+    mode: getAdminMode(),
+    ownerEmailConfigured: Boolean(OWNER_ADMIN_EMAIL),
+  });
 });
 
 app.get('/api/admin/security-status', requireAdmin, (_req, res) => {
@@ -3181,6 +3720,7 @@ app.get('/api/admin/security-status', requireAdmin, (_req, res) => {
     firebaseProjectId: getActiveFirebaseProjectId(),
     customClaimsSupported: true,
     acceptedAdminClaims: ['admin: true', 'role: "admin"'],
+    ownerEmailConfigured: Boolean(OWNER_ADMIN_EMAIL),
     serverSideAuthEnforced: true,
     localStorageRoleTrust: false,
     firestoreRulesProtected: fs.existsSync(path.resolve(ROOT_DIR, 'firestore.rules')),
@@ -3193,7 +3733,7 @@ app.get('/api/admin/security-status', requireAdmin, (_req, res) => {
   });
 });
 
-app.post('/api/admin/claim', authRateLimit, (req, res) => {
+app.post('/api/admin/claim', authRateLimit, async (req, res) => {
   if (req.authCtx?.role === 'student') {
     res.status(403).json({ error: 'छात्र खाते से एडमिन पासवर्ड सेट नहीं किया जा सकता।' });
     return;
@@ -3201,6 +3741,32 @@ app.post('/api/admin/claim', authRateLimit, (req, res) => {
   const mode = getAdminMode();
   if (mode !== 'unclaimed') {
     res.status(409).json({ error: 'एडमिन पासवर्ड पहले ही सेट किया जा चुका है।' });
+    return;
+  }
+  // Fail-closed: Only an already server-verified Admin session OR a cryptographically verified
+  // Firebase Admin / Owner ID token may initialize the one-time server Admin password.
+  let claimAuthorized = req.authCtx?.role === 'admin';
+  if (!claimAuthorized) {
+    const idToken = String(req.body?.idToken || '').trim();
+    if (!idToken || idToken.length > 8192) {
+      res.status(403).json({
+        error:
+          'सुरक्षा कारणों से अनाम एडमिन पासवर्ड सेटअप बंद है। पहले सत्यापित स्वामी Google खाते से लॉगिन करें या सर्वर Secrets में ADMIN_PASSCODE सेट करें।',
+      });
+      return;
+    }
+    const verified = await verifyFirebaseIdToken(idToken);
+    if (!verified || !isAuthorizedFirebaseAdmin(verified)) {
+      res.status(403).json({
+        error:
+          'केवल सत्यापित स्वामी एडमिन (Firebase Custom Claim या OWNER_ADMIN_EMAIL) को एडमिन पासवर्ड सेट करने की अनुमति है।',
+      });
+      return;
+    }
+    claimAuthorized = true;
+  }
+  if (!claimAuthorized) {
+    res.status(403).json({ error: 'एडमिन अनुमति आवश्यक है।' });
     return;
   }
   const passcode = String(req.body?.passcode || '').trim();
@@ -3220,7 +3786,7 @@ app.post('/api/admin/claim', authRateLimit, (req, res) => {
     token,
     user: {
       id: 0,
-      name: 'MR. RITESH BABU (Admin)',
+      name: 'MR, RITESH BABU (Admin)',
       email: 'admin@upboardtopper.local',
       phone: '',
       role: 'admin',
@@ -3263,12 +3829,15 @@ app.post('/api/admin/login', authRateLimit, (req, res) => {
     token,
     user: {
       id: 0,
-      name: 'MR. RITESH BABU (Admin)',
+      name: 'MR, RITESH BABU (Admin)',
       email: 'admin@upboardtopper.local',
       phone: '',
       role: 'admin',
       subscription_status: 'active',
       subscription_expires_at: null,
+      subscription_status_12: 'active',
+      subscription_expires_at_12: null,
+      payment_request_status_12: 'active',
       created_at: new Date().toISOString(),
     },
   });
@@ -3551,6 +4120,172 @@ app.get('/api/content-status', (_req, res) => {
   res.json({ subjects: summaries });
 });
 
+// ============================================================================
+// UNIFIED FREE vs PREMIUM (₹49) ACCESS RULES (All 6 Subjects)
+// 1. Notes / Chapter: Only Chapter 1 is Free per subject. Chapters 2+ locked.
+// 2. MCQ: Only first 20 MCQs per subject are Free. 21+ locked.
+// 3. PYQ (5 Year): Only 1 latest year's 1 most important Q + Answer is Free per subject.
+// Admins and active ₹49 Premium subscribers bypass all locks.
+// ============================================================================
+function isChapterNumberOne(chapterId?: number | null, chapterNumber?: number | null): boolean {
+  if (chapterId && Number.isInteger(Number(chapterId)) && Number(chapterId) > 0) {
+    const row = db
+      .prepare('SELECT chapter_number, COALESCE(is_premium, 0) as is_premium FROM chapters WHERE id = ? LIMIT 1')
+      .get(Number(chapterId)) as { chapter_number: number; is_premium: number } | undefined;
+    if (!row) return false;
+    if (Number(row.is_premium) === 1) return false;
+    return Number(row.chapter_number) === 1;
+  }
+  if (chapterNumber !== undefined && chapterNumber !== null && Number.isFinite(Number(chapterNumber))) {
+    return Number(chapterNumber) === 1;
+  }
+  return false;
+}
+
+function getFreeMcqIdSetBySubject(): Set<number> {
+  const freeSet = new Set<number>();
+  const rows = db
+    .prepare(
+      `SELECT id FROM (
+         SELECT m.id,
+                ROW_NUMBER() OVER (
+                  PARTITION BY m.subject_id
+                  ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC, m.id ASC
+                ) AS rn
+         FROM mcq_questions m
+         LEFT JOIN chapters c ON c.id = m.chapter_id
+         WHERE COALESCE(m.published, 1) = 1
+       ) WHERE rn <= 10`
+    )
+    .all() as { id: number }[];
+  for (const r of rows) freeSet.add(Number(r.id));
+  return freeSet;
+}
+
+function getFreeImportantQaIdSetBySubject(): Set<number> {
+  const freeSet = new Set<number>();
+  const rows = db
+    .prepare(
+      `SELECT id FROM (
+         SELECT sm.id,
+                ROW_NUMBER() OVER (
+                  PARTITION BY sm.subject_id
+                  ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC,
+                           CASE WHEN sm.category = 'very_short_answer' THEN 0 WHEN sm.category = 'important_qa' THEN 1 ELSE 2 END ASC,
+                           CASE WHEN sm.exam_year IS NOT NULL THEN 0 ELSE 1 END ASC,
+                           COALESCE(sm.exam_year, 0) DESC,
+                           sm.id ASC
+                ) AS rn
+         FROM study_materials sm
+         LEFT JOIN chapters c ON c.id = sm.chapter_id
+         WHERE COALESCE(sm.published, 1) = 1
+           AND sm.category IN ('very_short_answer', 'important_qa')
+       ) WHERE rn <= 10`
+    )
+    .all() as { id: number }[];
+  for (const r of rows) freeSet.add(Number(r.id));
+  return freeSet;
+}
+
+function getFreePyqQuestionIdSetBySubject(): Set<number> {
+  const freeSet = new Set<number>();
+  const rows = db
+    .prepare(
+      `SELECT id FROM (
+         SELECT id,
+                ROW_NUMBER() OVER (
+                  PARTITION BY subject
+                  ORDER BY year DESC, is_important DESC, repeat_count DESC, id ASC
+                ) AS rn
+         FROM pyq_questions
+         WHERE published = 1
+       ) WHERE rn = 1`
+    )
+    .all() as { id: number }[];
+  for (const r of rows) freeSet.add(Number(r.id));
+  return freeSet;
+}
+
+function enforceClass10FreePremiumRules(): void {
+  // Unified Free/Premium Rule (identical to Class 12):
+  // Per subject Free ONLY:
+  // - Chapter 1 (Notes + Book)
+  // - 10 MCQs (Ch 1 first, id ASC)
+  // - 1 PYQ across 5 years (year DESC, is_important DESC, repeat_count DESC, id ASC)
+  // - 10 Most-Important Q&A (Ch 1 first, exam_year DESC, id ASC)
+  // Everything else — Ch 2+, remaining Q&A/MCQs/PYQs, ALL Board Papers, ALL Mock Tests, ALL CMS PDFs — is Premium (1).
+  db.exec(`
+    UPDATE chapters SET is_premium = CASE WHEN chapter_number = 1 THEN 0 ELSE 1 END;
+
+    UPDATE study_notes
+      SET is_premium = CASE
+        WHEN chapter_id IS NOT NULL AND (SELECT c.chapter_number FROM chapters c WHERE c.id = study_notes.chapter_id) = 1 THEN 0
+        ELSE 1
+      END;
+
+    UPDATE study_materials SET is_premium = 1;
+    UPDATE study_materials
+      SET is_premium = 0
+      WHERE category IN ('note', 'book')
+        AND chapter_id IS NOT NULL
+        AND (SELECT c.chapter_number FROM chapters c WHERE c.id = study_materials.chapter_id) = 1;
+    UPDATE study_materials
+      SET is_premium = 0
+      WHERE id IN (
+        SELECT id FROM (
+          SELECT sm.id,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY sm.subject_id
+                   ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC,
+                            CASE WHEN sm.category = 'very_short_answer' THEN 0 WHEN sm.category = 'important_qa' THEN 1 ELSE 2 END ASC,
+                            CASE WHEN sm.exam_year IS NOT NULL THEN 0 ELSE 1 END ASC,
+                            COALESCE(sm.exam_year, 0) DESC,
+                            sm.id ASC
+                 ) AS rn
+          FROM study_materials sm
+          LEFT JOIN chapters c ON c.id = sm.chapter_id
+          WHERE COALESCE(sm.published, 1) = 1
+            AND sm.category IN ('very_short_answer', 'important_qa')
+        ) WHERE rn <= 10
+      );
+
+    UPDATE mcq_questions SET is_premium = 1;
+    UPDATE mcq_questions
+      SET is_premium = 0
+      WHERE id IN (
+        SELECT id FROM (
+          SELECT m.id,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY m.subject_id
+                   ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC, m.id ASC
+                 ) AS rn
+          FROM mcq_questions m
+          LEFT JOIN chapters c ON c.id = m.chapter_id
+          WHERE COALESCE(m.published, 1) = 1
+        ) WHERE rn <= 10
+      );
+
+    UPDATE pyq_questions SET is_premium = 1;
+    UPDATE pyq_questions
+      SET is_premium = 0
+      WHERE id IN (
+        SELECT id FROM (
+          SELECT id,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY subject
+                   ORDER BY year DESC, is_important DESC, repeat_count DESC, id ASC
+                 ) AS rn
+          FROM pyq_questions
+          WHERE published = 1
+        ) WHERE rn = 1
+      );
+
+    UPDATE upmsp_papers SET is_premium = 1;
+    UPDATE online_tests SET is_premium = 1;
+    UPDATE cms_pdfs SET is_premium = 1;
+  `);
+}
+
 app.get('/api/subjects/:subjectId/chapters', (req, res) => {
   const subjectId = String(req.params.subjectId || '');
   if (!VALID_SUBJECTS.has(subjectId as any)) {
@@ -3622,7 +4357,7 @@ app.get('/api/chapters/:chapterId/study-extras', (req, res) => {
   const pyqRows = db
     .prepare(
       `SELECT * FROM pyq_questions
-       WHERE chapter_id = ? AND published = 1 AND verified = 1 AND year >= 2016 AND year <= 2026
+       WHERE chapter_id = ? AND published = 1 AND verified = 1 AND year >= 2015 AND year <= 2026
        ORDER BY year DESC, id DESC
        LIMIT 100`
     )
@@ -3639,6 +4374,7 @@ app.get('/api/chapters/:chapterId/study-extras', (req, res) => {
         )
       : new Map<number, number[]>();
 
+  res.set('Cache-Control', 'no-store');
   res.json({
     studyNote: noteRow
       ? serializeStudyNoteRow(noteRow, { hasPremium, isAdmin, bookmarkedSet: bookmarkedNoteSet })
@@ -3655,7 +4391,7 @@ app.get('/api/chapters/:chapterId/study-extras', (req, res) => {
   });
 });
 
-app.get('/api/materials', (req, res) => {
+app.get('/api/materials', requireStudent, (req, res) => {
   const subjectId = typeof req.query.subject === 'string' ? req.query.subject : '';
   const chapterId = typeof req.query.chapterId === 'string' ? Number(req.query.chapterId) : null;
   const category = typeof req.query.category === 'string' ? req.query.category : '';
@@ -3687,16 +4423,17 @@ app.get('/api/materials', (req, res) => {
   }
 
   const sql = `
-    SELECT sm.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en
+    SELECT sm.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en, c.chapter_number as chapter_number
     FROM study_materials sm
     LEFT JOIN chapters c ON sm.chapter_id = c.id
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY sm.exam_year DESC, sm.id DESC
-    LIMIT 2000
+    ORDER BY CASE WHEN sm.exam_year IS NOT NULL THEN 0 ELSE 1 END ASC, COALESCE(sm.exam_year, 0) DESC, sm.id ASC
+    LIMIT 5000
   `;
 
   const rows = db.prepare(sql).all(...params) as any[];
   const hasPremium = Boolean(req.authCtx?.hasPremium);
+  const isAdmin = req.authCtx?.role === 'admin';
   const bookmarkedMaterialSet = new Set<number>();
   if (req.authCtx?.role === 'student' && req.authCtx.userId) {
     const bmRows = db
@@ -3705,15 +4442,32 @@ app.get('/api/materials', (req, res) => {
     for (const r of bmRows) bookmarkedMaterialSet.add(r.material_id);
   }
 
+  const freeImportantQaIds = isAdmin || hasPremium ? null : getFreeImportantQaIdSetBySubject();
   const sanitized = rows.map((row) => {
     const isBookmarked = bookmarkedMaterialSet.has(row.id);
-    if (row.is_premium === 1 && !hasPremium) {
+    const noteLockedByRule =
+      (row.category === 'note' || row.category === 'book') &&
+      !isChapterNumberOne(row.chapter_id, row.chapter_number);
+    const qaLockedByRule =
+      (row.category === 'important_qa' || row.category === 'very_short_answer') &&
+      !(freeImportantQaIds && freeImportantQaIds.has(Number(row.id)));
+    const otherCatLockedByRule =
+      row.category !== 'note' &&
+      row.category !== 'book' &&
+      row.category !== 'important_qa' &&
+      row.category !== 'very_short_answer';
+    const isLocked =
+      !isAdmin &&
+      !hasPremium &&
+      (Number(row.is_premium) === 1 || noteLockedByRule || qaLockedByRule || otherCatLockedByRule);
+    if (isLocked) {
       return {
         ...row,
         locked: true,
+        is_premium: 1,
         bookmarked: isBookmarked,
-        content_hi: (row.content_hi || '').slice(0, 90) + (row.content_hi?.length > 90 ? '…' : ''),
-        content_en: (row.content_en || '').slice(0, 90) + (row.content_en?.length > 90 ? '…' : ''),
+        content_hi: (row.content_hi || '').slice(0, 110) + (row.content_hi?.length > 110 ? '…' : ''),
+        content_en: (row.content_en || '').slice(0, 110) + (row.content_en?.length > 110 ? '…' : ''),
         answer_hi: '',
         answer_en: '',
         pdf_filename: row.pdf_filename ? 'LOCKED_PREMIUM' : null,
@@ -3753,7 +4507,7 @@ app.post('/api/materials/bookmark', requireStudent, (req, res) => {
   res.json({ ok: true, materialId, bookmarked: nextBookmarked === 1 });
 });
 
-app.get('/api/mcqs', (req, res) => {
+app.get('/api/mcqs', requireStudent, (req, res) => {
   const subjectId = typeof req.query.subject === 'string' ? req.query.subject : '';
   const chapterId = typeof req.query.chapterId === 'string' ? Number(req.query.chapterId) : null;
   const mockOnly = req.query.mock === '1';
@@ -3793,32 +4547,39 @@ app.get('/api/mcqs', (req, res) => {
        FROM mcq_questions m
        LEFT JOIN chapters c ON m.chapter_id = c.id
        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-       ORDER BY m.id DESC
+       ORDER BY m.id ASC
        LIMIT 2000`
     )
     .all(...params) as any[];
 
   const hasPremium = Boolean(req.authCtx?.hasPremium);
+  const isAdmin = req.authCtx?.role === 'admin';
+  const freeMcqIds = hasPremium || isAdmin ? null : getFreeMcqIdSetBySubject();
   const sanitized = rows.map((row) => {
     const diff = normalizeDifficulty(row.difficulty, 'medium');
-    if (row.is_premium === 1 && !hasPremium) {
+    const isLocked =
+      !isAdmin &&
+      !hasPremium &&
+      (Number(row.is_premium) === 1 || !(freeMcqIds && freeMcqIds.has(Number(row.id))));
+    if (isLocked) {
       return {
         ...row,
         difficulty: diff,
+        is_premium: 1,
         locked: true,
         correct_option: undefined,
         explanation_hi: '',
         explanation_en: '',
       };
     }
-    return { ...row, difficulty: diff, locked: false };
+    return { ...row, difficulty: diff, is_premium: 0, locked: false };
   });
 
   res.json({ mcqs: sanitized });
 });
 
 // --- Global Cross-Subject Search ---
-app.get('/api/search', (req, res) => {
+app.get('/api/search', requireStudent, (req, res) => {
   const q = String(req.query.q || '').trim();
   const subject = typeof req.query.subject === 'string' ? req.query.subject : '';
   if (q.length < 2) {
@@ -3849,7 +4610,7 @@ app.get('/api/search', (req, res) => {
   const rawMaterials = (subjectFilter
     ? db
         .prepare(
-          `SELECT sm.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en
+          `SELECT sm.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en, c.chapter_number as chapter_number
            FROM study_materials sm LEFT JOIN chapters c ON sm.chapter_id = c.id
            WHERE COALESCE(sm.published, 1) = 1 AND sm.subject_id = ? AND (sm.title_hi LIKE ? OR sm.title_en LIKE ? OR sm.content_hi LIKE ? OR sm.answer_hi LIKE ?)
            LIMIT 40`
@@ -3857,26 +4618,42 @@ app.get('/api/search', (req, res) => {
         .all(subjectFilter, like, like, like, like)
     : db
         .prepare(
-          `SELECT sm.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en
+          `SELECT sm.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en, c.chapter_number as chapter_number
            FROM study_materials sm LEFT JOIN chapters c ON sm.chapter_id = c.id
            WHERE COALESCE(sm.published, 1) = 1 AND (sm.title_hi LIKE ? OR sm.title_en LIKE ? OR sm.content_hi LIKE ? OR sm.answer_hi LIKE ?)
            LIMIT 40`
         )
         .all(like, like, like, like)) as any[];
 
-  const materials = rawMaterials.map((row) =>
-    row.is_premium === 1 && !hasPremium
+  const isAdmin = req.authCtx?.role === 'admin';
+  const freeImportantQaIds = isAdmin || hasPremium ? null : getFreeImportantQaIdSetBySubject();
+  const materials = rawMaterials.map((row) => {
+    const noteLockedByRule =
+      (row.category === 'note' || row.category === 'book') &&
+      !isChapterNumberOne(row.chapter_id, row.chapter_number);
+    const qaLockedByRule =
+      (row.category === 'important_qa' || row.category === 'very_short_answer') &&
+      !(freeImportantQaIds && freeImportantQaIds.has(Number(row.id)));
+    const otherCatLockedByRule =
+      row.category !== 'note' &&
+      row.category !== 'book' &&
+      row.category !== 'important_qa' &&
+      row.category !== 'very_short_answer';
+    return !isAdmin &&
+      !hasPremium &&
+      (Number(row.is_premium) === 1 || noteLockedByRule || qaLockedByRule || otherCatLockedByRule)
       ? {
           ...row,
+          is_premium: 1,
           locked: true,
-          content_hi: (row.content_hi || '').slice(0, 80) + '…',
-          content_en: (row.content_en || '').slice(0, 80) + '…',
+          content_hi: (row.content_hi || '').slice(0, 90) + '…',
+          content_en: (row.content_en || '').slice(0, 90) + '…',
           answer_hi: '',
           answer_en: '',
           pdf_filename: row.pdf_filename ? 'LOCKED_PREMIUM' : null,
         }
-      : { ...row, locked: false }
-  );
+      : { ...row, locked: false };
+  });
 
   const rawMcqs = (subjectFilter
     ? db
@@ -3896,10 +4673,11 @@ app.get('/api/search', (req, res) => {
         )
         .all(like, like, like)) as any[];
 
+  const freeMcqIds = hasPremium || isAdmin ? null : getFreeMcqIdSetBySubject();
   const mcqs = rawMcqs.map((row) =>
-    row.is_premium === 1 && !hasPremium
-      ? { ...row, locked: true, correct_option: undefined, explanation_hi: '', explanation_en: '' }
-      : { ...row, locked: false }
+    !isAdmin && !hasPremium && (Number(row.is_premium) === 1 || !(freeMcqIds && freeMcqIds.has(Number(row.id))))
+      ? { ...row, is_premium: 1, locked: true, correct_option: undefined, explanation_hi: '', explanation_en: '' }
+      : { ...row, is_premium: 0, locked: false }
   );
 
   res.json({ chapters, materials, mcqs });
@@ -3924,15 +4702,24 @@ app.get('/api/pdfs/:filename', (req, res) => {
   }
 
   if (!record) {
-    record = db
-      .prepare('SELECT id, is_premium, pdf_original_name, published FROM study_notes WHERE pdf_filename = ? LIMIT 1')
-      .get(filename) as { id: number; is_premium: number; pdf_original_name: string; published: number } | undefined;
+    const notePdf = db
+      .prepare('SELECT id, chapter_id, is_premium, pdf_original_name, published FROM study_notes WHERE pdf_filename = ? LIMIT 1')
+      .get(filename) as { id: number; chapter_id: number | null; is_premium: number; pdf_original_name: string; published: number } | undefined;
+    if (notePdf) {
+      const ch1Free = isChapterNumberOne(notePdf.chapter_id);
+      record = {
+        id: notePdf.id,
+        is_premium: ch1Free ? 0 : 1,
+        pdf_original_name: notePdf.pdf_original_name,
+        published: notePdf.published,
+      };
+    }
   }
 
   if (!record) {
     record = db
-      .prepare('SELECT id, is_premium, pdf_original_name, published FROM cms_pdfs WHERE pdf_filename = ? LIMIT 1')
-      .get(filename) as { id: number; is_premium: number; pdf_original_name: string; published: number } | undefined;
+      .prepare('SELECT id, is_premium, pdf_original_name, published FROM cms_pdfs WHERE pdf_filename = ? OR pdf_filename_en = ? LIMIT 1')
+      .get(filename, filename) as { id: number; is_premium: number; pdf_original_name: string; published: number } | undefined;
   }
 
   if (!record) {
@@ -3945,8 +4732,8 @@ app.get('/api/pdfs/:filename', (req, res) => {
     return;
   }
 
-  if (record.is_premium === 1 && !req.authCtx?.hasPremium) {
-    res.status(403).json({ error: 'यह प्रीमियम PDF है। ₹199 वार्षिक सदस्यता के बाद उपलब्ध होगी।' });
+  if (record.is_premium === 1 && !req.authCtx?.hasPremium && req.authCtx?.role !== 'admin') {
+    res.status(403).json({ error: 'यह प्रीमियम PDF है। ₹49 वार्षिक सदस्यता के बाद उपलब्ध होगी।' });
     return;
   }
 
@@ -3956,7 +4743,7 @@ app.get('/api/pdfs/:filename', (req, res) => {
     return;
   }
 
-  const mode = req.query.mode === 'download' ? 'attachment' : 'inline';
+  const mode = req.query.mode === 'download' && req.authCtx?.role === 'admin' ? 'attachment' : 'inline';
   const rawOriginalName = (record.pdf_original_name || 'UP_Board_Class_10_Topper.pdf').replace(/["\r\n\\]/g, '').trim();
   const asciiFallback =
     rawOriginalName
@@ -3972,6 +4759,31 @@ app.get('/api/pdfs/:filename', (req, res) => {
   );
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('Accept-Ranges', 'bytes');
+
+  const stat = fs.statSync(resolvedPath);
+  const totalSize = stat.size;
+  const rangeHeader = req.headers.range;
+  if (rangeHeader) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(String(rangeHeader).trim());
+    if (!match) {
+      res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+      return;
+    }
+    const start = match[1] ? Number(match[1]) : 0;
+    const end = match[2] ? Math.min(totalSize - 1, Number(match[2])) : totalSize - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= totalSize) {
+      res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+      return;
+    }
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+    res.setHeader('Content-Length', String(end - start + 1));
+    fs.createReadStream(resolvedPath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.setHeader('Content-Length', String(totalSize));
   fs.createReadStream(resolvedPath).pipe(res);
 });
 
@@ -4072,7 +4884,22 @@ app.post('/api/tests/submit', (req, res) => {
   }[];
 
   const hasPremium = Boolean(req.authCtx?.hasPremium);
-  const allowedQuestions = questions.filter((q) => q.is_premium === 0 || hasPremium);
+  const isAdmin = req.authCtx?.role === 'admin';
+  if (testType === 'mock' && !hasPremium && !isAdmin) {
+    res.status(403).json({
+      error: 'यह प्रीमियम मॉक टेस्ट है, ₹49 में अनलॉक करें।',
+      code: 'PREMIUM_REQUIRED',
+      locked: true,
+    });
+    return;
+  }
+  const freeMcqIds = hasPremium || isAdmin ? null : getFreeMcqIdSetBySubject();
+  const allowedQuestions = questions.filter(
+    (q) =>
+      isAdmin ||
+      hasPremium ||
+      (Number(q.is_premium) !== 1 && Boolean(freeMcqIds && freeMcqIds.has(Number(q.id))))
+  );
 
   let correctCount = 0;
   const review = allowedQuestions.map((q) => {
@@ -4184,7 +5011,7 @@ app.get('/api/online-test-engine/overview', (req, res) => {
   });
 });
 
-app.get('/api/online-test-engine/start', (req, res) => {
+app.get('/api/online-test-engine/start', requireStudent, (req, res) => {
   const rawMode = String(req.query.mode || 'subject_wise');
   const mode: 'subject_wise' | 'chapter_wise' | 'full_syllabus' =
     rawMode === 'chapter_wise' || rawMode === 'full_syllabus' ? rawMode : 'subject_wise';
@@ -4218,6 +5045,15 @@ app.get('/api/online-test-engine/start', (req, res) => {
       : 20;
 
   const hasPremium = Boolean(req.authCtx?.hasPremium);
+  const isAdmin = req.authCtx?.role === 'admin';
+  if (!hasPremium && !isAdmin) {
+    res.status(403).json({
+      error: 'यह प्रीमियम मॉक टेस्ट है, ₹49 में अनलॉक करें।',
+      code: 'PREMIUM_REQUIRED',
+      locked: true,
+    });
+    return;
+  }
   const shuffle = <T,>(arr: T[]): T[] => {
     const copy = [...arr];
     for (let i = copy.length - 1; i > 0; i -= 1) {
@@ -4499,9 +5335,18 @@ app.post('/api/online-test-engine/submit', (req, res) => {
     .all(...orderedIds) as any[];
 
   const hasPremium = Boolean(req.authCtx?.hasPremium);
+  const isAdmin = req.authCtx?.role === 'admin';
+  if (!hasPremium && !isAdmin) {
+    res.status(403).json({
+      error: 'यह प्रीमियम मॉक टेस्ट है, ₹49 में अनलॉक करें।',
+      code: 'PREMIUM_REQUIRED',
+      locked: true,
+    });
+    return;
+  }
   const rowMap = new Map<number, any>();
   for (const r of dbRows) {
-    if (r.is_premium === 0 || hasPremium) {
+    if (r.is_premium === 0 || hasPremium || isAdmin) {
       rowMap.set(Number(r.id), r);
     }
   }
@@ -4993,17 +5838,10 @@ app.get('/api/online-test-engine/history/:source/:id', requireStudent, (req, res
   });
 });
 
-// --- Razorpay Subscription System (₹199 / 365 days — Server + Webhook Verified + Anti-Duplicate) ---
+// --- Razorpay Subscription System (₹49 / 365 days — Server + Webhook Verified + Anti-Duplicate) ---
 const PREMIUM_PLAN_NAME = 'Premium Student Plan';
 const RENEWAL_WINDOW_DAYS = 30;
 const VALID_UPI_APPS = new Set(['phonepe', 'google_pay', 'paytm', 'navi', 'bhim', 'other_upi']);
-
-function getRazorpayMode(): 'test' | 'live' | 'not_configured' {
-  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
-  if (!keyId || !keySecret) return 'not_configured';
-  return keyId.startsWith('rzp_test_') ? 'test' : 'live';
-}
 
 function computeRemainingDays(expiresAt: string | null | undefined): number {
   if (!expiresAt) return 0;
@@ -5178,10 +6016,12 @@ function getStudentPaymentHistory(userId: number) {
 }
 
 function getStudentManualUpiSubmissions(userId: number) {
-  return db
+  const rows = db
     .prepare(
       `SELECT m.id, m.submission_key, m.student_id, m.student_uid,
               u.name as student_name, u.email as student_email, u.phone as student_phone,
+              COALESCE(NULLIF(u.class_name, ''), 'Class 10') as student_class_name,
+              COALESCE(NULLIF(m.class_level, ''), '10') as class_level,
               m.utr_number, m.amount_inr, m.upi_app, m.payer_note,
               m.screenshot_url, m.screenshot_original_name,
               m.status, m.admin_note, m.verified_by, m.verified_at, m.expiry_date,
@@ -5192,7 +6032,19 @@ function getStudentManualUpiSubmissions(userId: number) {
        ORDER BY m.id DESC
        LIMIT 25`
     )
-    .all(userId);
+    .all(userId) as Array<Record<string, any>>;
+  return rows.map((row) => {
+    const digits = String(row.student_phone || '').replace(/\D/g, '');
+    const masked =
+      digits.length === 12 && digits.startsWith('91')
+        ? `${digits.slice(2, 7)}XXXXX`
+        : digits.length >= 10
+          ? `${digits.slice(0, 5)}${'X'.repeat(digits.length - 5)}`
+          : digits.length >= 4
+            ? `${digits.slice(0, 2)}${'X'.repeat(digits.length - 2)}`
+            : '';
+    return { ...row, student_phone: masked };
+  });
 }
 
 // Serve uploaded UPI QR image safely with magic-byte validated extensions & path confinement
@@ -5287,13 +6139,13 @@ const handleAdminPaymentSettingsUpdate = (req: Request, res: Response) => {
     req.body?.payee_name !== undefined
       ? String(req.body.payee_name).trim().slice(0, 120)
       : current.payee_name;
-  const payeeName = rawPayee || 'MR. RITESH BABU';
+  const payeeName = rawPayee || 'MR, RITESH BABU';
 
   let coursePriceInr = current.course_price_inr;
   if (req.body?.course_price_inr !== undefined && String(req.body.course_price_inr).trim() !== '') {
     const parsedPrice = Math.round(Number(req.body.course_price_inr));
     if (!Number.isFinite(parsedPrice) || parsedPrice < 1 || parsedPrice > 100000) {
-      res.status(400).json({ error: 'कोर्स शुल्क ₹1 से ₹1,00,000 के बीच होना चाहिए (डिफ़ॉल्ट ₹199)।' });
+      res.status(400).json({ error: 'कोर्स शुल्क ₹1 से ₹1,00,000 के बीच होना चाहिए (डिफ़ॉल्ट ₹49)।' });
       return;
     }
     coursePriceInr = parsedPrice;
@@ -5350,7 +6202,7 @@ const handleAdminPaymentSettingsUpdate = (req: Request, res: Response) => {
     }
   }
 
-  const updatedBy = String(req.authCtx?.user?.name || req.authCtx?.user?.email || 'MR. RITESH BABU').slice(0, 120);
+  const updatedBy = String(req.authCtx?.user?.name || req.authCtx?.user?.email || 'MR, RITESH BABU').slice(0, 120);
 
   db.prepare(
     `UPDATE payment_settings
@@ -5386,7 +6238,6 @@ app.put(
 );
 
 app.get('/api/subscription/status', requireStudent, (req, res) => {
-  const mode = getRazorpayMode();
   const paymentSettings = getPaymentSettingsRow();
   const activePriceInr = paymentSettings.course_price_inr;
 
@@ -5406,9 +6257,6 @@ app.get('/api/subscription/status', requireStudent, (req, res) => {
       manual_payments: [],
       payment_settings: paymentSettings,
       expiry_notification: null,
-      razorpay_configured: mode !== 'not_configured',
-      webhook_configured: Boolean(process.env.RAZORPAY_WEBHOOK_SECRET?.trim()),
-      razorpay_mode: mode,
       payments: [],
     });
     return;
@@ -5547,9 +6395,6 @@ app.get('/api/subscription/status', requireStudent, (req, res) => {
     manual_payments: manualPayments,
     payment_settings: paymentSettings,
     expiry_notification: expiryNotification,
-    razorpay_configured: mode !== 'not_configured',
-    webhook_configured: Boolean(process.env.RAZORPAY_WEBHOOK_SECRET?.trim()),
-    razorpay_mode: mode,
     payments,
   });
 });
@@ -5623,15 +6468,20 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
     }
 
     const currentSubRow = db
-      .prepare('SELECT subscription_status, subscription_expires_at, firebase_uid, name, email, phone FROM users WHERE id = ? LIMIT 1')
+      .prepare(
+        "SELECT subscription_status, subscription_expires_at, COALESCE(subscription_status_12, 'free') as subscription_status_12, subscription_expires_at_12, firebase_uid, name, email, phone, class_name FROM users WHERE id = ? LIMIT 1"
+      )
       .get(userId) as
       | {
           subscription_status: string;
           subscription_expires_at: string | null;
+          subscription_status_12: string;
+          subscription_expires_at_12: string | null;
           firebase_uid: string | null;
           name: string;
           email: string;
           phone: string;
+          class_name: string;
         }
       | undefined;
 
@@ -5640,21 +6490,37 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
       return;
     }
 
-    const remainingDays =
-      currentSubRow.subscription_status === 'active'
-        ? computeRemainingDays(currentSubRow.subscription_expires_at)
-        : 0;
-    if (currentSubRow.subscription_status === 'active' && remainingDays > RENEWAL_WINDOW_DAYS) {
+    const reqClassRaw = String(req.body?.class_level || '').trim();
+    const classLevel: '10' | '12' =
+      reqClassRaw === '12' || (reqClassRaw !== '10' && /12/.test(currentSubRow.class_name || ''))
+        ? '12'
+        : '10';
+
+    const classSubStatus =
+      classLevel === '12' ? currentSubRow.subscription_status_12 : currentSubRow.subscription_status;
+    const classSubExpiry =
+      classLevel === '12' ? currentSubRow.subscription_expires_at_12 : currentSubRow.subscription_expires_at;
+    const remainingDays = classSubStatus === 'active' ? computeRemainingDays(classSubExpiry) : 0;
+    if (classSubStatus === 'active' && remainingDays > RENEWAL_WINDOW_DAYS) {
       res.status(409).json({
-        error: `आपकी प्रीमियम सदस्यता अभी सक्रिय है (${remainingDays} दिन शेष हैं)। नवीनीकरण अंतिम ${RENEWAL_WINDOW_DAYS} दिनों में या समाप्ति के बाद उपलब्ध होगा।`,
+        error: `आपकी Class ${classLevel} प्रीमियम सदस्यता अभी सक्रिय है (${remainingDays} दिन शेष हैं)। नवीनीकरण अंतिम ${RENEWAL_WINDOW_DAYS} दिनों में या समाप्ति के बाद उपलब्ध होगा।`,
       });
       return;
     }
 
-    const rawUtr = String(req.body?.utr_number || '').replace(/\s+/g, '').trim();
-    if (rawUtr.length < 6 || rawUtr.length > 64 || !/^[a-zA-Z0-9_\-]+$/.test(rawUtr)) {
+    let rawUtr = String(req.body?.utr_number || '').replace(/\s+/g, '').trim();
+    if (!rawUtr) {
+      if (!req.file) {
+        res.status(400).json({
+          error: 'कृपया भुगतान का स्क्रीनशॉट अपलोड करें (या Transaction ID / UTR नंबर दर्ज करें)।',
+        });
+        return;
+      }
+      const randSuffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+      rawUtr = `SS_${userId}_${Date.now()}_${randSuffix}`;
+    } else if (rawUtr.length < 6 || rawUtr.length > 64 || !/^[a-zA-Z0-9_\-]+$/.test(rawUtr)) {
       res.status(400).json({
-        error: 'कृपया सही 6–64 अक्षरों का PhonePe / UPI Transaction ID / UTR नंबर दर्ज करें (केवल अक्षर और अंक)।',
+        error: 'कृपया सही 6–64 अक्षरों का Transaction ID / UTR नंबर दर्ज करें (या खाली छोड़कर सिर्फ स्क्रीनशॉट अपलोड करें)।',
       });
       return;
     }
@@ -5708,8 +6574,8 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
       .prepare(
         `INSERT INTO manual_upi_payments (
           submission_key, student_id, student_uid, utr_number, amount_inr, upi_app, payer_note,
-          screenshot_url, screenshot_original_name, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
+          screenshot_url, screenshot_original_name, class_level, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
       )
       .run(
         submissionKey,
@@ -5720,13 +6586,23 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
         upiApp,
         payerNote,
         screenshotUrl,
-        screenshotOriginalName
+        screenshotOriginalName,
+        classLevel
       );
+
+    if (classLevel === '12') {
+      db.prepare("UPDATE users SET payment_request_status_12 = 'pending', rejection_reason_12 = '' WHERE id = ?").run(userId);
+    } else {
+      db.prepare("UPDATE users SET payment_request_status = 'pending', rejection_reason = '' WHERE id = ?").run(userId);
+    }
+    void syncStudentToSupabaseSafely(userId);
 
     const inserted = db
       .prepare(
         `SELECT m.id, m.submission_key, m.student_id, m.student_uid,
                 u.name as student_name, u.email as student_email, u.phone as student_phone,
+                COALESCE(NULLIF(u.class_name, ''), 'Class 10') as student_class_name,
+                COALESCE(NULLIF(m.class_level, ''), '10') as class_level,
                 m.utr_number, m.amount_inr, m.upi_app, m.payer_note,
                 m.screenshot_url, m.screenshot_original_name,
                 m.status, m.admin_note, m.verified_by, m.verified_at, m.expiry_date,
@@ -5742,25 +6618,27 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
       'student',
       'payment',
       'upi_manual_submitted',
-      'PhonePe / UPI भुगतान विवरण जमा किया गया',
-      'PhonePe / UPI Payment Submitted for Verification',
+      `Class ${classLevel} PhonePe / UPI भुगतान विवरण जमा किया गया`,
+      `Class ${classLevel} PhonePe / UPI Payment Submitted for Verification`,
       `UTR: ${rawUtr} · ₹${amountInr} · ${upiApp}${screenshotUrl ? ' · Screenshot Attached' : ''}`
     );
 
     res.status(201).json({
       ok: true,
       submission: inserted,
-      message:
-        'आपका PhonePe Transaction ID / UTR सत्यापन के लिए भेज दिया गया है। एडमिन द्वारा जाँच और स्वीकृति के बाद ही प्रीमियम एक्सेस सक्रिय होगा।',
+      message: 'Aapki payment check ho rahi hai, thoda wait karo',
     });
   });
 
-  // Admin: List and Verify (Approve / Reject) Student Manual UPI / UTR Submissions
+  // Admin: List and Verify (Approve / Reject / Delete) Student Manual UPI / UTR Submissions
   app.get('/api/admin/payments/upi-manual', requireAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const submissions = db
       .prepare(
         `SELECT m.id, m.submission_key, m.student_id, m.student_uid,
                 u.name as student_name, u.email as student_email, u.phone as student_phone,
+                COALESCE(NULLIF(u.class_name, ''), 'Class 10') as student_class_name,
+                COALESCE(NULLIF(m.class_level, ''), '10') as class_level,
                 m.utr_number, m.amount_inr, m.upi_app, m.payer_note,
                 m.screenshot_url, m.screenshot_original_name,
                 m.status, m.admin_note, m.verified_by, m.verified_at, m.expiry_date,
@@ -5782,6 +6660,40 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
     });
   });
 
+  app.delete('/api/admin/payments/upi-manual/:id', requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'अमान्य भुगतान ID।' });
+      return;
+    }
+    const existing = db
+      .prepare('SELECT id, student_id, screenshot_url, class_level, status FROM manual_upi_payments WHERE id = ? LIMIT 1')
+      .get(id) as
+      | { id: number; student_id: number; screenshot_url?: string; class_level?: string; status: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'भुगतान प्रविष्टि नहीं मिली।' });
+      return;
+    }
+    db.prepare('DELETE FROM manual_upi_payments WHERE id = ?').run(id);
+    if (existing.screenshot_url) {
+      removePaymentScreenshotFileSafe(existing.screenshot_url);
+    }
+    const cls = existing.class_level === '12' ? '12' : '10';
+    const remainingPending = db
+      .prepare("SELECT COUNT(*) as c FROM manual_upi_payments WHERE student_id = ? AND COALESCE(NULLIF(class_level, ''), '10') = ? AND status = 'pending'")
+      .get(existing.student_id, cls) as { c: number };
+    if (existing.status === 'pending' && remainingPending.c === 0) {
+      if (cls === '12') {
+        db.prepare("UPDATE users SET payment_request_status_12 = CASE WHEN subscription_status_12 = 'active' THEN 'active' ELSE 'free' END WHERE id = ?").run(existing.student_id);
+      } else {
+        db.prepare("UPDATE users SET payment_request_status = CASE WHEN subscription_status = 'active' THEN 'active' ELSE 'free' END WHERE id = ?").run(existing.student_id);
+      }
+      void syncStudentToSupabaseSafely(existing.student_id);
+    }
+    res.json({ ok: true, deleted_id: id });
+  });
+
   app.post('/api/admin/payments/upi-manual/:id/verify', requireAdmin, (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -5796,7 +6708,7 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
     }
 
     const adminNote = String(req.body?.admin_note || '').trim().slice(0, 300);
-    const verifiedBy = String(req.authCtx?.user?.name || req.authCtx?.user?.email || 'MR. RITESH BABU').slice(0, 120);
+    const verifiedBy = String(req.authCtx?.user?.name || req.authCtx?.user?.email || 'MR, RITESH BABU').slice(0, 120);
 
     const existing = db
       .prepare('SELECT * FROM manual_upi_payments WHERE id = ? LIMIT 1')
@@ -5810,6 +6722,7 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
           amount_inr: number;
           upi_app: string;
           payer_note: string;
+          class_level?: string;
           status: 'pending' | 'approved' | 'rejected';
         }
       | undefined;
@@ -5828,9 +6741,11 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
       return;
     }
 
+    const classLevel: '10' | '12' = existing.class_level === '12' ? '12' : '10';
+
     const studentRow = db
       .prepare(
-        'SELECT id, name, email, phone, firebase_uid, subscription_status, subscription_started_at, subscription_expires_at FROM users WHERE id = ? LIMIT 1'
+        "SELECT id, name, email, phone, firebase_uid, subscription_status, subscription_started_at, subscription_expires_at, COALESCE(subscription_status_12, 'free') as subscription_status_12, subscription_started_at_12, subscription_expires_at_12 FROM users WHERE id = ? LIMIT 1"
       )
       .get(existing.student_id) as
       | {
@@ -5842,6 +6757,9 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
           subscription_status: string;
           subscription_started_at: string | null;
           subscription_expires_at: string | null;
+          subscription_status_12: string;
+          subscription_started_at_12: string | null;
+          subscription_expires_at_12: string | null;
         }
       | undefined;
 
@@ -5855,11 +6773,15 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
 
     if (action === 'approve') {
       const tx = db.transaction(() => {
-        const existingExpiryMs = studentRow.subscription_expires_at
-          ? new Date(studentRow.subscription_expires_at).getTime()
-          : 0;
+        const currentExpiry =
+          classLevel === '12' ? studentRow.subscription_expires_at_12 : studentRow.subscription_expires_at;
+        const currentStatus =
+          classLevel === '12' ? studentRow.subscription_status_12 : studentRow.subscription_status;
+        const currentStart =
+          classLevel === '12' ? studentRow.subscription_started_at_12 : studentRow.subscription_started_at;
+        const existingExpiryMs = currentExpiry ? new Date(currentExpiry).getTime() : 0;
         const isActiveRenewal =
-          studentRow.subscription_status === 'active' &&
+          currentStatus === 'active' &&
           Number.isFinite(existingExpiryMs) &&
           existingExpiryMs > now.getTime();
 
@@ -5867,10 +6789,7 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
         const expiryDate = new Date(
           baseExpiryMs + SUBSCRIPTION_VALIDITY_DAYS * 24 * 60 * 60 * 1000
         ).toISOString();
-        const startDate =
-          isActiveRenewal && studentRow.subscription_started_at
-            ? studentRow.subscription_started_at
-            : nowIso;
+        const startDate = isActiveRenewal && currentStart ? currentStart : nowIso;
 
         const basePaymentRef = `UTR_${existing.utr_number}`.slice(0, 120);
         const dupRef = db
@@ -5893,16 +6812,23 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
           existing.student_id,
           existing.submission_key,
           paymentRef,
-          PREMIUM_PLAN_NAME,
+          `${PREMIUM_PLAN_NAME} (Class ${classLevel})`,
           existing.amount_inr * 100,
           existing.upi_app || 'phonepe',
           nowIso,
           expiryDate
         );
 
-        db.prepare(
-          "UPDATE users SET subscription_status = 'active', subscription_started_at = ?, subscription_expires_at = ?, razorpay_payment_id = ? WHERE id = ?"
-        ).run(startDate, expiryDate, paymentRef, existing.student_id);
+        // Strictly Class-isolated activation: Class 10 never unlocks Class 12 and vice versa!
+        if (classLevel === '12') {
+          db.prepare(
+            "UPDATE users SET subscription_status_12 = 'active', payment_request_status_12 = 'active', rejection_reason_12 = '', subscription_started_at_12 = ?, subscription_expires_at_12 = ? WHERE id = ?"
+          ).run(startDate, expiryDate, existing.student_id);
+        } else {
+          db.prepare(
+            "UPDATE users SET subscription_status = 'active', payment_request_status = 'active', rejection_reason = '', subscription_started_at = ?, subscription_expires_at = ?, razorpay_payment_id = ? WHERE id = ?"
+          ).run(startDate, expiryDate, paymentRef, existing.student_id);
+        }
 
         db.prepare(
           `INSERT INTO student_notifications (
@@ -5911,10 +6837,10 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
         ).run(
           existing.student_id,
           `upi_approved_${existing.id}_${Date.now()}`,
-          'प्रीमियम भुगतान सत्यापित एवं सक्रिय!',
-          'UPI Payment Verified & Premium Activated!',
-          `आपका ₹${existing.amount_inr} UPI भुगतान (UTR: ${existing.utr_number}) एडमिन द्वारा सत्यापित कर दिया गया है। 365 दिनों का प्रीमियम एक्सेस अब सक्रिय है।`,
-          `Your ₹${existing.amount_inr} UPI payment (UTR: ${existing.utr_number}) has been verified by Admin. Your 365-day Premium access is now active.`
+          `Class ${classLevel} प्रीमियम भुगतान सत्यापित एवं सक्रिय!`,
+          `Class ${classLevel} UPI Payment Verified & Premium Activated!`,
+          `आपका ₹${existing.amount_inr} UPI भुगतान (Class ${classLevel}, UTR: ${existing.utr_number}) एडमिन द्वारा सत्यापित कर दिया गया है। 365 दिनों का प्रीमियम एक्सेस अब सक्रिय है।`,
+          `Your ₹${existing.amount_inr} UPI payment (Class ${classLevel}, UTR: ${existing.utr_number}) has been verified by Admin. Your 365-day Premium access is now active.`
         );
 
         const paymentRecord = db
@@ -5925,14 +6851,15 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
       });
 
       const { expiryDate, paymentRecord } = tx();
+      void syncStudentToSupabaseSafely(existing.student_id);
 
       logStudentActivity(
         existing.student_id,
         'admin',
         'payment',
         'manual_upi_approved',
-        'एडमिन ने UPI भुगतान (UTR) सत्यापित कर प्रीमियम सक्रिय किया',
-        'Admin Verified Manual UPI Payment & Activated Premium',
+        `एडमिन ने Class ${classLevel} UPI भुगतान (UTR) सत्यापित कर प्रीमियम सक्रिय किया`,
+        `Admin Verified Class ${classLevel} Manual UPI Payment & Activated Premium`,
         `UTR: ${existing.utr_number} · ₹${existing.amount_inr}`
       );
 
@@ -5940,6 +6867,8 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
         .prepare(
           `SELECT m.id, m.submission_key, m.student_id, m.student_uid,
                   u.name as student_name, u.email as student_email, u.phone as student_phone,
+                  COALESCE(NULLIF(u.class_name, ''), 'Class 10') as student_class_name,
+                  COALESCE(NULLIF(m.class_level, ''), '10') as class_level,
                   m.utr_number, m.amount_inr, m.upi_app, m.payer_note,
                   m.screenshot_url, m.screenshot_original_name,
                   m.status, m.admin_note, m.verified_by, m.verified_at, m.expiry_date,
@@ -5953,6 +6882,7 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
       res.json({
         ok: true,
         action: 'approve',
+        class_level: classLevel,
         submission: updatedSubmission,
         student_firebase_uid: studentRow.firebase_uid || null,
         subscription_expires_at: expiryDate,
@@ -5961,12 +6891,23 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
       return;
     }
 
-    // Reject path — NEVER grants access
+    // Reject path — NEVER grants access, saves rejection state & reason strictly per class
     db.prepare(
       `UPDATE manual_upi_payments
        SET status = 'rejected', admin_note = ?, verified_by = ?, verified_at = ?, updated_at = datetime('now')
        WHERE id = ?`
     ).run(adminNote, verifiedBy, nowIso, existing.id);
+
+    if (classLevel === '12') {
+      db.prepare(
+        "UPDATE users SET payment_request_status_12 = CASE WHEN subscription_status_12 = 'active' THEN 'active' ELSE 'rejected' END, rejection_reason_12 = ? WHERE id = ?"
+      ).run(adminNote || 'Payment verify nahi ho paya. Kripya sahi screenshot dubara bhejein.', existing.student_id);
+    } else {
+      db.prepare(
+        "UPDATE users SET payment_request_status = CASE WHEN subscription_status = 'active' THEN 'active' ELSE 'rejected' END, rejection_reason = ? WHERE id = ?"
+      ).run(adminNote || 'Payment verify nahi ho paya. Kripya sahi screenshot dubara bhejein.', existing.student_id);
+    }
+    void syncStudentToSupabaseSafely(existing.student_id);
 
     db.prepare(
       `INSERT INTO student_notifications (
@@ -5975,10 +6916,10 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
     ).run(
       existing.student_id,
       `upi_rejected_${existing.id}_${Date.now()}`,
-      'PhonePe / UPI भुगतान सत्यापन अस्वीकृत',
-      'PhonePe / UPI Payment Verification Rejected',
-      `आपका UTR ${existing.utr_number} एडमिन सत्यापन में अस्वीकृत हुआ${adminNote ? `: ${adminNote}` : '।'} कृपया सही UTR दर्ज करें या सहायता पर संपर्क करें।`,
-      `Your UTR ${existing.utr_number} could not be verified${adminNote ? `: ${adminNote}` : '.'} Please re-check your Transaction ID or contact support.`
+      `Class ${classLevel} भुगतान सत्यापन अस्वीकृत`,
+      `Class ${classLevel} Payment Verification Rejected`,
+      `आपका UTR ${existing.utr_number} एडमिन सत्यापन में अस्वीकृत हुआ${adminNote ? `: ${adminNote}` : '।'} कृपया सही screenshot / UTR दोबारा भेजें।`,
+      `Your UTR ${existing.utr_number} could not be verified${adminNote ? `: ${adminNote}` : '.'} Please re-submit a valid screenshot / Transaction ID.`
     );
 
     logStudentActivity(
@@ -5986,8 +6927,8 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
       'admin',
       'payment',
       'manual_upi_rejected',
-      'एडमिन ने PhonePe / UPI भुगतान अस्वीकृत किया',
-      'Admin Rejected Manual PhonePe / UPI Payment',
+      `एडमिन ने Class ${classLevel} PhonePe / UPI भुगतान अस्वीकृत किया`,
+      `Admin Rejected Class ${classLevel} Manual PhonePe / UPI Payment`,
       `UTR: ${existing.utr_number}${adminNote ? ` · ${adminNote}` : ''}`
     );
 
@@ -5995,6 +6936,8 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
       .prepare(
         `SELECT m.id, m.submission_key, m.student_id, m.student_uid,
                 u.name as student_name, u.email as student_email, u.phone as student_phone,
+                COALESCE(NULLIF(u.class_name, ''), 'Class 10') as student_class_name,
+                COALESCE(NULLIF(m.class_level, ''), '10') as class_level,
                 m.utr_number, m.amount_inr, m.upi_app, m.payer_note,
                 m.screenshot_url, m.screenshot_original_name,
                 m.status, m.admin_note, m.verified_by, m.verified_at, m.expiry_date,
@@ -6008,281 +6951,14 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
     res.json({
       ok: true,
       action: 'reject',
+      class_level: classLevel,
       submission: updatedSubmission,
       student_firebase_uid: studentRow.firebase_uid || null,
     });
   });
 
-app.post('/api/payments/create-order', requireStudent, async (req, res) => {
-  if (req.authCtx!.role === 'admin' || !req.authCtx!.userId) {
-    res.status(400).json({ error: 'एडमिन खाते के पास पहले से पूर्ण एक्सेस है।' });
-    return;
-  }
-
-  enforceSubscriptionExpiry(req.authCtx!.userId);
-  const currentSubRow = db
-    .prepare('SELECT subscription_status, subscription_expires_at FROM users WHERE id = ? LIMIT 1')
-    .get(req.authCtx!.userId) as
-    | { subscription_status: string; subscription_expires_at: string | null }
-    | undefined;
-  const remainingDays =
-    currentSubRow?.subscription_status === 'active'
-      ? computeRemainingDays(currentSubRow.subscription_expires_at)
-      : 0;
-
-  if (currentSubRow?.subscription_status === 'active' && remainingDays > RENEWAL_WINDOW_DAYS) {
-    res.status(409).json({
-      error: `आपकी प्रीमियम सदस्यता अभी सक्रिय है (${remainingDays} दिन शेष हैं)। नवीनीकरण (Renewal) अंतिम ${RENEWAL_WINDOW_DAYS} दिनों में या समाप्ति के बाद उपलब्ध होगा।`,
-    });
-    return;
-  }
-
-  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
-
-  if (!keyId || !keySecret) {
-    res.status(503).json({
-      code: 'RAZORPAY_NOT_CONFIGURED',
-      error:
-        'Razorpay भुगतान गेटवे अभी सर्वर पर कॉन्फ़िगर नहीं है। नकली भुगतान स्वीकार नहीं किया जाता। कृपया सर्वर Secrets में RAZORPAY_KEY_ID और RAZORPAY_KEY_SECRET जोड़ें।',
-    });
-    return;
-  }
-
-  const requestedApp = String(req.body?.upi_app || 'other_upi').trim();
-  const upiApp = VALID_UPI_APPS.has(requestedApp) ? requestedApp : 'other_upi';
-
-  try {
-    const activePriceInr = getActiveCoursePriceInr();
-    const amountPaise = activePriceInr * 100;
-    const receipt = `topper_${req.authCtx!.userId}_${Date.now()}`;
-    const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-
-    const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${basicAuth}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        amount: amountPaise,
-        currency: 'INR',
-        receipt,
-        payment_capture: 1,
-        notes: {
-          app: 'UP BOARD CLASS 10 TOPPER',
-          owner: 'MR. RITESH BABU',
-          plan_name: PREMIUM_PLAN_NAME,
-          student_id: String(req.authCtx!.userId),
-          upi_app: upiApp,
-          validity_days: String(SUBSCRIPTION_VALIDITY_DAYS),
-        },
-      }),
-    });
-
-    if (!rzpRes.ok) {
-      const errText = await rzpRes.text();
-      res.status(502).json({
-        error: `Razorpay ऑर्डर निर्माण विफल रहा (HTTP ${rzpRes.status}). कृपया अपने Razorpay API कुंजियों की जाँच करें।`,
-        details: errText.slice(0, 200),
-      });
-      return;
-    }
-
-    const orderData = (await rzpRes.json()) as { id: string; amount: number; currency: string };
-    db.prepare(
-      "INSERT INTO payment_orders (user_id, razorpay_order_id, amount_paise, currency, upi_app, status) VALUES (?, ?, ?, ?, ?, 'created')"
-    ).run(req.authCtx!.userId, orderData.id, orderData.amount, orderData.currency, upiApp);
-
-    res.json({
-      order_id: orderData.id,
-      amount: orderData.amount,
-      currency: orderData.currency,
-      plan_name: PREMIUM_PLAN_NAME,
-      validity_days: SUBSCRIPTION_VALIDITY_DAYS,
-      upi_app: upiApp,
-      key_id: keyId,
-      student_id: req.authCtx!.userId,
-      student_name: req.authCtx!.user!.name,
-      student_email: req.authCtx!.user!.email,
-      student_phone: req.authCtx!.user!.phone,
-    });
-  } catch {
-    res.status(502).json({
-      error: 'Razorpay सर्वर से संपर्क नहीं हो सका। कृपया इंटरनेट व API कुंजी जांचें।',
-    });
-  }
-});
-
-app.post('/api/payments/verify', requireStudent, async (req, res) => {
-  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
-  if (!keyId || !keySecret) {
-    res.status(503).json({ error: 'Razorpay सर्वर सीक्रेट कॉन्फ़िगर नहीं है।' });
-    return;
-  }
-
-  const orderId = String(req.body?.razorpay_order_id || '').trim();
-  const paymentId = String(req.body?.razorpay_payment_id || '').trim();
-  const signature = String(req.body?.razorpay_signature || '').trim();
-
-  if (!orderId || !paymentId || !signature) {
-    res.status(400).json({ error: 'अधूरा Razorpay भुगतान सत्यापन डेटा।' });
-    return;
-  }
-
-  const pendingOrder = db
-    .prepare('SELECT id, user_id, amount_paise, currency, upi_app, status FROM payment_orders WHERE razorpay_order_id = ? AND user_id = ?')
-    .get(orderId, req.authCtx!.userId) as
-    | { id: number; user_id: number; amount_paise: number; currency: string; upi_app: string; status: string }
-    | undefined;
-
-  if (!pendingOrder) {
-    res.status(404).json({ error: 'संबंधित भुगतान ऑर्डर नहीं मिला।' });
-    return;
-  }
-
-  // 1. Cryptographic signature check
-  const expectedSig = crypto.createHmac('sha256', keySecret).update(`${orderId}|${paymentId}`).digest('hex');
-  const sigA = Buffer.from(signature);
-  const sigB = Buffer.from(expectedSig);
-
-  if (sigA.length !== sigB.length || !crypto.timingSafeEqual(sigA, sigB)) {
-    db.prepare("UPDATE payment_orders SET status = 'failed' WHERE id = ?").run(pendingOrder.id);
-    res.status(400).json({ error: 'Razorpay डिजिटल हस्ताक्षर सत्यापन विफल रहा।' });
-    return;
-  }
-
-  // 2. Server-to-server Razorpay Payment Status Verification (never trust client alone)
-  try {
-    const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-    const rzpPayRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
-      method: 'GET',
-      headers: { Authorization: `Basic ${basicAuth}` },
-    });
-
-    if (!rzpPayRes.ok) {
-      res.status(502).json({
-        error: 'Razorpay सर्वर से भुगतान की पुष्टि नहीं हो सकी। पुष्टि होते ही वेबहुक द्वारा प्रीमियम सक्रिय हो जाएगा।',
-      });
-      return;
-    }
-
-    const rzpPayment = (await rzpPayRes.json()) as {
-      id: string;
-      order_id: string;
-      amount: number;
-      currency: string;
-      status: string;
-      method?: string;
-    };
-
-    if (
-      rzpPayment.order_id !== orderId ||
-      rzpPayment.amount !== pendingOrder.amount_paise ||
-      rzpPayment.currency !== 'INR'
-    ) {
-      db.prepare("UPDATE payment_orders SET status = 'failed' WHERE id = ?").run(pendingOrder.id);
-      res.status(400).json({ error: 'भुगतान राशि या ऑर्डर विवरण मेल नहीं खाता।' });
-      return;
-    }
-
-    if (rzpPayment.status !== 'captured') {
-      res.status(202).json({
-        verified: false,
-        pending: true,
-        error: `आपका UPI भुगतान अभी प्रक्रिया में है (स्थिति: ${rzpPayment.status})। Razorpay से पुष्टि (capture) होते ही आपकी सदस्यता स्वतः सक्रिय हो जाएगी।`,
-      });
-      return;
-    }
-  } catch {
-    res.status(502).json({
-      error: 'Razorpay सर्वर सत्यापन में अस्थायी त्रुटि। कृपया थोड़ी देर बाद डैशबोर्ड रिफ्रेश करें।',
-    });
-    return;
-  }
-
-  const paymentRecord = activateVerifiedMembership({
-    studentId: req.authCtx!.userId!,
-    orderDbId: pendingOrder.id,
-    orderId,
-    paymentId,
-    amountPaise: pendingOrder.amount_paise,
-    upiApp: pendingOrder.upi_app || 'other_upi',
-    source: 'server_verify',
-  });
-
-  const updatedUser = db
-    .prepare(
-      'SELECT id, name, email, phone, photo_url, class_name, role, subscription_status, subscription_started_at, subscription_expires_at, created_at, firebase_uid FROM users WHERE id = ?'
-    )
-    .get(req.authCtx!.userId);
-
-  res.json({ verified: true, user: updatedUser, payment: paymentRecord });
-});
-
-// --- Official Razorpay Server Webhook Endpoint (HMAC-SHA256 Raw Body Verified) ---
-app.post('/api/payments/webhook', (req, res) => {
-  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
-  if (!webhookSecret) {
-    res.status(503).json({ error: 'Razorpay webhook secret not configured.' });
-    return;
-  }
-
-  const signature = String(req.headers['x-razorpay-signature'] || '').trim();
-  const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
-
-  if (!signature || !rawBody) {
-    res.status(400).json({ error: 'Missing webhook signature or payload.' });
-    return;
-  }
-
-  const expectedSig = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
-  const sigA = Buffer.from(signature);
-  const sigB = Buffer.from(expectedSig);
-
-  if (sigA.length !== sigB.length || !crypto.timingSafeEqual(sigA, sigB)) {
-    res.status(401).json({ error: 'Invalid Razorpay webhook signature.' });
-    return;
-  }
-
-  const event = String(req.body?.event || '');
-  const paymentEntity = req.body?.payload?.payment?.entity;
-
-  if ((event === 'payment.captured' || event === 'order.paid') && paymentEntity) {
-    const orderId = String(paymentEntity.order_id || '').trim();
-    const paymentId = String(paymentEntity.id || '').trim();
-    const amount = Number(paymentEntity.amount || 0);
-    const currency = String(paymentEntity.currency || '');
-
-    if (orderId && paymentId && currency === 'INR') {
-      const orderRow = db
-        .prepare('SELECT id, user_id, amount_paise, upi_app FROM payment_orders WHERE razorpay_order_id = ? LIMIT 1')
-        .get(orderId) as { id: number; user_id: number; amount_paise: number; upi_app: string } | undefined;
-
-      if (orderRow && amount === orderRow.amount_paise) {
-        activateVerifiedMembership({
-          studentId: orderRow.user_id,
-          orderDbId: orderRow.id,
-          orderId,
-          paymentId,
-          amountPaise: orderRow.amount_paise,
-          upiApp: orderRow.upi_app || 'other_upi',
-          source: 'webhook',
-        });
-      }
-    }
-  } else if (event === 'payment.failed' && paymentEntity?.order_id) {
-    db.prepare("UPDATE payment_orders SET status = 'failed' WHERE razorpay_order_id = ? AND status != 'paid'").run(
-      String(paymentEntity.order_id)
-    );
-  }
-
-  res.json({ received: true });
-});
-
 // ============================================================================
-// ADMIN CONTENT MANAGEMENT SYSTEM API (MR. RITESH BABU)
+// ADMIN CONTENT MANAGEMENT SYSTEM API (MR, RITESH BABU)
 // ============================================================================
 app.get('/api/admin/summary', requireAdmin, (_req, res) => {
   enforceSubscriptionExpiry();
@@ -6320,9 +6996,13 @@ app.get('/api/admin/summary', requireAdmin, (_req, res) => {
   ).count;
   const books = matBooks + cmsBooks;
   const pdfs = matPdfs + cmsPdfs + notePdfs + pyqPdfs;
-  const boardPapers = (
+  const matBoardPapers = (
     db.prepare("SELECT COUNT(*) as count FROM study_materials WHERE category = 'board_paper'").get() as { count: number }
   ).count;
+  const upmspPapersCount = (
+    db.prepare('SELECT COUNT(*) as count FROM upmsp_papers WHERE COALESCE(published, 1) = 1').get() as { count: number }
+  ).count;
+  const boardPapers = matBoardPapers + upmspPapersCount;
   const cmsPyqPapers = (
     db.prepare("SELECT COUNT(*) as count FROM cms_pdfs WHERE content_type IN ('pyq', 'board_paper')").get() as { count: number }
   ).count;
@@ -6460,12 +7140,21 @@ app.post('/api/admin/chapters', requireAdmin, (req, res) => {
     return;
   }
 
+  const isPremium =
+    req.body?.is_premium === 1 ||
+    req.body?.is_premium === true ||
+    req.body?.is_premium === '1' ||
+    req.body?.from_quick_box === true ||
+    req.body?.from_quick_box === '1'
+      ? 1
+      : 0;
+
   const info = db
     .prepare(
-      `INSERT INTO chapters (subject_id, unit_hi, unit_en, chapter_number, title_hi, title_en, marks_weightage, is_official_2026_27, syllabus_notes_hi, syllabus_notes_en)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+      `INSERT INTO chapters (subject_id, unit_hi, unit_en, chapter_number, title_hi, title_en, marks_weightage, is_official_2026_27, syllabus_notes_hi, syllabus_notes_en, is_premium)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
     )
-    .run(subjectId, unitHi, unitEn, chapterNumber, titleHi, titleEn, marksWeightage, notesHi, notesEn);
+    .run(subjectId, unitHi, unitEn, chapterNumber, titleHi, titleEn, marksWeightage, notesHi, notesEn, isPremium);
 
   if (req.body?.notify_students !== false) {
     const subjRow = db
@@ -6559,7 +7248,10 @@ app.post('/api/admin/materials', requireAdmin, upload.single('pdf'), (req, res) 
     const answerHi = String(req.body?.answer_hi || '').trim();
     const answerEn = String(req.body?.answer_en || answerHi).trim();
     const examYear = req.body?.exam_year ? Number(req.body.exam_year) : null;
-    const isPremium = req.body?.is_premium === '1' || req.body?.is_premium === true ? 1 : 0;
+    const isPremium =
+      req.body?.is_premium === '0' || req.body?.is_premium === 0 || req.body?.is_premium === 'false' || req.body?.is_premium === false
+        ? 0
+        : 1;
     const published = req.body?.published === '0' || req.body?.published === 'false' || req.body?.published === false ? 0 : 1;
 
     if (!titleHi) {
@@ -6569,7 +7261,19 @@ app.post('/api/admin/materials', requireAdmin, upload.single('pdf'), (req, res) 
 
     let pdfFilename: string | null = null;
     let pdfOriginalName: string | null = null;
-    if (req.file) {
+    let storageUrl: string | null = null;
+    if (req.body?.storage_url && isValidSupabaseStorageUrl(String(req.body.storage_url))) {
+      storageUrl = String(req.body.storage_url).trim().slice(0, 1500);
+      pdfOriginalName = String(req.body.pdf_original_name || 'material.pdf').trim().slice(0, 200);
+    } else if (req.body?.uploaded_filename) {
+      const pre = resolveUploadedClass10Pdf(req.body.uploaded_filename);
+      if (!pre) {
+        res.status(400).json({ error: 'अपलोड की गई PDF फ़ाइल सत्यापित नहीं हुई। कृपया दोबारा अपलोड करें।' });
+        return;
+      }
+      pdfFilename = pre.filename;
+      pdfOriginalName = String(req.body.pdf_original_name || pre.filename).trim().slice(0, 200);
+    } else if (req.file) {
       const saved = saveValidatedPdf(req.file);
       pdfFilename = saved.filename;
       pdfOriginalName = saved.originalName;
@@ -6581,8 +7285,8 @@ app.post('/api/admin/materials', requireAdmin, upload.single('pdf'), (req, res) 
           `INSERT INTO study_materials (
             subject_id, chapter_id, category, content_label, title_hi, title_en,
             content_hi, content_en, answer_hi, answer_en,
-            exam_year, pdf_filename, pdf_original_name, is_premium, published, verified_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MR. RITESH BABU')`
+            exam_year, pdf_filename, pdf_original_name, storage_url, is_premium, published, verified_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MR, RITESH BABU')`
         )
         .run(
           subjectId,
@@ -6598,6 +7302,7 @@ app.post('/api/admin/materials', requireAdmin, upload.single('pdf'), (req, res) 
           examYear || null,
           pdfFilename,
           pdfOriginalName,
+          storageUrl,
           isPremium,
           published
         );
@@ -6651,8 +7356,8 @@ app.put('/api/admin/materials/:id', requireAdmin, upload.single('pdf'), (req, re
     }
 
     const existing = db
-      .prepare('SELECT id, pdf_filename, pdf_original_name FROM study_materials WHERE id = ?')
-      .get(id) as { id: number; pdf_filename: string | null; pdf_original_name: string | null } | undefined;
+      .prepare('SELECT id, pdf_filename, pdf_original_name, storage_url FROM study_materials WHERE id = ?')
+      .get(id) as { id: number; pdf_filename: string | null; pdf_original_name: string | null; storage_url: string | null } | undefined;
 
     if (!existing) {
       res.status(404).json({ error: 'सामग्री नहीं मिली।' });
@@ -6676,7 +7381,10 @@ app.put('/api/admin/materials/:id', requireAdmin, upload.single('pdf'), (req, re
     const answerHi = String(req.body?.answer_hi || '').trim();
     const answerEn = String(req.body?.answer_en || answerHi).trim();
     const examYear = category === 'board_paper' && req.body?.exam_year ? Number(req.body.exam_year) : null;
-    const isPremium = req.body?.is_premium === '1' || req.body?.is_premium === true ? 1 : 0;
+    const isPremium =
+      req.body?.is_premium === '0' || req.body?.is_premium === 0 || req.body?.is_premium === 'false' || req.body?.is_premium === false
+        ? 0
+        : 1;
     const published = req.body?.published === '0' || req.body?.published === 'false' || req.body?.published === false ? 0 : 1;
 
     if (!titleHi) {
@@ -6686,8 +7394,28 @@ app.put('/api/admin/materials/:id', requireAdmin, upload.single('pdf'), (req, re
 
     let pdfFilename = existing.pdf_filename;
     let pdfOriginalName = existing.pdf_original_name;
+    let storageUrl = existing.storage_url || null;
 
-    if (req.file) {
+    if (req.body?.storage_url && isValidSupabaseStorageUrl(String(req.body.storage_url))) {
+      storageUrl = String(req.body.storage_url).trim().slice(0, 1500);
+      pdfFilename = null;
+      pdfOriginalName = String(req.body.pdf_original_name || existing.pdf_original_name || 'material.pdf').trim().slice(0, 200);
+    } else if (req.body?.uploaded_filename) {
+      const pre = resolveUploadedClass10Pdf(req.body.uploaded_filename);
+      if (!pre) {
+        res.status(400).json({ error: 'अपलोड की गई PDF फ़ाइल सत्यापित नहीं हुई। कृपया दोबारा अपलोड करें।' });
+        return;
+      }
+      if (existing.pdf_filename && existing.pdf_filename !== pre.filename) {
+        const oldPath = path.resolve(UPLOAD_PDF_DIR, existing.pdf_filename);
+        if (oldPath.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(oldPath)) {
+          fs.unlinkSync(oldPath);
+        }
+      }
+      pdfFilename = pre.filename;
+      pdfOriginalName = String(req.body.pdf_original_name || pre.filename).trim().slice(0, 200);
+      storageUrl = null;
+    } else if (req.file) {
       const saved = saveValidatedPdf(req.file);
       // Clean up replaced PDF safely inside UPLOAD_PDF_DIR
       if (existing.pdf_filename) {
@@ -6698,6 +7426,7 @@ app.put('/api/admin/materials/:id', requireAdmin, upload.single('pdf'), (req, re
       }
       pdfFilename = saved.filename;
       pdfOriginalName = saved.originalName;
+      storageUrl = null;
     }
 
     db.prepare(
@@ -6705,7 +7434,7 @@ app.put('/api/admin/materials/:id', requireAdmin, upload.single('pdf'), (req, re
        SET subject_id = ?, chapter_id = ?, category = ?, content_label = ?,
            title_hi = ?, title_en = ?, content_hi = ?, content_en = ?,
            answer_hi = ?, answer_en = ?, exam_year = ?,
-           pdf_filename = ?, pdf_original_name = ?, is_premium = ?, published = ?, verified_by = 'MR. RITESH BABU'
+           pdf_filename = ?, pdf_original_name = ?, storage_url = ?, is_premium = ?, published = ?, verified_by = 'MR, RITESH BABU'
        WHERE id = ?`
     ).run(
       subjectId,
@@ -6721,12 +7450,13 @@ app.put('/api/admin/materials/:id', requireAdmin, upload.single('pdf'), (req, re
       examYear,
       pdfFilename,
       pdfOriginalName,
+      storageUrl,
       isPremium,
       published,
       id
     );
 
-    res.json({ ok: true, pdf_filename: pdfFilename, pdf_original_name: pdfOriginalName, published });
+    res.json({ ok: true, pdf_filename: pdfFilename, pdf_original_name: pdfOriginalName, storage_url: storageUrl, published });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'सामग्री अपडेट करने में त्रुटि।' });
   }
@@ -6857,6 +7587,273 @@ app.post('/api/admin/mcqs', requireAdmin, (req, res) => {
 
   res.status(201).json({ id: Number(info.lastInsertRowid), difficulty, published });
 });
+
+const bulkQuestionUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
+
+function normalizeBulkHeaderKey(raw: string): string {
+  return String(raw || '')
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[_\s-]+/g, ' ');
+}
+
+function resolveSubjectIdForBulk(raw: string): SubjectId | null {
+  const key = String(raw || '').trim().toLowerCase();
+  if (!key) return null;
+  if (key === 'hindi' || key === 'हिन्दी' || key === 'हिंदी' || key === '901') return 'hindi';
+  if (key === 'english' || key === 'अंग्रेजी' || key === 'अंग्रेज़ी' || key === '917') return 'english';
+  if (key === 'maths' || key === 'math' || key === 'mathematics' || key === 'गणित' || key === '928') return 'maths';
+  if (key === 'science' || key === 'विज्ञान' || key === '931') return 'science';
+  if (
+    key === 'social_science' ||
+    key === 'social science' ||
+    key === 'socialscience' ||
+    key === 'sst' ||
+    key === 'सामाजिक विज्ञान' ||
+    key === '932'
+  ) {
+    return 'social_science';
+  }
+  if (key === 'drawing' || key === 'art' || key === 'चित्रकला' || key === 'कला' || key === '936') return 'drawing';
+  return null;
+}
+
+function resolveCorrectOptionForBulk(raw: string): 'A' | 'B' | 'C' | 'D' | null {
+  const cleaned = String(raw || '').trim().toUpperCase().replace(/^OPTION\s+/, '');
+  if (cleaned === 'A' || cleaned === 'B' || cleaned === 'C' || cleaned === 'D') {
+    return cleaned;
+  }
+  return null;
+}
+
+app.post(
+  '/api/admin/mcqs/bulk-upload',
+  requireAdmin,
+  (req, res, next) => {
+    bulkQuestionUpload.single('file')(req, res, (err: any) => {
+      if (err) {
+        res.status(400).json({ error: 'Galat Format Hai — File 5 MB se badi hai ya invalid hai.' });
+        return;
+      }
+      next();
+    });
+  },
+  (req, res) => {
+    const file = req.file;
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      res.status(400).json({ error: 'Galat Format Hai — Koi valid Excel / CSV file nahi mili.' });
+      return;
+    }
+
+    const originalName = String(file.originalname || '').toLowerCase();
+    if (!originalName.endsWith('.xlsx') && !originalName.endsWith('.xls') && !originalName.endsWith('.csv')) {
+      res.status(400).json({
+        error: 'Galat Format Hai — Sirf Excel (.xlsx / .xls) ya CSV (.csv) file upload karein.',
+      });
+      return;
+    }
+
+    let rawRows: Array<Array<unknown>>;
+    try {
+      const workbook = XLSX.read(file.buffer, { type: 'buffer', raw: false });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) {
+        res.status(400).json({ error: 'Galat Format Hai — File me koi sheet nahi mili.' });
+        return;
+      }
+      const sheet = workbook.Sheets[firstSheetName];
+      rawRows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: false }) as Array<Array<unknown>>;
+    } catch {
+      res.status(400).json({ error: 'Galat Format Hai — File padhi nahi ja saki.' });
+      return;
+    }
+
+    if (!rawRows || rawRows.length < 2) {
+      res.status(400).json({
+        error: 'Galat Format Hai — File me header aur kam se kam 1 question row honi chahiye.',
+      });
+      return;
+    }
+
+    const headerCells = (rawRows[0] || []).map((cell) => normalizeBulkHeaderKey(String(cell ?? '')));
+    const findCol = (aliases: string[]): number => headerCells.findIndex((h) => aliases.includes(h));
+
+    const colSubject = findCol(['subject', 'विषय']);
+    const colChapter = findCol(['chapter', 'chapter number', 'chapter id', 'अध्याय']);
+    const colQuestionHi = findCol(['question hindi', 'question hi', 'question', 'प्रश्न हिंदी', 'प्रश्न']);
+    const colQuestionEn = findCol(['question english', 'question en', 'प्रश्न अंग्रेजी']);
+    const colOptA = findCol(['option a', 'a', 'विकल्प a']);
+    const colOptB = findCol(['option b', 'b', 'विकल्प b']);
+    const colOptC = findCol(['option c', 'c', 'विकल्प c']);
+    const colOptD = findCol(['option d', 'd', 'विकल्प d']);
+    const colCorrect = findCol(['correct', 'correct answer', 'answer', 'सही उत्तर']);
+    const colExpHi = findCol(['explanation hindi', 'explanation hi', 'व्याख्या हिंदी']);
+    const colExpEn = findCol(['explanation english', 'explanation en', 'व्याख्या अंग्रेजी']);
+
+    const requiredMissing =
+      colSubject < 0 ||
+      colChapter < 0 ||
+      colQuestionHi < 0 ||
+      colQuestionEn < 0 ||
+      colOptA < 0 ||
+      colOptB < 0 ||
+      colOptC < 0 ||
+      colOptD < 0 ||
+      colCorrect < 0 ||
+      colExpHi < 0 ||
+      colExpEn < 0;
+
+    if (requiredMissing) {
+      res.status(400).json({
+        error:
+          'Galat Format Hai — Sahi columns hone chahiye: Subject, Chapter, Question Hindi, Question English, Option A, Option B, Option C, Option D, Correct, Explanation Hindi, Explanation English',
+      });
+      return;
+    }
+
+    const allChapters = db
+      .prepare('SELECT id, subject_id, chapter_number, title_hi, title_en FROM chapters')
+      .all() as Array<{
+      id: number;
+      subject_id: string;
+      chapter_number: number;
+      title_hi: string;
+      title_en: string;
+    }>;
+
+    const findChapterId = (subj: SubjectId, rawChapter: string): number | null => {
+      const val = String(rawChapter || '').trim();
+      if (!val) return null;
+      const lower = val.toLowerCase();
+      const subjChapters = allChapters.filter((c) => c.subject_id === subj);
+
+      const numMatch = val.match(/^\d+$/);
+      if (numMatch) {
+        const num = Number(val);
+        const byNum = subjChapters.find((c) => c.chapter_number === num);
+        if (byNum) return byNum.id;
+        const byId = subjChapters.find((c) => c.id === num);
+        if (byId) return byId.id;
+      }
+
+      const exact = subjChapters.find(
+        (c) => c.title_hi.trim().toLowerCase() === lower || c.title_en.trim().toLowerCase() === lower
+      );
+      if (exact) return exact.id;
+
+      const partial = subjChapters.find(
+        (c) => c.title_hi.toLowerCase().includes(lower) || c.title_en.toLowerCase().includes(lower)
+      );
+      return partial ? partial.id : null;
+    };
+
+    const insertStmt = db.prepare(
+      `INSERT INTO mcq_questions (
+        subject_id, chapter_id, content_label, difficulty, question_hi, question_en,
+        option_a_hi, option_b_hi, option_c_hi, option_d_hi,
+        option_a_en, option_b_en, option_c_en, option_d_en,
+        correct_option, explanation_hi, explanation_en, is_premium, is_mock_eligible, published
+      ) VALUES (?, ?, 'verified', 'medium', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, 1)`
+    );
+
+    const errors: string[] = [];
+    const addedIds: number[] = [];
+    let skippedCount = 0;
+
+    const runInsert = db.transaction(() => {
+      for (let i = 1; i < rawRows.length; i++) {
+        const row = rawRows[i] || [];
+        const excelRowNo = i + 1;
+        const cell = (idx: number) => String(row[idx] ?? '').trim();
+
+        const rawSubject = cell(colSubject);
+        const rawChapter = cell(colChapter);
+        const qHi = cell(colQuestionHi);
+        const qEn = cell(colQuestionEn) || qHi;
+        const optA = cell(colOptA);
+        const optB = cell(colOptB);
+        const optC = cell(colOptC);
+        const optD = cell(colOptD);
+        const correct = resolveCorrectOptionForBulk(cell(colCorrect));
+        const expHi = cell(colExpHi);
+        const expEn = cell(colExpEn) || expHi;
+
+        if (!rawSubject && !rawChapter && !qHi && !optA && !optB && !optC && !optD) {
+          continue;
+        }
+
+        const subjectId = resolveSubjectIdForBulk(rawSubject);
+        if (!subjectId) {
+          skippedCount++;
+          if (errors.length < 20) errors.push(`Row ${excelRowNo}: Invalid Subject "${rawSubject}"`);
+          continue;
+        }
+
+        const chapterId = findChapterId(subjectId, rawChapter);
+        if (!chapterId) {
+          skippedCount++;
+          if (errors.length < 20) errors.push(`Row ${excelRowNo}: Chapter "${rawChapter}" not found in ${subjectId}`);
+          continue;
+        }
+
+        if (!qHi || !optA || !optB || !optC || !optD || !correct) {
+          skippedCount++;
+          if (errors.length < 20) {
+            errors.push(`Row ${excelRowNo}: Missing question, options (A-D), or valid Correct (A/B/C/D)`);
+          }
+          continue;
+        }
+
+        const info = insertStmt.run(
+          subjectId,
+          chapterId,
+          qHi,
+          qEn,
+          optA,
+          optB,
+          optC,
+          optD,
+          optA,
+          optB,
+          optC,
+          optD,
+          correct,
+          expHi,
+          expEn
+        );
+        addedIds.push(Number(info.lastInsertRowid));
+      }
+    });
+
+    try {
+      runInsert();
+    } catch {
+      res.status(400).json({ error: 'Galat Format Hai — Questions save nahi ho sake.' });
+      return;
+    }
+
+    if (addedIds.length === 0) {
+      res.status(400).json({
+        error: `Galat Format Hai — Koi valid question nahi mila (${skippedCount} rows skip hui).`,
+        errors,
+      });
+      return;
+    }
+
+    res.status(201).json({
+      ok: true,
+      addedCount: addedIds.length,
+      skippedCount,
+      addedIds,
+      errors,
+      message: `${addedIds.length} question safaltapoorvak add ho gaye${skippedCount > 0 ? ` (${skippedCount} skip)` : ''}. Purane MCQ safe hain.`,
+    });
+  }
+);
 
 app.put('/api/admin/mcqs/:id', requireAdmin, (req, res) => {
   const id = Number(req.params.id);
@@ -7213,18 +8210,338 @@ app.patch('/api/admin/students/:id/subscription', requireAdmin, (req, res) => {
   res.status(400).json({ error: 'अमान्य सदस्यता क्रिया (activate या revoke चुनें)।' });
 });
 
-app.delete('/api/admin/students/:id', requireAdmin, (req, res) => {
+// --- Student: Mark manual WhatsApp payment as Pending (NEVER auto-activates!) ---
+app.post('/api/payments/i-have-paid', requireStudent, (req, res) => {
+  const userId = req.authCtx!.userId;
+  if (!userId || req.authCtx!.role !== 'student') {
+    res.status(400).json({ error: 'यह विकल्प केवल छात्रों के लिए है।' });
+    return;
+  }
+
+  const student = db
+    .prepare("SELECT id, name, phone, firebase_uid, subscription_status, COALESCE(payment_request_status, 'free') as payment_request_status FROM users WHERE id = ? AND role = 'student'")
+    .get(userId) as
+    | {
+        id: number;
+        name: string;
+        phone: string;
+        firebase_uid?: string | null;
+        subscription_status: 'free' | 'active';
+        payment_request_status: 'free' | 'pending' | 'active';
+      }
+    | undefined;
+
+  if (!student) {
+    res.status(404).json({ error: 'छात्र खाता नहीं मिला।' });
+    return;
+  }
+
+  if (student.subscription_status === 'active') {
+    res.json({ ok: true, status: 'active', message: 'आपका Premium पहले से Active है!' });
+    return;
+  }
+
+  const tx = db.transaction(() => {
+    db.prepare("UPDATE users SET payment_request_status = 'pending', rejection_reason = '' WHERE id = ?").run(userId);
+    const existingPending = db
+      .prepare("SELECT id FROM manual_upi_payments WHERE student_id = ? AND COALESCE(NULLIF(class_level, ''), '10') = '10' AND status = 'pending' LIMIT 1")
+      .get(userId);
+    if (!existingPending) {
+      const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+      const utrPlaceholder = `WA_${userId}_${Date.now()}`;
+      const submissionKey = `wa_${userId}_${Date.now()}_${suffix}`;
+      db.prepare(
+        `INSERT INTO manual_upi_payments (
+          submission_key, student_id, student_uid, utr_number, amount_inr, upi_app, payer_note,
+          screenshot_url, screenshot_original_name, class_level, status
+        ) VALUES (?, ?, ?, ?, 49, 'whatsapp_manual', ?, '', '', '10', 'pending')`
+      ).run(
+        submissionKey,
+        userId,
+        student.firebase_uid || '',
+        utrPlaceholder,
+        `WhatsApp payment claimed by ${student.name} (${student.phone || 'no phone'}) [Class 10]`
+      );
+    }
+  });
+  tx();
+  void syncStudentToSupabaseSafely(userId);
+
+  logStudentActivity(
+    userId,
+    'student',
+    'payment',
+    'whatsapp_payment_claimed',
+    'छात्र ने "Maine Payment Kar Diya Hai" दबाया (Class 10)',
+    'Student clicked I Have Paid (WhatsApp ₹49 · Class 10)',
+    `Phone: ${student.phone || '—'}`
+  );
+
+  res.json({
+    ok: true,
+    status: 'pending',
+    message: 'Aapki payment check ho rahi hai, thoda wait karo',
+  });
+});
+
+// --- Admin Quick Activation Panel (MR, RITESH BABU only) ---
+app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const params: unknown[] = [];
+  let searchSql = '';
+  if (q) {
+    const like = `%${q}%`;
+    searchSql =
+      " AND (u.phone LIKE ? OR LOWER(u.name) LIKE LOWER(?) OR LOWER(COALESCE(u.class_name, 'Class 10')) LIKE LOWER(?))";
+    params.push(like, like, like);
+  }
+
+  const rows = db
+    .prepare(
+      `SELECT u.id, u.name, u.phone, u.email,
+              COALESCE(NULLIF(u.class_name, ''), 'Class 10') as class_name,
+              u.created_at, u.last_login_at,
+              u.subscription_status,
+              u.subscription_expires_at,
+              COALESCE(u.payment_request_status, 'free') as payment_request_status,
+              COALESCE(u.rejection_reason, '') as rejection_reason,
+              COALESCE(u.subscription_status_12, 'free') as subscription_status_12,
+              u.subscription_expires_at_12,
+              COALESCE(u.payment_request_status_12, 'free') as payment_request_status_12,
+              COALESCE(u.rejection_reason_12, '') as rejection_reason_12,
+              (SELECT COUNT(*) FROM manual_upi_payments m WHERE m.student_id = u.id AND COALESCE(NULLIF(m.class_level, ''), '10') = '10' AND m.status = 'pending') as pending_count_10,
+              (SELECT COUNT(*) FROM manual_upi_payments m WHERE m.student_id = u.id AND COALESCE(NULLIF(m.class_level, ''), '10') = '12' AND m.status = 'pending') as pending_count_12
+       FROM users u
+       WHERE u.role = 'student'${searchSql}
+       ORDER BY u.id DESC
+       LIMIT 500`
+    )
+    .all(...params) as Array<{
+    id: number;
+    name: string;
+    phone: string;
+    email: string;
+    class_name: string;
+    created_at: string;
+    last_login_at: string | null;
+    subscription_status: 'free' | 'active';
+    subscription_expires_at: string | null;
+    payment_request_status: 'free' | 'pending' | 'active' | 'rejected';
+    rejection_reason: string;
+    subscription_status_12: 'free' | 'active';
+    subscription_expires_at_12: string | null;
+    payment_request_status_12: 'free' | 'pending' | 'active' | 'rejected';
+    rejection_reason_12: string;
+    pending_count_10: number;
+    pending_count_12: number;
+  }>;
+
+  const latestPaymentRows = db
+    .prepare(
+      `SELECT id, student_id, COALESCE(NULLIF(class_level, ''), '10') as class_level,
+              utr_number, amount_inr, upi_app, screenshot_url, screenshot_original_name,
+              status, admin_note, created_at
+       FROM manual_upi_payments
+       ORDER BY id DESC
+       LIMIT 1000`
+    )
+    .all() as Array<{
+    id: number;
+    student_id: number;
+    class_level: '10' | '12';
+    utr_number: string;
+    amount_inr: number;
+    upi_app: string;
+    screenshot_url: string;
+    screenshot_original_name: string;
+    status: 'pending' | 'approved' | 'rejected';
+    admin_note: string;
+    created_at: string;
+  }>;
+
+  const latestByStudent10 = new Map<number, (typeof latestPaymentRows)[number]>();
+  const latestByStudent12 = new Map<number, (typeof latestPaymentRows)[number]>();
+  for (const p of latestPaymentRows) {
+    if (p.class_level === '12') {
+      if (!latestByStudent12.has(p.student_id)) latestByStudent12.set(p.student_id, p);
+    } else {
+      if (!latestByStudent10.has(p.student_id)) latestByStudent10.set(p.student_id, p);
+    }
+  }
+
+  // Pull from Supabase students table when server credentials are configured
+  const supaByLocalId = new Map<number, any>();
+  let dataSource: 'supabase' | 'sqlite' = 'sqlite';
+  const supaRows = await fetchStudentsFromSupabaseAdmin(q);
+  if (supaRows) {
+    dataSource = 'supabase';
+    for (const sr of supaRows) {
+      if (typeof sr.local_user_id === 'number') {
+        supaByLocalId.set(sr.local_user_id, sr);
+      }
+    }
+  }
+
+  const nowMs = Date.now();
+  const mappedLocal = rows.map((r) => {
+    const sr = supaByLocalId.get(r.id);
+    if (sr) supaByLocalId.delete(r.id);
+
+    const subStatus = (sr?.subscription_status || r.subscription_status) as string;
+    const subExpires = (sr?.subscription_expires_at ?? r.subscription_expires_at) as string | null;
+    const reqStatus = (sr?.payment_request_status || r.payment_request_status) as string;
+    const isActive =
+      subStatus === 'active' && Boolean(subExpires && new Date(subExpires).getTime() > nowMs);
+    const isPending = !isActive && (reqStatus === 'pending' || r.pending_count_10 > 0);
+    const isRejected = !isActive && !isPending && reqStatus === 'rejected';
+
+    const subStatus12 = (sr?.subscription_status_12 || r.subscription_status_12) as string;
+    const subExpires12 = (sr?.subscription_expires_at_12 ?? r.subscription_expires_at_12) as string | null;
+    const reqStatus12 = (sr?.payment_request_status_12 || r.payment_request_status_12) as string;
+    const isActive12 =
+      subStatus12 === 'active' && Boolean(subExpires12 && new Date(subExpires12).getTime() > nowMs);
+    const isPending12 = !isActive12 && (reqStatus12 === 'pending' || r.pending_count_12 > 0);
+    const isRejected12 = !isActive12 && !isPending12 && reqStatus12 === 'rejected';
+
+    const p10 = latestByStudent10.get(r.id) || null;
+    const p12 = latestByStudent12.get(r.id) || null;
+    const normalizedClass = normalizeStudentClassName(sr?.class_name || r.class_name);
+
+    return {
+      id: r.id,
+      name: sr?.full_name || r.name,
+      phone: sr?.phone || r.phone,
+      email: sr?.email || r.email,
+      class_name: normalizedClass,
+      created_at: sr?.created_at || r.created_at,
+      last_login_at: sr?.last_login_at || r.last_login_at || r.created_at,
+      subscription_status: isActive ? 'active' : 'free',
+      payment_request_status: isActive ? 'active' : isPending ? 'pending' : isRejected ? 'rejected' : 'free',
+      computed_status: isActive ? 'ACTIVE' : isPending ? 'PENDING' : isRejected ? 'REJECTED' : 'FREE',
+      rejection_reason: String(sr?.rejection_reason ?? r.rejection_reason ?? ''),
+      subscription_status_12: isActive12 ? 'active' : 'free',
+      payment_request_status_12: isActive12 ? 'active' : isPending12 ? 'pending' : isRejected12 ? 'rejected' : 'free',
+      computed_status_12: isActive12 ? 'ACTIVE' : isPending12 ? 'PENDING' : isRejected12 ? 'REJECTED' : 'FREE',
+      rejection_reason_12: String(sr?.rejection_reason_12 ?? r.rejection_reason_12 ?? ''),
+      latest_payment: p10,
+      latest_payment_12: p12,
+    };
+  });
+
+  // Sort: Pending first, then Free/Rejected, then Active
+  const statusRank = (s: { computed_status: string; computed_status_12: string }) => {
+    if (s.computed_status === 'PENDING' || s.computed_status_12 === 'PENDING') return 0;
+    if (s.computed_status === 'ACTIVE' || s.computed_status_12 === 'ACTIVE') return 2;
+    return 1;
+  };
+  mappedLocal.sort((a, b) => statusRank(a) - statusRank(b) || b.id - a.id);
+
+  res.json({
+    students: mappedLocal,
+    data_source: dataSource,
+    supabase_configured: Boolean(getSupabaseServerAdminClient()),
+  });
+});
+
+app.post('/api/admin/students/:id/toggle-premium', requireAdmin, (req, res) => {
+  const studentId = Number(req.params.id);
+  const action = String(req.body?.action || '').trim().toLowerCase();
+  const reason = String(req.body?.reason || '').trim().slice(0, 300);
+  if (!Number.isInteger(studentId) || studentId <= 0) {
+    res.status(400).json({ error: 'अमान्य छात्र ID।' });
+    return;
+  }
+  if (action !== 'activate' && action !== 'revoke' && action !== 'reject') {
+    res.status(400).json({ error: 'अमान्य क्रिया (activate, reject या revoke चुनें)।' });
+    return;
+  }
+
+  const student = db
+    .prepare("SELECT id, name, phone FROM users WHERE id = ? AND role = 'student'")
+    .get(studentId) as { id: number; name: string; phone: string } | undefined;
+  if (!student) {
+    res.status(404).json({ error: 'छात्र नहीं मिला।' });
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const permExpiry = '2099-12-31T23:59:59.000Z';
+
+  const tx = db.transaction(() => {
+    if (action === 'activate') {
+      db.prepare(
+        "UPDATE users SET subscription_status = 'active', payment_request_status = 'active', rejection_reason = '', subscription_started_at = ?, subscription_expires_at = ? WHERE id = ?"
+      ).run(nowIso, permExpiry, studentId);
+      db.prepare(
+        "UPDATE manual_upi_payments SET status = 'approved', verified_by = 'MR, RITESH BABU', verified_at = ?, expiry_date = ?, updated_at = datetime('now') WHERE student_id = ? AND COALESCE(NULLIF(class_level, ''), '10') = '10' AND status = 'pending'"
+      ).run(nowIso, permExpiry, studentId);
+    } else if (action === 'reject') {
+      const rejectMsg = reason || 'Payment verify nahi ho paya. Kripya sahi screenshot dubara bhejein.';
+      db.prepare(
+        "UPDATE users SET subscription_status = 'free', payment_request_status = 'rejected', rejection_reason = ?, subscription_expires_at = NULL WHERE id = ?"
+      ).run(rejectMsg, studentId);
+      db.prepare(
+        "UPDATE manual_upi_payments SET status = 'rejected', admin_note = ?, verified_by = 'MR, RITESH BABU', verified_at = ?, updated_at = datetime('now') WHERE student_id = ? AND COALESCE(NULLIF(class_level, ''), '10') = '10' AND status = 'pending'"
+      ).run(rejectMsg, nowIso, studentId);
+    } else {
+      db.prepare(
+        "UPDATE users SET subscription_status = 'free', payment_request_status = 'free', rejection_reason = '', subscription_expires_at = NULL WHERE id = ?"
+      ).run(studentId);
+      db.prepare(
+        "UPDATE manual_upi_payments SET status = 'rejected', verified_by = 'MR, RITESH BABU', verified_at = ?, updated_at = datetime('now') WHERE student_id = ? AND COALESCE(NULLIF(class_level, ''), '10') = '10' AND status = 'pending'"
+      ).run(nowIso, studentId);
+    }
+  });
+  tx();
+  void syncStudentToSupabaseSafely(studentId);
+
+  logStudentActivity(
+    studentId,
+    'admin',
+    'payment',
+    action === 'activate' ? 'admin_quick_activated' : action === 'reject' ? 'admin_quick_rejected' : 'admin_quick_revoked',
+    action === 'activate'
+      ? 'एडमिन ने छात्र को ACTIVE किया (Class 10)'
+      : action === 'reject'
+        ? 'एडमिन ने payment REJECT किया (Class 10)'
+        : 'एडमिन ने Premium BAND किया (Class 10)',
+    action === 'activate'
+      ? 'Admin Activated Class 10 Premium'
+      : action === 'reject'
+        ? 'Admin Rejected Class 10 Payment'
+        : 'Admin Revoked Class 10 Premium',
+    `Phone: ${student.phone || '—'}${reason ? ` · ${reason}` : ''}`
+  );
+
+  res.json({
+    ok: true,
+    student_id: studentId,
+    class_level: '10',
+    computed_status: action === 'activate' ? 'ACTIVE' : action === 'reject' ? 'REJECTED' : 'FREE',
+  });
+});
+
+app.delete('/api/admin/students/:id', requireAdmin, async (req, res) => {
   const studentId = Number(req.params.id);
   if (!Number.isInteger(studentId) || studentId <= 0) {
     res.status(400).json({ error: 'अमान्य छात्र ID।' });
     return;
   }
+  const screenshots = db
+    .prepare("SELECT screenshot_url FROM manual_upi_payments WHERE student_id = ? AND screenshot_url != ''")
+    .all(studentId) as Array<{ screenshot_url: string }>;
+
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(studentId);
   const info = db.prepare("DELETE FROM users WHERE id = ? AND role = 'student'").run(studentId);
   if (info.changes === 0) {
     res.status(404).json({ error: 'छात्र खाता नहीं मिला।' });
     return;
   }
+  for (const shot of screenshots) {
+    removePaymentScreenshotFileSafe(shot.screenshot_url);
+  }
+  await deleteStudentFromSupabaseSafely(studentId);
   res.json({ ok: true });
 });
 
@@ -7433,7 +8750,7 @@ function createAutoContentAnnouncement(params: {
     .prepare(
       `INSERT INTO announcements
        (title_hi, title_en, message_hi, message_en, priority, target_audience, category, action_tab, subject_id, published, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'MR. RITESH BABU', datetime('now'), datetime('now'))`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'MR, RITESH BABU', datetime('now'), datetime('now'))`
     )
     .run(
       params.titleHi.slice(0, 200),
@@ -7488,8 +8805,8 @@ function syncRealStudentReminders(userId: number): void {
         remainingDays <= 1
           ? 'Premium Subscription Expires Tomorrow'
           : `Premium Subscription Expiring in ${remainingDays} Days`,
-        `आपकी ₹199 वार्षिक सदस्यता ${dateDisplay} को समाप्त हो रही है। सभी प्रीमियम अध्याय व PDF जारी रखने के लिए नवीनीकरण करें।`,
-        `Your ₹199 annual subscription expires on ${dateDisplay}. Renew now to keep uninterrupted access to all Premium chapters and PDFs.`,
+        `आपकी ₹49 वार्षिक सदस्यता ${dateDisplay} को समाप्त हो रही है। सभी प्रीमियम अध्याय व PDF जारी रखने के लिए नवीनीकरण करें।`,
+        `Your ₹49 annual subscription expires on ${dateDisplay}. Renew now to keep uninterrupted access to all Premium chapters and PDFs.`,
         'subscription'
       );
     } else if (userRow.subscription_status !== 'active') {
@@ -7498,10 +8815,10 @@ function syncRealStudentReminders(userId: number): void {
         `sub_expired_${expiryKey}`,
         'subscription_expiry',
         'exam_alert',
-        'वार्षिक सदस्यता समाप्त हो गई है — ₹199 में नवीनीकरण करें',
-        'Annual Subscription Expired — Renew for ₹199',
-        'आपकी 365-दिवसीय प्रीमियम सदस्यता की अवधि समाप्त हो गई है। प्रीमियम सामग्री पुनः अनलॉक करने के लिए ₹199/वर्ष का नवीनीकरण करें।',
-        'Your 365-day Premium subscription has expired. Renew for ₹199/year to unlock all Premium study materials and PDFs again.',
+        'वार्षिक सदस्यता समाप्त हो गई है — ₹49 में नवीनीकरण करें',
+        'Annual Subscription Expired — Renew for ₹49',
+        'आपकी 365-दिवसीय प्रीमियम सदस्यता की अवधि समाप्त हो गई है। प्रीमियम सामग्री पुनः अनलॉक करने के लिए ₹49/वर्ष का नवीनीकरण करें।',
+        'Your 365-day Premium subscription has expired. Renew for ₹49/year to unlock all Premium study materials and PDFs again.',
         'subscription'
       );
     }
@@ -7561,28 +8878,116 @@ function syncRealStudentReminders(userId: number): void {
   }
 }
 
-app.get('/api/announcements', (req, res) => {
+function isE2ETestAnnouncement(row: any): boolean {
+  const combined = `${row?.title_hi || ''} ${row?.title_en || ''} ${row?.message_hi || ''} ${row?.message_en || ''}`;
+  return /\bE2E\b|1797410045794|1797409966428|1797409942979/i.test(combined);
+}
+
+app.get('/api/announcements', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
   const hasPremium = Boolean(req.authCtx?.hasPremium);
   const isAdmin = req.authCtx?.role === 'admin';
-  const rows = db
-    .prepare(
-      `SELECT id, title_hi, title_en, message_hi, message_en, priority, target_audience,
-              category, action_tab, subject_id, published, created_by, created_at, updated_at
-       FROM announcements
-       WHERE published = 1
-       ORDER BY CASE priority WHEN 'exam_alert' THEN 0 WHEN 'important' THEN 1 ELSE 2 END, id DESC
-       LIMIT 30`
-    )
-    .all() as Array<any>;
 
-  const visible = rows.filter((row) => {
-    if (isAdmin || row.target_audience === 'all') return true;
-    if (row.target_audience === 'premium') return hasPremium;
-    if (row.target_audience === 'free') return !hasPremium;
-    return true;
+  let sourceRows: Array<any> = [];
+  let loadedFromSupabase = false;
+  let supabaseError = '';
+  const sbClient = getSupabaseServerAdminClient() || getSupabaseAnonClient();
+  const sbPublicCfg = resolveRuntimeSupabaseConfig();
+
+  // Strictly read published announcements from Supabase ONLY (never merge stale SQLite test data)
+  if (sbClient) {
+    try {
+      const { data, error } = await sbClient
+        .from('announcements')
+        .select('*')
+        .eq('published', 1)
+        .order('created_at', { ascending: false })
+        .limit(30);
+      if (error) {
+        supabaseError = error.message || 'Supabase announcements query failed';
+      } else if (Array.isArray(data)) {
+        sourceRows = data;
+        loadedFromSupabase = true;
+      }
+    } catch (err: any) {
+      supabaseError = err?.message || 'Supabase unreachable';
+    }
+  } else if (sbPublicCfg.configured) {
+    try {
+      const headers: Record<string, string> = {
+        apikey: sbPublicCfg.publishableKey,
+      };
+      if (sbPublicCfg.keyFormat === 'jwt') {
+        headers.Authorization = `Bearer ${sbPublicCfg.publishableKey}`;
+      }
+      const resp = await fetch(
+        `${sbPublicCfg.url}/rest/v1/announcements?select=*&published=eq.1&order=created_at.desc&limit=30`,
+        { method: 'GET', headers, cache: 'no-store' }
+      );
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data)) {
+          sourceRows = data;
+          loadedFromSupabase = true;
+        }
+      } else {
+        supabaseError = `Supabase HTTP ${resp.status}`;
+      }
+    } catch (err: any) {
+      supabaseError = err?.message || 'Supabase unreachable';
+    }
+  } else {
+    supabaseError = 'Supabase is not configured.';
+  }
+
+  // Deduplicate real Supabase rows and filter out any stray E2E test rows
+  const seenKeys = new Set<string>();
+  const rows: Array<any> = [];
+  for (const row of sourceRows) {
+    if (!row || !row.title_hi || isE2ETestAnnouncement(row)) continue;
+    const key = `${String(row.title_hi).trim().toLowerCase()}|${String(row.message_hi || '').trim().toLowerCase()}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    rows.push(row);
+  }
+
+  const visible = rows
+    .filter((row) => {
+      if (isAdmin || row.target_audience === 'all') return true;
+      if (row.target_audience === 'premium') return hasPremium;
+      if (row.target_audience === 'free') return !hasPremium;
+      return true;
+    })
+    .sort((a, b) => {
+      const rank = (p: string) => (p === 'exam_alert' ? 0 : p === 'important' ? 1 : 2);
+      const ta = new Date(a.created_at || 0).getTime() || 0;
+      const tb = new Date(b.created_at || 0).getTime() || 0;
+      if (tb !== ta) return tb - ta;
+      return rank(String(a.priority || 'info')) - rank(String(b.priority || 'info'));
+    })
+    .map((row) => {
+      const locked = !isAdmin && !hasPremium && Number(row.is_premium) === 1;
+      if (locked) {
+        const mHi = String(row.message_hi || '');
+        const mEn = String(row.message_en || mHi);
+        return {
+          ...row,
+          is_premium: 1,
+          locked: true,
+          message_hi: mHi.slice(0, 110) + (mHi.length > 110 ? '…' : ''),
+          message_en: mEn.slice(0, 110) + (mEn.length > 110 ? '…' : ''),
+          action_tab: '',
+        };
+      }
+      return { ...row, is_premium: Number(row.is_premium) === 1 ? 1 : 0, locked: false };
+    });
+
+  res.json({
+    announcements: visible,
+    source: loadedFromSupabase ? 'supabase' : 'unavailable',
+    ...(supabaseError ? { supabaseError } : {}),
   });
-
-  res.json({ announcements: visible });
 });
 
 app.get('/api/admin/announcements', requireAdmin, (_req, res) => {
@@ -7598,7 +9003,7 @@ app.get('/api/admin/announcements', requireAdmin, (_req, res) => {
   res.json({ announcements: rows });
 });
 
-app.post('/api/admin/announcements', requireAdmin, (req, res) => {
+app.post('/api/admin/announcements', requireAdmin, async (req, res) => {
   const titleHi = String(req.body?.title_hi || '').trim().slice(0, 200);
   const titleEn = String(req.body?.title_en || titleHi).trim().slice(0, 200);
   const messageHi = String(req.body?.message_hi || '').trim().slice(0, 3000);
@@ -7612,22 +9017,68 @@ app.post('/api/admin/announcements', requireAdmin, (req, res) => {
   const rawActionTab = String(req.body?.action_tab || '').trim().slice(0, 40);
   const rawSubjectId = String(req.body?.subject_id || '').trim().slice(0, 40);
   const published = req.body?.published === false || req.body?.published === 0 ? 0 : 1;
+  const isPremium =
+    req.body?.is_premium === 1 ||
+    req.body?.is_premium === true ||
+    req.body?.is_premium === '1' ||
+    req.body?.from_quick_box === true ||
+    req.body?.from_quick_box === '1'
+      ? 1
+      : 0;
 
   if (titleHi.length < 2 || messageHi.length < 3) {
     res.status(400).json({ error: 'कृपया सूचना का शीर्षक और संदेश दर्ज करें।' });
     return;
   }
 
-  const info = db
-    .prepare(
-      `INSERT INTO announcements
-       (title_hi, title_en, message_hi, message_en, priority, target_audience, category, action_tab, subject_id, published, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MR. RITESH BABU', datetime('now'), datetime('now'))`
-    )
-    .run(titleHi, titleEn, messageHi, messageEn, priority, targetAudience, category, rawActionTab, rawSubjectId, published);
+  const sbServer = getSupabaseServerAdminClient();
+  if (!sbServer) {
+    res.status(503).json({
+      error:
+        'Save Nahi Hua (Supabase): Server mein SUPABASE_SERVICE_ROLE_KEY configured nahi hai. Admin write sirf Server ke through hota hai.',
+    });
+    return;
+  }
 
-  const created = db.prepare('SELECT * FROM announcements WHERE id = ?').get(info.lastInsertRowid);
-  res.status(201).json({ announcement: created });
+  let insertedSbRow: any = null;
+  try {
+    const { data, error } = await sbServer
+      .from('announcements')
+      .insert({
+        title_hi: titleHi,
+        title_en: titleEn,
+        message_hi: messageHi,
+        message_en: messageEn,
+        priority,
+        target_audience: targetAudience,
+        category,
+        action_tab: rawActionTab,
+        subject_id: rawSubjectId,
+        published,
+        is_premium: isPremium,
+        created_by: 'MR, RITESH BABU',
+      })
+      .select('*')
+      .single();
+    if (error || !data) {
+      res.status(502).json({
+        error: `Save Nahi Hua (Supabase): ${error?.message || 'Dobara Try Karo'}`,
+      });
+      return;
+    }
+    insertedSbRow = data;
+  } catch (err: any) {
+    res.status(502).json({
+      error: `Save Nahi Hua (Supabase): ${err?.message || 'Supabase connection error'}`,
+    });
+    return;
+  }
+
+  res.status(201).json({
+    announcement: insertedSbRow,
+    supabaseSynced: true,
+    supabaseError: '',
+  });
 });
 
 app.put('/api/admin/announcements/:id', requireAdmin, (req, res) => {
@@ -7702,18 +9153,35 @@ app.patch('/api/admin/announcements/:id/publish', requireAdmin, (req, res) => {
   res.json({ announcement: updated });
 });
 
-app.delete('/api/admin/announcements/:id', requireAdmin, (req, res) => {
+app.delete('/api/admin/announcements/:id', requireAdmin, async (req, res) => {
   const annId = Number(req.params.id);
   if (!Number.isInteger(annId) || annId <= 0) {
     res.status(400).json({ error: 'अमान्य सूचना ID।' });
     return;
   }
-  const info = db.prepare('DELETE FROM announcements WHERE id = ?').run(annId);
-  if (info.changes === 0) {
-    res.status(404).json({ error: 'सूचना नहीं मिली।' });
+  const sbServer = getSupabaseServerAdminClient();
+  if (!sbServer) {
+    res.status(503).json({
+      error:
+        'Delete Nahi Hua (Supabase): Server mein SUPABASE_SERVICE_ROLE_KEY configured nahi hai.',
+    });
     return;
   }
-  res.json({ ok: true });
+  try {
+    const { error: delErr } = await sbServer
+      .from('announcements')
+      .delete()
+      .or(`id.eq.${annId},local_id.eq.${annId}`);
+    if (delErr) {
+      res.status(502).json({ error: `Delete Nahi Hua (Supabase): ${delErr.message}` });
+      return;
+    }
+  } catch (err: any) {
+    res.status(502).json({ error: `Delete Nahi Hua (Supabase): ${err?.message || 'error'}` });
+    return;
+  }
+  db.prepare('DELETE FROM announcements WHERE id = ?').run(annId);
+  res.json({ ok: true, id: annId, deletedFromSupabase: true });
 });
 
 // --- Student Private Notification Inbox + Read/Unread/Delete + FCM Push Token Endpoints ---
@@ -7734,7 +9202,7 @@ function buildStudentNotificationsPayload(userId: number, hasPremium: boolean) {
   const annRows = db
     .prepare(
       `SELECT a.id, a.title_hi, a.title_en, a.message_hi, a.message_en, a.priority,
-              a.target_audience, a.category, a.action_tab, a.subject_id, a.created_at,
+              a.target_audience, a.category, a.action_tab, a.subject_id, COALESCE(a.is_premium, 0) as is_premium, a.created_at,
               COALESCE(s.is_read, 0) as is_read, s.read_at as read_at, COALESCE(s.is_deleted, 0) as is_deleted
        FROM announcements a
        LEFT JOIN announcement_student_states s
@@ -7770,23 +9238,30 @@ function buildStudentNotificationsPayload(userId: number, hasPremium: boolean) {
       read_at: p.read_at || null,
       created_at: p.created_at,
     })),
-    ...visibleAnns.map((a) => ({
-      notif_key: `ann_${a.id}`,
-      source: 'announcement' as const,
-      announcement_id: Number(a.id),
-      category: a.category || 'announcement',
-      priority: a.priority || 'info',
-      title_hi: a.title_hi,
-      title_en: a.title_en || a.title_hi,
-      message_hi: a.message_hi,
-      message_en: a.message_en || a.message_hi,
-      action_tab: (a.action_tab || null) as any,
-      subject_id: a.subject_id || null,
-      is_important: a.priority === 'important' || a.priority === 'exam_alert',
-      is_read: a.is_read === 1,
-      read_at: a.read_at || null,
-      created_at: a.created_at,
-    })),
+    ...visibleAnns.map((a) => {
+      const locked = !hasPremium && Number(a.is_premium) === 1;
+      const mHi = String(a.message_hi || '');
+      const mEn = String(a.message_en || mHi);
+      return {
+        notif_key: `ann_${a.id}`,
+        source: 'announcement' as const,
+        announcement_id: Number(a.id),
+        category: a.category || 'announcement',
+        priority: a.priority || 'info',
+        title_hi: a.title_hi,
+        title_en: a.title_en || a.title_hi,
+        message_hi: locked ? mHi.slice(0, 110) + (mHi.length > 110 ? '…' : '') : mHi,
+        message_en: locked ? mEn.slice(0, 110) + (mEn.length > 110 ? '…' : '') : mEn,
+        action_tab: locked ? ('subscription' as any) : ((a.action_tab || null) as any),
+        subject_id: a.subject_id || null,
+        is_important: a.priority === 'important' || a.priority === 'exam_alert',
+        is_read: a.is_read === 1,
+        read_at: a.read_at || null,
+        created_at: a.created_at,
+        is_premium: Number(a.is_premium) === 1 ? 1 : 0,
+        locked,
+      };
+    }),
   ].sort((x, y) => {
     // Unread high-priority alerts first, then newest first chronologically
     const xUrgentUnread = !x.is_read && x.is_important ? 1 : 0;
@@ -8070,8 +9545,6 @@ app.get('/api/admin/payments', requireAdmin, (_req, res) => {
     .prepare("SELECT COUNT(*) as count FROM manual_upi_payments WHERE status = 'pending'")
     .get() as { count: number };
 
-  const rzpMode = getRazorpayMode();
-
   res.json({
     payments,
     summary: {
@@ -8083,15 +9556,12 @@ app.get('/api/admin/payments', requireAdmin, (_req, res) => {
       expired_subscriptions_count: expiredSubsRow?.count || 0,
       pending_orders_count: pendingOrdersRow?.count || 0,
       pending_manual_upi_count: pendingManualUpiRow?.count || 0,
-      razorpay_configured: rzpMode !== 'not_configured',
-      webhook_configured: Boolean(process.env.RAZORPAY_WEBHOOK_SECRET?.trim()),
-      razorpay_mode: rzpMode,
     },
   });
 });
 
 // ============================================================================
-// 10 YEARS PREVIOUS YEAR QUESTIONS (PYQ: 2016-2025) — STUDENT & ADMIN APIS
+// 10 YEARS PREVIOUS YEAR QUESTIONS (PYQ: 2015-2026) — STUDENT & ADMIN APIS
 // ============================================================================
 const VALID_PYQ_TYPES = new Set(['mcq', 'very_short', 'short', 'long', 'important']);
 
@@ -8108,7 +9578,7 @@ function parseOptionsJson(raw: string | null | undefined): string[] {
 
 function parseRepeatedYearsJson(raw: unknown, primaryYear: number): number[] {
   const yearSet = new Set<number>();
-  if (Number.isInteger(primaryYear) && primaryYear >= 2016 && primaryYear <= 2026) {
+  if (Number.isInteger(primaryYear) && primaryYear >= 2015 && primaryYear <= 2026) {
     yearSet.add(primaryYear);
   }
   let parsed: unknown[] = [];
@@ -8129,11 +9599,11 @@ function parseRepeatedYearsJson(raw: unknown, primaryYear: number): number[] {
   }
   for (const item of parsed) {
     const num = Number(item);
-    if (Number.isInteger(num) && num >= 2016 && num <= 2026) {
+    if (Number.isInteger(num) && num >= 2015 && num <= 2026) {
       yearSet.add(num);
     }
   }
-  return Array.from(yearSet).sort((a, b) => b - a).slice(0, 11);
+  return Array.from(yearSet).sort((a, b) => b - a).slice(0, 12);
 }
 
 function normalizePyqQuestionForCompare(text: string): string {
@@ -8194,9 +9664,15 @@ function serializePyqRow(
     bookmarkedSet?: Set<number>;
     practicedSet?: Set<number>;
     verifiedRepeatedYears?: number[];
+    freePyqIds?: Set<number>;
   }
 ) {
-  const locked = !opts.isAdmin && row.is_premium === 1 && !opts.hasPremium;
+  const freePyqIds =
+    opts.isAdmin || opts.hasPremium ? null : opts.freePyqIds || getFreePyqQuestionIdSetBySubject();
+  const locked =
+    !opts.isAdmin &&
+    !opts.hasPremium &&
+    (Number(row.is_premium) === 1 || !(freePyqIds && freePyqIds.has(Number(row.id))));
   const options = parseOptionsJson(row.options_json);
   const isVerified = row.verified === 1;
   // Strictly compute repeated years & counts ONLY for verified board questions
@@ -8236,7 +9712,13 @@ function serializePyqRow(
     is_premium: row.is_premium,
     pdf_filename: locked ? (row.pdf_filename || row.storage_url ? 'LOCKED_PREMIUM' : null) : row.pdf_filename,
     pdf_original_name: row.pdf_original_name || null,
-    storage_provider: row.storage_provider === 'firebase' ? 'firebase' : 'server',
+    photo_url: locked ? null : row.photo_url || null,
+    storage_provider:
+      row.storage_provider === 'firebase'
+        ? 'firebase'
+        : row.storage_provider === 'supabase'
+          ? 'supabase'
+          : 'server',
     storage_path: locked ? null : row.storage_path || null,
     storage_url: locked ? null : row.storage_url || null,
     repeatedYears,
@@ -8249,8 +9731,1807 @@ function serializePyqRow(
   };
 }
 
+// UPMSP Original Previous Year Papers (2022–2026 × 6 Subjects = 30 Papers)
+const UPMSP_SEARCH_SUBJECT_SYNONYMS: Record<string, string[]> = {
+  hindi: ['hindi', 'हिन्दी', 'हिंदी', '801'],
+  english: ['english', 'अंग्रेजी', 'अंग्रेज़ी', '817'],
+  maths: ['maths', 'math', 'mathematics', 'ganit', 'गणित', '822'],
+  science: ['science', 'vigyan', 'विज्ञान', '824'],
+  social_science: ['social', 'sst', 'samajik', 'social science', 'सामाजिक', '825'],
+  drawing: ['art', 'drawing', 'kala', 'chitrakala', 'कला', 'चित्रकला', '830'],
+};
+
+function parsePaperPhotoUrls(raw: unknown): string[] {
+  if (!raw || typeof raw !== 'string') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((u): u is string => typeof u === 'string' && u.startsWith('/assets/'));
+  } catch {
+    return [];
+  }
+}
+
+app.get('/api/upmsp-papers', requireStudent, (req, res) => {
+  const hasPremium = Boolean(req.authCtx?.hasPremium);
+  const isAdmin = req.authCtx?.role === 'admin';
+  const yearParam = req.query.year && req.query.year !== 'all' ? Number(req.query.year) : null;
+  const subjectParam = String(req.query.subject || '').trim();
+  const qRaw = String(req.query.q || '').trim().toLowerCase();
+
+  let rows: any[] = [];
+  try {
+    rows = db
+      .prepare('SELECT * FROM upmsp_papers WHERE published = 1 ORDER BY year DESC, subject ASC')
+      .all() as any[];
+  } catch {
+    res.json({ papers: [], total: 0, years: [] });
+    return;
+  }
+
+  let filtered = rows;
+  if (yearParam && Number.isInteger(yearParam)) {
+    filtered = filtered.filter((r) => Number(r.year) === yearParam);
+  }
+  if (subjectParam && subjectParam !== 'all' && VALID_SUBJECTS.has(subjectParam as any)) {
+    filtered = filtered.filter((r) => r.subject === subjectParam);
+  }
+  if (qRaw) {
+    const tokens = qRaw
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter((t) => t && !['paper', 'papers', 'upmsp', 'original', 'year', 'code', 'board', 'class', '10', 'का', 'पेपर'].includes(t));
+
+    if (tokens.length > 0) {
+      filtered = filtered.filter((r) => {
+        const hay = `${r.year} ${r.subject} ${r.paper_code} ${r.set_label} ${r.title_hi} ${r.title_en}`.toLowerCase();
+        const syns = UPMSP_SEARCH_SUBJECT_SYNONYMS[r.subject] || [];
+        return tokens.every((tok) => {
+          if (hay.includes(tok)) return true;
+          if (syns.some((s) => s.includes(tok) || tok.includes(s))) return true;
+          return false;
+        });
+      });
+    }
+  }
+
+  const years = [...new Set(rows.map((r) => Number(r.year)))].sort((a, b) => b - a);
+  const papers = filtered.map((r) => {
+    const locked = !isAdmin && !hasPremium && Number(r.is_premium) === 1;
+    const photoUrls = parsePaperPhotoUrls(r.photo_urls_json);
+    const hideFullAnswerAndPhotos = !isAdmin && !hasPremium;
+    return {
+      id: Number(r.id),
+      year: Number(r.year),
+      subject: String(r.subject),
+      paper_code: String(r.paper_code),
+      set_label: String(r.set_label || 'Set A'),
+      title_hi: String(r.title_hi),
+      title_en: String(r.title_en),
+      total_marks: Number(r.total_marks || 70),
+      time_minutes: Number(r.time_minutes || 195),
+      time_label_hi: String(r.time_label_hi || '3 घंटे 15 मिनट'),
+      time_label_en: String(r.time_label_en || '3 Hours 15 Minutes'),
+      pdf_filename_hi: null,
+      pdf_filename_en: null,
+      photo_urls: hideFullAnswerAndPhotos ? [] : photoUrls,
+      answer_key: hideFullAnswerAndPhotos ? '' : String(r.answer_key_text || ''),
+      question_count: Number(r.question_count || 0),
+      is_premium: locked ? 1 : 0,
+      locked,
+    };
+  });
+
+  res.json({ papers, total: papers.length, totalAll: rows.length, years });
+});
+
+app.get('/api/upmsp-papers/:paperId', requireStudent, (req, res) => {
+  const paperId = Number(req.params.paperId);
+  if (!Number.isInteger(paperId) || paperId <= 0) {
+    res.status(400).json({ error: 'अमान्य पेपर ID।' });
+    return;
+  }
+  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 50));
+
+  const paper = db
+    .prepare('SELECT * FROM upmsp_papers WHERE id = ? AND published = 1')
+    .get(paperId) as any | undefined;
+  if (!paper) {
+    res.status(404).json({ error: 'पेपर नहीं मिला।' });
+    return;
+  }
+
+  const hasPremium = Boolean(req.authCtx?.hasPremium);
+  const isAdmin = req.authCtx?.role === 'admin';
+  const locked = !isAdmin && !hasPremium && Number(paper.is_premium) === 1;
+  const hideFullAnswerAndPhotos = !isAdmin && !hasPremium;
+  const photoUrls = parsePaperPhotoUrls(paper.photo_urls_json);
+
+  const paperMeta = {
+    id: Number(paper.id),
+    year: Number(paper.year),
+    subject: String(paper.subject),
+    paper_code: String(paper.paper_code),
+    set_label: String(paper.set_label || 'Set A'),
+    title_hi: String(paper.title_hi),
+    title_en: String(paper.title_en),
+    total_marks: Number(paper.total_marks || 70),
+    time_minutes: Number(paper.time_minutes || 195),
+    time_label_hi: String(paper.time_label_hi || '3 घंटे 15 मिनट'),
+    time_label_en: String(paper.time_label_en || '3 Hours 15 Minutes'),
+    pdf_filename_hi: null,
+    pdf_filename_en: null,
+    photo_urls: hideFullAnswerAndPhotos ? [] : photoUrls,
+    answer_key: hideFullAnswerAndPhotos ? '' : String(paper.answer_key_text || ''),
+    question_count: Number(paper.question_count || 0),
+    is_premium: locked ? 1 : 0,
+    locked,
+  };
+
+  if (locked) {
+    res.status(403).json({
+      error: 'यह पेपर ₹49 प्रीमियम प्लान में उपलब्ध है।',
+      locked: true,
+      paper: paperMeta,
+      questions: [],
+      totalQuestions: Number(paper.question_count || 0),
+      offset,
+      limit,
+      hasMore: false,
+      nextOffset: offset,
+    });
+    return;
+  }
+
+  const totalRow = db
+    .prepare('SELECT COUNT(*) as c FROM upmsp_paper_questions WHERE paper_id = ?')
+    .get(paperId) as { c: number };
+  const totalQuestions = Number(totalRow?.c || 0);
+
+  const qRows = db
+    .prepare(
+      'SELECT * FROM upmsp_paper_questions WHERE paper_id = ? ORDER BY q_number ASC LIMIT ? OFFSET ?'
+    )
+    .all(paperId, limit, offset) as any[];
+
+  const freeQuestionRow =
+    isAdmin || hasPremium
+      ? null
+      : (db
+          .prepare('SELECT id FROM upmsp_paper_questions WHERE paper_id = ? ORDER BY q_number ASC LIMIT 1')
+          .get(paperId) as { id: number } | undefined);
+  const freeQuestionId = freeQuestionRow ? Number(freeQuestionRow.id) : null;
+
+  const questions = qRows.map((q) => {
+    const qLocked = !isAdmin && !hasPremium && Number(q.id) !== freeQuestionId;
+    if (qLocked) {
+      const qHi = String(q.question_hi || '');
+      const qEn = String(q.question_en || '');
+      return {
+        id: Number(q.id),
+        q_number: Number(q.q_number),
+        section_type: String(q.section_type || 'mcq'),
+        marks: Number(q.marks || 1),
+        question_hi: qHi.slice(0, 85) + (qHi.length > 85 ? '…' : ''),
+        question_en: qEn.slice(0, 85) + (qEn.length > 85 ? '…' : ''),
+        options_hi: [],
+        options_en: [],
+        correct_answer_hi: '',
+        correct_answer_en: '',
+        explanation_hi: '',
+        explanation_en: '',
+        locked: true,
+      };
+    }
+    let optionsHi: string[] = [];
+    let optionsEn: string[] = [];
+    try {
+      optionsHi = JSON.parse(q.options_hi_json || '[]');
+    } catch {
+      optionsHi = [];
+    }
+    try {
+      optionsEn = JSON.parse(q.options_en_json || '[]');
+    } catch {
+      optionsEn = [];
+    }
+    return {
+      id: Number(q.id),
+      q_number: Number(q.q_number),
+      section_type: String(q.section_type || 'mcq'),
+      marks: Number(q.marks || 1),
+      question_hi: String(q.question_hi || ''),
+      question_en: String(q.question_en || ''),
+      options_hi: Array.isArray(optionsHi) ? optionsHi : [],
+      options_en: Array.isArray(optionsEn) ? optionsEn : [],
+      correct_answer_hi: String(q.correct_answer_hi || ''),
+      correct_answer_en: String(q.correct_answer_en || ''),
+      explanation_hi: String(q.explanation_hi || ''),
+      explanation_en: String(q.explanation_en || ''),
+      locked: false,
+    };
+  });
+
+  const nextOffset = offset + questions.length;
+  res.json({
+    locked: false,
+    paper: paperMeta,
+    questions,
+    totalQuestions,
+    offset,
+    limit,
+    hasMore: nextOffset < totalQuestions,
+    nextOffset,
+  });
+});
+
+// ============================================================================
+// FRONT PAGE ADMIN QUICK ADD / DELETE BOX (Strictly Admin-Only Mutations)
+// ============================================================================
+db.exec(`
+  CREATE TABLE IF NOT EXISTS admin_quick_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    section_label TEXT NOT NULL DEFAULT 'अपडेट',
+    button_label TEXT NOT NULL DEFAULT '',
+    target_url TEXT NOT NULL DEFAULT '',
+    image_url TEXT NOT NULL DEFAULT '',
+    pdf_url TEXT NOT NULL DEFAULT '',
+    pdf_name TEXT NOT NULL DEFAULT '',
+    media_type TEXT NOT NULL DEFAULT 'image',
+    is_premium INTEGER NOT NULL DEFAULT 1,
+    published INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+// Safe backward-compatible migration for existing databases
+const quickItemCols = new Set(
+  (db.prepare('PRAGMA table_info(admin_quick_items)').all() as { name: string }[]).map((c) => c.name)
+);
+if (!quickItemCols.has('pdf_url')) {
+  db.exec("ALTER TABLE admin_quick_items ADD COLUMN pdf_url TEXT NOT NULL DEFAULT ''");
+}
+if (!quickItemCols.has('pdf_name')) {
+  db.exec("ALTER TABLE admin_quick_items ADD COLUMN pdf_name TEXT NOT NULL DEFAULT ''");
+}
+if (!quickItemCols.has('media_type')) {
+  db.exec("ALTER TABLE admin_quick_items ADD COLUMN media_type TEXT NOT NULL DEFAULT 'image'");
+}
+if (!quickItemCols.has('is_premium')) {
+  db.exec('ALTER TABLE admin_quick_items ADD COLUMN is_premium INTEGER NOT NULL DEFAULT 1');
+}
+
+const announcementCols = new Set(
+  (db.prepare('PRAGMA table_info(announcements)').all() as { name: string }[]).map((c) => c.name)
+);
+if (!announcementCols.has('is_premium')) {
+  db.exec('ALTER TABLE announcements ADD COLUMN is_premium INTEGER NOT NULL DEFAULT 0');
+}
+
+const chapterCols = new Set(
+  (db.prepare('PRAGMA table_info(chapters)').all() as { name: string }[]).map((c) => c.name)
+);
+if (!chapterCols.has('is_premium')) {
+  db.exec('ALTER TABLE chapters ADD COLUMN is_premium INTEGER NOT NULL DEFAULT 0');
+}
+
+const QUICK_UPLOAD_DIR = path.resolve(process.cwd(), 'public', 'assets', 'quick-uploads');
+const PYQ_PHOTO_UPLOAD_DIR = path.resolve(process.cwd(), 'public', 'assets', 'pyq-uploads');
+fs.mkdirSync(QUICK_UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(PYQ_PHOTO_UPLOAD_DIR, { recursive: true });
+
+app.use('/assets/quick-uploads', (req, res, next) => {
+  const reqPath = (req.path || '').toLowerCase();
+  if (reqPath.endsWith('.pdf')) {
+    const fileName = path.basename(req.path || '');
+    const assetUrl = `/assets/quick-uploads/${fileName}`;
+    const item = db
+      .prepare('SELECT COALESCE(is_premium, 1) as is_premium FROM admin_quick_items WHERE pdf_url = ? LIMIT 1')
+      .get(assetUrl) as { is_premium: number } | undefined;
+    const isAdmin = req.authCtx?.role === 'admin';
+    const hasPremium = Boolean(req.authCtx?.hasPremium);
+    if ((!item || Number(item.is_premium) === 1) && !isAdmin && !hasPremium) {
+      res.status(403).json({
+        error: 'यह PDF ₹49 प्रीमियम में उपलब्ध है। कृपया प्रीमियम अनलॉक करें।',
+        locked: true,
+      });
+      return;
+    }
+  }
+  next();
+});
+
+app.use(
+  '/assets/quick-uploads',
+  express.static(QUICK_UPLOAD_DIR, {
+    setHeaders: (res, filePath) => {
+      if (filePath.toLowerCase().endsWith('.pdf')) {
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', 'inline');
+      }
+    },
+  })
+);
+
+app.use(
+  '/assets/pyq-uploads',
+  express.static(PYQ_PHOTO_UPLOAD_DIR, {
+    setHeaders: (res) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+    },
+  })
+);
+
+const quickImageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024, files: 12 },
+  fileFilter: (_req, file, cb) => {
+    const allowedMimes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const allowedExts = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+    if (!allowedMimes.has(file.mimetype) && !allowedExts.has(ext)) {
+      cb(new Error('केवल JPG, PNG या WebP फोटो अपलोड करें।'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+const quickMediaUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024, files: 2 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const mime = (file.mimetype || '').toLowerCase().split(';')[0].trim();
+    if (file.fieldname === 'pdf') {
+      const isPdfMime = mime === 'application/pdf' || mime === 'application/x-pdf';
+      if (!isPdfMime && ext !== '.pdf') {
+        cb(new Error('केवल .pdf फाइल अपलोड करें।'));
+        return;
+      }
+      cb(null, true);
+      return;
+    }
+    const allowedMimes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    const allowedExts = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+    if (!allowedMimes.has(mime) && !allowedExts.has(ext)) {
+      cb(new Error('केवल JPG, PNG या WebP फोटो अपलोड करें।'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+function detectImageExt(buffer: Buffer): '.jpg' | '.png' | '.webp' | null {
+  if (!buffer || buffer.length < 12) return null;
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return '.jpg';
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    return '.png';
+  }
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return '.webp';
+  }
+  return null;
+}
+
+function saveValidatedQuickImage(file: Express.Multer.File, dir: string, urlPrefix: string): string {
+  const ext = detectImageExt(file.buffer);
+  if (!ext) {
+    throw new Error('अमान्य फोटो फाइल (केवल असली JPG, PNG, WebP अपलोड करें)।');
+  }
+  const safeName = `${crypto.randomUUID()}${ext}`;
+  const target = path.resolve(dir, safeName);
+  if (!target.startsWith(dir + path.sep)) {
+    throw new Error('Invalid upload path.');
+  }
+  fs.writeFileSync(target, file.buffer);
+  return `${urlPrefix}/${safeName}`;
+}
+
+function saveValidatedQuickPdf(file: Express.Multer.File, dir: string, urlPrefix: string): { url: string; originalName: string } {
+  if (!file.buffer || file.buffer.length < 5 || file.buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+    throw new Error('अमान्य PDF फाइल (केवल असली .pdf फाइल अपलोड करें)।');
+  }
+  const safeName = `${crypto.randomUUID()}.pdf`;
+  const target = path.resolve(dir, safeName);
+  if (!target.startsWith(dir + path.sep)) {
+    throw new Error('Invalid upload path.');
+  }
+  fs.writeFileSync(target, file.buffer);
+  let cleanOriginal = String(file.originalname || 'document.pdf')
+    .replace(/[^a-zA-Z0-9._\-\u0900-\u097F ]/g, '')
+    .trim()
+    .slice(0, 120) || 'document.pdf';
+  if (!cleanOriginal.toLowerCase().endsWith('.pdf')) {
+    cleanOriginal = `${cleanOriginal}.pdf`;
+  }
+  return { url: `${urlPrefix}/${safeName}`, originalName: cleanOriginal };
+}
+
+function sanitizeQuickPdfUrl(raw: unknown): string {
+  const val = String(raw || '').trim().slice(0, 1000);
+  if (!val) return '';
+  if (/^\/api\/pdfs\/[a-zA-Z0-9._-]+\.pdf(?:\?mode=(?:view|download))?$/i.test(val)) {
+    return val;
+  }
+  try {
+    const u = new URL(val);
+    if (u.protocol === 'https:') return u.toString();
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function sanitizeQuickImageUrl(raw: unknown): string {
+  const val = String(raw || '').trim().slice(0, 1000);
+  if (!val) return '';
+  if (/^\/assets\/(?:quick-uploads|pyq-uploads)\/[a-zA-Z0-9._-]+\.(?:jpg|jpeg|png|webp|gif|avif|bmp)$/i.test(val)) {
+    return val;
+  }
+  try {
+    const u = new URL(val);
+    if (u.protocol === 'https:') return u.toString();
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function sanitizeQuickTargetUrl(raw: unknown): string {
+  const val = String(raw || '').trim().slice(0, 300);
+  if (!val) return '';
+  if (val.startsWith('/') && !val.startsWith('//')) return val;
+  try {
+    const u = new URL(val);
+    if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString();
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+let cachedSupabaseAnonClient: SupabaseClient | null = null;
+let cachedSupabaseAnonSig = '';
+
+function getSupabaseAnonClient(): SupabaseClient | null {
+  const pubCfg = resolveRuntimeSupabaseConfig();
+  if (!pubCfg.configured) {
+    return null;
+  }
+  const sig = `${pubCfg.url}|${pubCfg.publishableKey.slice(0, 8)}|${pubCfg.publishableKey.length}`;
+  if (cachedSupabaseAnonClient && cachedSupabaseAnonSig === sig) {
+    return cachedSupabaseAnonClient;
+  }
+  cachedSupabaseAnonSig = sig;
+  cachedSupabaseAnonClient = createClient(pubCfg.url, pubCfg.publishableKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+      detectSessionInUrl: false,
+    },
+  });
+  return cachedSupabaseAnonClient;
+}
+
+let cachedSupabaseServerClient: SupabaseClient | null = null;
+let cachedSupabaseServerSig = '';
+
+// Server-ONLY Supabase Service Role client.
+// NEVER exposed to browser, NEVER returned from /api/supabase/public-config, NEVER prefixed with VITE_.
+function getSupabaseServerAdminClient(): SupabaseClient | null {
+  const pubCfg = resolveRuntimeSupabaseConfig();
+  const url =
+    pubCfg.url ||
+    String(process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '')
+      .trim()
+      .replace(/\/+$/, '');
+  const serviceKey = String(
+    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || ''
+  ).trim();
+  if (!url || !serviceKey || serviceKey.length < 16) {
+    return null;
+  }
+  try {
+    const parsed = new URL(url);
+    if (
+      parsed.protocol !== 'https:' ||
+      (!parsed.hostname.endsWith('.supabase.co') && !parsed.hostname.endsWith('.supabase.in'))
+    ) {
+      return null;
+    }
+    const origin = parsed.origin;
+    const sig = `${origin}|${serviceKey.slice(0, 8)}|${serviceKey.length}`;
+    if (cachedSupabaseServerClient && cachedSupabaseServerSig === sig) {
+      return cachedSupabaseServerClient;
+    }
+    cachedSupabaseServerSig = sig;
+    cachedSupabaseServerClient = createClient(origin, serviceKey, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+        detectSessionInUrl: false,
+      },
+    });
+    return cachedSupabaseServerClient;
+  } catch {
+    return null;
+  }
+}
+
+function getSupabaseAdminClient(): SupabaseClient | null {
+  return getSupabaseServerAdminClient();
+}
+
+function extractBucketStorageTarget(publicUrl: string): { bucket: 'pdfs' | 'Photo' | 'photos'; path: string } | null {
+  if (!publicUrl) return null;
+  for (const bucket of ['pdfs', 'Photo', 'photos'] as const) {
+    for (const prefix of ['public', 'authenticated', 'sign']) {
+      const marker = `/storage/v1/object/${prefix}/${bucket}/`;
+      const idx = publicUrl.indexOf(marker);
+      if (idx !== -1) {
+        const pathPart = publicUrl.slice(idx + marker.length).split('?')[0].trim();
+        if (!pathPart || pathPart.includes('..')) return null;
+        try {
+          return { bucket, path: decodeURIComponent(pathPart) };
+        } catch {
+          return { bucket, path: pathPart };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function removeUploadedAssetIfLocal(assetUrl: string, allowedPrefix: string, baseDir: string): void {
+  const cleanUrl = String(assetUrl || '').split('?')[0].split('#')[0];
+  if (!cleanUrl || !cleanUrl.startsWith(allowedPrefix + '/')) return;
+  const fileName = path.basename(cleanUrl);
+  const fullPath = path.resolve(baseDir, fileName);
+  if (fullPath.startsWith(baseDir + path.sep) && fs.existsSync(fullPath)) {
+    try {
+      fs.unlinkSync(fullPath);
+    } catch {
+      // ignore unlink error
+    }
+  }
+}
+
+function redactQuickItemForViewer(row: any, isAdmin: boolean, hasPremium: boolean) {
+  const isPrem = Number(row.is_premium ?? 1) === 1;
+  const locked = isPrem && !isAdmin && !hasPremium;
+  const cleanImageUrl = sanitizeQuickImageUrl(row.image_url);
+  const cleanPdfUrl = sanitizeQuickPdfUrl(row.pdf_url);
+  if (locked) {
+    const desc = String(row.description || '');
+    return {
+      id: row.id,
+      local_id: row.local_id,
+      title: row.title,
+      section_label: row.section_label,
+      button_label: row.button_label,
+      pdf_name: row.pdf_name || '',
+      media_type: row.media_type === 'pdf' ? 'pdf' : 'image',
+      image_url: cleanImageUrl,
+      pdf_url: '',
+      target_url: '',
+      is_premium: 1,
+      published: row.published,
+      created_at: row.created_at,
+      locked: true,
+      description: desc.slice(0, 110) + (desc.length > 110 ? '…' : ''),
+    };
+  }
+  // Never expose raw private Supabase bucket URL in JSON — route Premium/Admin users
+  // through the protected server endpoint which verifies auth and issues a short-lived signed URL.
+  const protectedPdfUrl = cleanPdfUrl && row.id ? `/api/quick-items/${Number(row.id)}/pdf` : cleanPdfUrl;
+  return {
+    ...row,
+    image_url: cleanImageUrl,
+    pdf_url: protectedPdfUrl,
+    is_premium: isPrem ? 1 : 0,
+    locked: false,
+  };
+}
+
+// Protected PDF opener for Front Page Quick Box cards:
+// Verifies Premium / Admin access on the server and redirects to a fresh 5-minute Signed URL.
+app.get('/api/quick-items/:id/pdf', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'अमान्य कार्ड ID।' });
+    return;
+  }
+
+  const isAdmin = req.authCtx?.role === 'admin';
+  const hasPremium = Boolean(req.authCtx?.hasPremium);
+
+  const sbRead = getSupabaseServerAdminClient() || getSupabaseAnonClient();
+  if (!sbRead) {
+    res.status(503).json({ error: 'Supabase configured nahi hai.' });
+    return;
+  }
+
+  const { data: row, error } = await sbRead
+    .from('admin_quick_items')
+    .select('id, pdf_url, is_premium, published')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (error || !row || Number(row.published ?? 0) !== 1) {
+    res.status(404).json({ error: 'PDF उपलब्ध नहीं है।' });
+    return;
+  }
+
+  const isPrem = Number(row.is_premium ?? 1) === 1;
+  if (isPrem && !isAdmin && !hasPremium) {
+    res.status(403).json({ error: 'यह PDF केवल ₹49 Premium छात्रों के लिए है।' });
+    return;
+  }
+
+  const rawPdfUrl = sanitizeQuickPdfUrl(row.pdf_url);
+  if (!rawPdfUrl) {
+    res.status(404).json({ error: 'PDF लिंक उपलब्ध नहीं है।' });
+    return;
+  }
+
+  const sbServer = getSupabaseServerAdminClient();
+  const target = extractBucketStorageTarget(rawPdfUrl);
+  if (sbServer && target && target.bucket === 'pdfs') {
+    const { data: signedData, error: signErr } = await sbServer.storage
+      .from('pdfs')
+      .createSignedUrl(target.path, 300);
+    if (signErr || !signedData?.signedUrl || !signedData.signedUrl.startsWith('https://')) {
+      res.status(502).json({ error: 'PDF खोलने के लिए सुरक्षित लिंक नहीं बन सका। कृपया पुनः प्रयास करें।' });
+      return;
+    }
+    res.redirect(302, signedData.signedUrl);
+    return;
+  }
+
+  // Only reached for non-bucket external HTTPS PDFs or before Service Role key is configured
+  res.redirect(302, rawPdfUrl);
+});
+
+app.get('/api/quick-items', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  const isAdmin = req.authCtx?.role === 'admin';
+  const hasPremium = Boolean(req.authCtx?.hasPremium);
+
+  const sbServer = getSupabaseServerAdminClient();
+  const sbClient = sbServer || getSupabaseAnonClient();
+  const sbPublicCfg = resolveRuntimeSupabaseConfig();
+  const selectCols = sbServer
+    ? 'id, local_id, title, description, section_label, button_label, target_url, image_url, pdf_url, pdf_name, media_type, is_premium, published, created_at'
+    : 'id, local_id, title, description, section_label, button_label, image_url, pdf_name, media_type, is_premium, published, created_at';
+  let rows: any[] = [];
+  let loadedFromSupabase = false;
+  let supabaseError = '';
+
+  if (sbClient) {
+    try {
+      const { data, error } = await sbClient
+        .from('admin_quick_items')
+        .select(
+          selectCols
+        )
+        .eq('published', 1)
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (error) {
+        supabaseError = error.message || 'Supabase query failed';
+      } else if (Array.isArray(data)) {
+        rows = data;
+        loadedFromSupabase = true;
+      }
+    } catch (err: any) {
+      supabaseError = err?.message || 'Supabase unreachable';
+    }
+  } else if (sbPublicCfg.configured) {
+    try {
+      const headers: Record<string, string> = {
+        apikey: sbPublicCfg.publishableKey,
+      };
+      if (sbPublicCfg.keyFormat === 'jwt') {
+        headers.Authorization = `Bearer ${sbPublicCfg.publishableKey}`;
+      }
+      const resp = await fetch(
+        `${sbPublicCfg.url}/rest/v1/admin_quick_items?select=id,local_id,title,description,section_label,button_label,target_url,image_url,pdf_url,pdf_name,media_type,is_premium,published,created_at&published=eq.1&order=created_at.desc&limit=50`,
+        { method: 'GET', headers, cache: 'no-store' }
+      );
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data)) {
+          rows = data;
+          loadedFromSupabase = true;
+        }
+      } else {
+        const errText = await resp.text().catch(() => '');
+        supabaseError = errText.slice(0, 200) || `Supabase HTTP ${resp.status}`;
+      }
+    } catch (err: any) {
+      supabaseError = err?.message || 'Supabase unreachable';
+    }
+  } else {
+    supabaseError = 'Supabase is not configured.';
+  }
+
+  const items = rows.map((row) => redactQuickItemForViewer(row, isAdmin, hasPremium));
+  res.json({
+    items,
+    source: loadedFromSupabase ? 'supabase' : 'unavailable',
+    ...(supabaseError ? { supabaseError } : {}),
+  });
+});
+
+app.post(
+  '/api/admin/quick-items',
+  requireAdmin,
+  quickMediaUpload.fields([
+    { name: 'image', maxCount: 1 },
+    { name: 'pdf', maxCount: 1 },
+  ]),
+  async (req, res) => {
+    const uploadedStorageObjects: Array<{ bucket: 'pdfs' | 'photos'; path: string }> = [];
+    const sbAdmin = getSupabaseServerAdminClient();
+    if (!sbAdmin) {
+      res.status(503).json({
+        error:
+          'Save Nahi Hua (Supabase): Server mein SUPABASE_SERVICE_ROLE_KEY configured nahi hai. Admin upload/save sirf Server ke through hota hai.',
+      });
+      return;
+    }
+    try {
+      const title = String(req.body?.title || '').trim().slice(0, 180);
+      const description = String(req.body?.description || '').trim().slice(0, 2000);
+      const sectionLabel = String(req.body?.section_label || 'नया अपडेट').trim().slice(0, 60) || 'नया अपडेट';
+      const buttonLabel = String(req.body?.button_label || '').trim().slice(0, 60);
+      const targetUrl = sanitizeQuickTargetUrl(req.body?.target_url);
+
+      if (title.length < 2) {
+        res.status(400).json({ error: 'कृपया शीर्षक (Title) लिखें।' });
+        return;
+      }
+
+      const filesMap = (req.files || {}) as Record<string, Express.Multer.File[]>;
+      const imageFile = filesMap.image?.[0];
+      const pdfFile = filesMap.pdf?.[0];
+
+      let imageUrl = '';
+      let pdfUrl = '';
+      let pdfName = '';
+      let mediaType: 'image' | 'pdf' = req.body?.media_type === 'pdf' ? 'pdf' : 'image';
+
+      if (imageFile) {
+        const ext = detectImageExt(imageFile.buffer);
+        if (!ext) {
+          res.status(400).json({
+            error: 'Photo Upload Fail Hua: केवल असली JPG, PNG या WebP फोटो अपलोड करें।',
+          });
+          return;
+        }
+        if (!sbAdmin) {
+          res.status(503).json({
+            error: 'Photo Upload Fail Hua: Supabase configured nahi hai.',
+          });
+          return;
+        }
+        const safeName = `${Date.now()}-${crypto.randomUUID()}${ext}`;
+        const storagePath = `quick-images/${safeName}`;
+        const contentType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+        const { error: upErr } = await sbAdmin.storage
+          .from('photos')
+          .upload(storagePath, imageFile.buffer, { contentType, upsert: false });
+        if (upErr) {
+          res.status(502).json({
+            error: `Photo Upload Fail Hua (Supabase Storage bucket 'photos'): ${upErr.message}`,
+          });
+          return;
+        }
+        uploadedStorageObjects.push({ bucket: 'photos', path: storagePath });
+        const { data: pubData } = sbAdmin.storage.from('photos').getPublicUrl(storagePath);
+        const publicUrl = sanitizeQuickImageUrl(pubData?.publicUrl);
+        if (!publicUrl) {
+          res.status(502).json({
+            error: 'Photo Upload Fail Hua: Supabase Storage public HTTPS URL nahi mila.',
+          });
+          return;
+        }
+        imageUrl = publicUrl;
+        mediaType = 'image';
+      } else if (req.body?.image_url) {
+        const safeImgUrl = sanitizeQuickImageUrl(req.body.image_url);
+        if (!safeImgUrl) {
+          res.status(400).json({
+            error: 'Photo Upload Fail Hua: केवल Supabase Storage का वैध HTTPS Public URL ही स्वीकार है।',
+          });
+          return;
+        }
+        imageUrl = safeImgUrl;
+        mediaType = 'image';
+      }
+
+      if (pdfFile) {
+        if (!pdfFile.buffer || pdfFile.buffer.length < 5 || pdfFile.buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+          res.status(400).json({
+            error: 'PDF Upload Fail Hua: केवल असली .pdf फाइल अपलोड करें।',
+          });
+          return;
+        }
+        if (!sbAdmin) {
+          res.status(503).json({
+            error: 'PDF Upload Fail Hua: Supabase configured nahi hai.',
+          });
+          return;
+        }
+        const safePdfFile = `${Date.now()}-${crypto.randomUUID()}.pdf`;
+        const storagePath = `quick-pdfs/${safePdfFile}`;
+        const { error: upErr } = await sbAdmin.storage
+          .from('pdfs')
+          .upload(storagePath, pdfFile.buffer, {
+            contentType: 'application/pdf',
+            upsert: false,
+          });
+        if (upErr) {
+          res.status(502).json({
+            error: `PDF Upload Fail Hua (Supabase Storage bucket 'pdfs'): ${upErr.message}`,
+          });
+          return;
+        }
+        uploadedStorageObjects.push({ bucket: 'pdfs', path: storagePath });
+        const { data: pubData } = sbAdmin.storage.from('pdfs').getPublicUrl(storagePath);
+        const publicUrl = sanitizeQuickPdfUrl(pubData?.publicUrl);
+        if (!publicUrl) {
+          res.status(502).json({
+            error: 'PDF Upload Fail Hua: Supabase Storage public HTTPS URL nahi mila.',
+          });
+          return;
+        }
+        pdfUrl = publicUrl;
+        let cleanOriginal =
+          String(pdfFile.originalname || 'document.pdf')
+            .replace(/[^a-zA-Z0-9._\-\u0900-\u097F ]/g, '')
+            .trim()
+            .slice(0, 120) || 'document.pdf';
+        if (!cleanOriginal.toLowerCase().endsWith('.pdf')) {
+          cleanOriginal = `${cleanOriginal}.pdf`;
+        }
+        pdfName = cleanOriginal;
+        mediaType = 'pdf';
+      } else if (req.body?.pdf_url) {
+        const safeUrl = sanitizeQuickPdfUrl(req.body.pdf_url);
+        if (!safeUrl) {
+          res.status(400).json({
+            error: 'PDF Upload Fail Hua: केवल Supabase Storage का वैध HTTPS Public URL ही स्वीकार है।',
+          });
+          return;
+        }
+        pdfUrl = safeUrl;
+        pdfName =
+          String(req.body?.pdf_name || 'document.pdf')
+            .replace(/[^a-zA-Z0-9._\-\u0900-\u097F ]/g, '')
+            .trim()
+            .slice(0, 120) || 'document.pdf';
+        mediaType = 'pdf';
+      }
+
+      if (!sbAdmin) {
+        res.status(503).json({
+          error: 'Save Nahi Hua (Supabase): Supabase configured nahi hai.',
+        });
+        return;
+      }
+
+      const isPremium =
+        req.body?.is_premium === '0' || req.body?.is_premium === 0 || req.body?.is_premium === false
+          ? 0
+          : 1;
+
+      // Guard against accidental double-submit creating duplicate cards within 10 seconds
+      const tenSecondsAgoIso = new Date(Date.now() - 10_000).toISOString();
+      const { data: dupRows } = await sbAdmin
+        .from('admin_quick_items')
+        .select('*')
+        .eq('title', title)
+        .eq('section_label', sectionLabel)
+        .eq('media_type', mediaType)
+        .eq('pdf_name', pdfName)
+        .gte('created_at', tenSecondsAgoIso)
+        .order('created_at', { ascending: false })
+        .limit(1);
+
+      if (Array.isArray(dupRows) && dupRows.length > 0) {
+        for (const obj of uploadedStorageObjects) {
+          await sbAdmin.storage.from(obj.bucket).remove([obj.path]).catch(() => {});
+        }
+        res.status(200).json({ item: dupRows[0], duplicatePrevented: true, source: 'supabase' });
+        return;
+      }
+
+      // 1. Authoritative write to Supabase PostgreSQL table (visible on ALL student phones immediately)
+      const { data: insertedRow, error: insErr } = await sbAdmin
+        .from('admin_quick_items')
+        .insert({
+          title,
+          description,
+          section_label: sectionLabel,
+          button_label: buttonLabel,
+          target_url: targetUrl,
+          image_url: imageUrl,
+          pdf_url: pdfUrl,
+          pdf_name: pdfName,
+          media_type: mediaType,
+          is_premium: isPremium,
+          published: 1,
+        })
+        .select('*')
+        .single();
+
+      if (insErr || !insertedRow) {
+        for (const obj of uploadedStorageObjects) {
+          await sbAdmin.storage.from(obj.bucket).remove([obj.path]).catch(() => {});
+        }
+        res.status(502).json({
+          error: `Save Nahi Hua (Supabase): ${insErr?.message || 'Dobara Try Karo'}`,
+        });
+        return;
+      }
+
+      // 2. Non-fatal local SQLite mirror for legacy admin list tools
+      try {
+        db.prepare(
+          `INSERT INTO admin_quick_items (title, description, section_label, button_label, target_url, image_url, pdf_url, pdf_name, media_type, is_premium, published, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+        ).run(
+          title,
+          description,
+          sectionLabel,
+          buttonLabel,
+          targetUrl,
+          imageUrl,
+          pdfUrl,
+          pdfName,
+          mediaType,
+          isPremium,
+          String(insertedRow.created_at || new Date().toISOString())
+        );
+      } catch {
+        // Supabase is authoritative; do not fail request on local mirror issue
+      }
+
+      res.status(201).json({
+        item: redactQuickItemForViewer(insertedRow, true, true),
+        source: 'supabase',
+      });
+    } catch (err: any) {
+      if (sbAdmin) {
+        for (const obj of uploadedStorageObjects) {
+          await sbAdmin.storage.from(obj.bucket).remove([obj.path]).catch(() => {});
+        }
+      }
+      res.status(400).json({ error: err?.message || 'Save Nahi Hua - Dobara Try Karo' });
+    }
+  }
+);
+
+app.delete('/api/admin/quick-items/:id', requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'अमान्य ID।' });
+    return;
+  }
+
+  const sbAdmin = getSupabaseServerAdminClient();
+  if (!sbAdmin) {
+    res.status(503).json({
+      error:
+        'Delete Nahi Hua (Supabase): Server mein SUPABASE_SERVICE_ROLE_KEY configured nahi hai.',
+    });
+    return;
+  }
+  let deletedFromSupabase = false;
+
+  if (sbAdmin) {
+    try {
+      const { data: sbRows } = await sbAdmin
+        .from('admin_quick_items')
+        .select('id, image_url, pdf_url')
+        .or(`id.eq.${id},local_id.eq.${id}`);
+
+      if (Array.isArray(sbRows) && sbRows.length > 0) {
+        const storageTargets: Array<{ bucket: 'pdfs' | 'Photo' | 'photos'; path: string }> = [];
+        for (const row of sbRows) {
+          const imgTarget = extractBucketStorageTarget(String(row.image_url || ''));
+          const pdfTarget = extractBucketStorageTarget(String(row.pdf_url || ''));
+          if (imgTarget) storageTargets.push(imgTarget);
+          if (pdfTarget) storageTargets.push(pdfTarget);
+        }
+        const { error: delErr } = await sbAdmin
+          .from('admin_quick_items')
+          .delete()
+          .or(`id.eq.${id},local_id.eq.${id}`);
+        if (delErr) {
+          res.status(502).json({ error: `Delete Nahi Hua (Supabase): ${delErr.message}` });
+          return;
+        }
+        for (const t of storageTargets) {
+          await sbAdmin.storage.from(t.bucket).remove([t.path]).catch(() => {});
+        }
+        deletedFromSupabase = true;
+      }
+    } catch (err: any) {
+      res.status(502).json({ error: `Delete Nahi Hua (Supabase): ${err?.message || 'error'}` });
+      return;
+    }
+  }
+
+  const existing = db.prepare('SELECT * FROM admin_quick_items WHERE id = ?').get(id) as any;
+  if (existing) {
+    if (existing.image_url) {
+      removeUploadedAssetIfLocal(existing.image_url, '/assets/quick-uploads', QUICK_UPLOAD_DIR);
+    }
+    if (existing.pdf_url) {
+      removeUploadedAssetIfLocal(existing.pdf_url, '/assets/quick-uploads', QUICK_UPLOAD_DIR);
+    }
+    db.prepare('DELETE FROM admin_quick_items WHERE id = ?').run(id);
+  } else if (!deletedFromSupabase && !sbAdmin) {
+    res.status(503).json({
+      error: 'Delete Nahi Hua (Supabase): Supabase configured nahi hai.',
+    });
+    return;
+  }
+
+  res.json({ ok: true, id, deletedFromSupabase });
+});
+
+app.post('/api/admin/upmsp-papers', requireAdmin, (req, res) => {
+  const year = Number(req.body?.year);
+  const subject = String(req.body?.subject || '').trim();
+  const paperCode = String(req.body?.paper_code || '').trim().slice(0, 40);
+  const setLabel = String(req.body?.set_label || 'Set A').trim().slice(0, 50) || 'Set A';
+  const totalMarks = Math.max(10, Math.min(100, Number(req.body?.total_marks) || 70));
+  const isPremium = req.body?.is_premium === 1 || req.body?.is_premium === true || req.body?.is_premium === '1' ? 1 : 0;
+  const answerKey = String(req.body?.answer_key || '').trim().slice(0, 400);
+
+  if (!Number.isInteger(year) || year < 2015 || year > 2030) {
+    res.status(400).json({ error: 'सही वर्ष चुनें (2015–2030)।' });
+    return;
+  }
+  if (!VALID_SUBJECTS.has(subject as any)) {
+    res.status(400).json({ error: 'सही विषय चुनें।' });
+    return;
+  }
+  if (!paperCode) {
+    res.status(400).json({ error: 'पेपर कोड दर्ज करें।' });
+    return;
+  }
+  const titleHi = String(req.body?.title_hi || `UPMSP ${year} पेपर (${paperCode})`).trim().slice(0, 200);
+  const titleEn = String(req.body?.title_en || `UPMSP ${year} Paper (${paperCode})`).trim().slice(0, 200);
+
+  const info = db
+    .prepare(
+      `INSERT INTO upmsp_papers
+       (year, subject, paper_code, set_label, title_hi, title_en, total_marks, time_minutes, time_label_hi, time_label_en, pdf_filename_hi, pdf_filename_en, photo_urls_json, answer_key_text, question_count, is_premium, published, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 195, '3 घंटे 15 मिनट', '3 Hours 15 Minutes', '', '', '[]', ?, 0, ?, 1, datetime('now'))`
+    )
+    .run(year, subject, paperCode, setLabel, titleHi, titleEn, totalMarks, answerKey, isPremium);
+  const created = db.prepare('SELECT * FROM upmsp_papers WHERE id = ?').get(info.lastInsertRowid);
+  res.status(201).json({ paper: created });
+});
+
+app.post('/api/admin/upmsp-papers/:paperId/photos', requireAdmin, quickImageUpload.array('photos', 12), (req, res) => {
+  try {
+    const paperId = Number(req.params.paperId);
+    if (!Number.isInteger(paperId) || paperId <= 0) {
+      res.status(400).json({ error: 'अमान्य पेपर ID।' });
+      return;
+    }
+    const existing = db.prepare('SELECT * FROM upmsp_papers WHERE id = ?').get(paperId) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'पेपर नहीं मिला।' });
+      return;
+    }
+    const files = (req.files as Express.Multer.File[]) || [];
+    const incomingJsonUrls: string[] = Array.isArray(req.body?.photo_urls)
+      ? req.body.photo_urls
+          .map((u: unknown) => sanitizeQuickImageUrl(u))
+          .filter((u: string) => Boolean(u))
+      : [];
+    if (files.length === 0 && incomingJsonUrls.length === 0) {
+      res.status(400).json({ error: 'कम से कम 1 फोटो चुनें।' });
+      return;
+    }
+    const replaceMode = req.body?.mode === 'replace';
+    const currentUrls = replaceMode ? [] : parsePaperPhotoUrls(existing.photo_urls_json);
+    const savedUrls = files.map((f) =>
+      saveValidatedQuickImage(f, PYQ_PHOTO_UPLOAD_DIR, '/assets/pyq-uploads')
+    );
+    const nextUrls = [...currentUrls, ...savedUrls, ...incomingJsonUrls];
+    const markPremium =
+      req.body?.is_premium === '1' ||
+      req.body?.is_premium === 1 ||
+      req.body?.is_premium === true ||
+      req.body?.from_quick_box === '1';
+    if (markPremium) {
+      db.prepare('UPDATE upmsp_papers SET photo_urls_json = ?, is_premium = 1 WHERE id = ?').run(
+        JSON.stringify(nextUrls),
+        paperId
+      );
+    } else {
+      db.prepare('UPDATE upmsp_papers SET photo_urls_json = ? WHERE id = ?').run(
+        JSON.stringify(nextUrls),
+        paperId
+      );
+    }
+    res.json({ ok: true, photo_urls: nextUrls });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'फोटो अपलोड करने में समस्या आई।' });
+  }
+});
+
+app.delete('/api/admin/upmsp-papers/:paperId/photos', requireAdmin, (req, res) => {
+  const paperId = Number(req.params.paperId);
+  if (!Number.isInteger(paperId) || paperId <= 0) {
+    res.status(400).json({ error: 'अमान्य पेपर ID।' });
+    return;
+  }
+  const existing = db.prepare('SELECT * FROM upmsp_papers WHERE id = ?').get(paperId) as any;
+  if (!existing) {
+    res.status(404).json({ error: 'पेपर नहीं मिला।' });
+    return;
+  }
+  const oldUrls = parsePaperPhotoUrls(existing.photo_urls_json);
+  for (const u of oldUrls) {
+    removeUploadedAssetIfLocal(u, '/assets/pyq-uploads', PYQ_PHOTO_UPLOAD_DIR);
+  }
+  db.prepare("UPDATE upmsp_papers SET photo_urls_json = '[]' WHERE id = ?").run(paperId);
+  res.json({ ok: true });
+});
+
+app.delete('/api/admin/upmsp-papers/:paperId', requireAdmin, (req, res) => {
+  const paperId = Number(req.params.paperId);
+  if (!Number.isInteger(paperId) || paperId <= 0) {
+    res.status(400).json({ error: 'अमान्य पेपर ID।' });
+    return;
+  }
+  const existing = db.prepare('SELECT * FROM upmsp_papers WHERE id = ?').get(paperId) as any;
+  if (!existing) {
+    res.status(404).json({ error: 'पेपर नहीं मिला।' });
+    return;
+  }
+  const oldUrls = parsePaperPhotoUrls(existing.photo_urls_json);
+  for (const u of oldUrls) {
+    removeUploadedAssetIfLocal(u, '/assets/pyq-uploads', PYQ_PHOTO_UPLOAD_DIR);
+  }
+  db.prepare('DELETE FROM upmsp_paper_questions WHERE paper_id = ?').run(paperId);
+  db.prepare('DELETE FROM upmsp_papers WHERE id = ?').run(paperId);
+  res.json({ ok: true, id: paperId });
+});
+
+app.get('/api/admin/quick-box/items', requireAdmin, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const type = String(req.query.type || 'custom').trim();
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const like = `%${q}%`;
+  const sbAdmin = getSupabaseAdminClient();
+  const sbPublicCfg = resolveRuntimeSupabaseConfig();
+
+  if (type === 'custom') {
+    let sbItems: any[] = [];
+    if (sbAdmin) {
+      try {
+        const { data } = await sbAdmin
+          .from('admin_quick_items')
+          .select('id, title, section_label, description, image_url, created_at')
+          .order('created_at', { ascending: false })
+          .limit(50);
+        if (Array.isArray(data)) sbItems = data;
+      } catch {
+        // ignore and check public REST
+      }
+    } else if (sbPublicCfg.configured) {
+      try {
+        const headers: Record<string, string> = { apikey: sbPublicCfg.publishableKey };
+        if (sbPublicCfg.keyFormat === 'jwt') {
+          headers.Authorization = `Bearer ${sbPublicCfg.publishableKey}`;
+        }
+        const resp = await fetch(
+          `${sbPublicCfg.url}/rest/v1/admin_quick_items?select=id,title,section_label,description,image_url,created_at&order=created_at.desc&limit=50`,
+          { method: 'GET', headers, cache: 'no-store' }
+        );
+        if (resp.ok) {
+          const data = await resp.json();
+          if (Array.isArray(data)) sbItems = data;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const mapped = sbItems
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        subtitle: r.section_label,
+        extra: r.description,
+        image_url: sanitizeQuickImageUrl(r.image_url),
+        created_at: r.created_at,
+      }))
+      .filter((r) => {
+        if (!q) return true;
+        return `${r.title || ''} ${r.subtitle || ''} ${r.extra || ''}`.toLowerCase().includes(q);
+      });
+
+    res.json({ items: mapped, source: 'supabase' });
+    return;
+  }
+
+  if (type === 'announcement') {
+    let sbRows: any[] = [];
+    if (sbAdmin) {
+      try {
+        const { data } = await sbAdmin
+          .from('announcements')
+          .select('id, title_hi, category, message_hi, created_at')
+          .order('created_at', { ascending: false })
+          .limit(40);
+        if (Array.isArray(data)) sbRows = data;
+      } catch {
+        // ignore
+      }
+    }
+
+    const mappedSb = sbRows
+      .filter((r) => !isE2ETestAnnouncement(r))
+      .map((r) => ({
+        id: r.id,
+        title: r.title_hi,
+        subtitle: r.category,
+        extra: r.message_hi,
+        created_at: r.created_at,
+      }))
+      .filter((r) => {
+        if (!q) return true;
+        return `${r.title || ''} ${r.extra || ''}`.toLowerCase().includes(q);
+      });
+
+    res.json({ items: mappedSb, source: 'supabase' });
+    return;
+  }
+
+  if (type === 'pyq_paper') {
+    const rawRows = db
+      .prepare(
+        `SELECT id, year, subject, paper_code, set_label, title_hi, photo_urls_json, question_count, is_premium, created_at
+         FROM upmsp_papers
+         ORDER BY year DESC, subject ASC`
+      )
+      .all() as any[];
+    const rows = rawRows
+      .filter((r) => {
+        if (!q) return true;
+        return `${r.year} ${r.subject} ${r.paper_code} ${r.title_hi}`.toLowerCase().includes(q);
+      })
+      .map((r) => {
+        const photos = parsePaperPhotoUrls(r.photo_urls_json);
+        return {
+          id: Number(r.id),
+          title: `${r.year} · ${r.subject} (${r.paper_code})`,
+          subtitle: `${photos.length} Photo · ${r.question_count} Q&A · ${Number(r.is_premium) === 1 ? 'Premium' : 'FREE'}`,
+          extra: String(r.title_hi || ''),
+          photo_count: photos.length,
+          created_at: r.created_at,
+        };
+      });
+    res.json({ items: rows });
+    return;
+  }
+
+  if (type === 'mcq') {
+    const rows = q
+      ? db
+          .prepare(
+            `SELECT id, question_hi AS title, subject_id AS subtitle, correct_option AS extra, created_at
+             FROM mcq_questions
+             WHERE lower(question_hi) LIKE ? OR lower(subject_id) LIKE ? OR lower(explanation_hi) LIKE ?
+             ORDER BY id DESC LIMIT 40`
+          )
+          .all(like, like, like)
+      : db
+          .prepare(
+            `SELECT id, question_hi AS title, subject_id AS subtitle, correct_option AS extra, created_at
+             FROM mcq_questions
+             ORDER BY id DESC LIMIT 40`
+          )
+          .all();
+    res.json({ items: rows });
+    return;
+  }
+
+  if (type === 'material') {
+    const rows = q
+      ? db
+          .prepare(
+            `SELECT id, title_hi AS title, (subject_id || ' · ' || category) AS subtitle, content_hi AS extra, created_at
+             FROM study_materials
+             WHERE lower(title_hi) LIKE ? OR lower(subject_id) LIKE ? OR lower(category) LIKE ?
+             ORDER BY id DESC LIMIT 40`
+          )
+          .all(like, like, like)
+      : db
+          .prepare(
+            `SELECT id, title_hi AS title, (subject_id || ' · ' || category) AS subtitle, content_hi AS extra, created_at
+             FROM study_materials
+             ORDER BY id DESC LIMIT 40`
+          )
+          .all();
+    res.json({ items: rows });
+    return;
+  }
+
+  if (type === 'chapter') {
+    const rows = q
+      ? db
+          .prepare(
+            `SELECT id, title_hi AS title, (subject_id || ' · Ch ' || chapter_number) AS subtitle, unit_hi AS extra
+             FROM chapters
+             WHERE lower(title_hi) LIKE ? OR lower(subject_id) LIKE ? OR lower(unit_hi) LIKE ?
+             ORDER BY id DESC LIMIT 50`
+          )
+          .all(like, like, like)
+      : db
+          .prepare(
+            `SELECT id, title_hi AS title, (subject_id || ' · Ch ' || chapter_number) AS subtitle, unit_hi AS extra
+             FROM chapters
+             ORDER BY id DESC LIMIT 50`
+          )
+          .all();
+    res.json({ items: rows });
+    return;
+  }
+
+  if (type === 'mock_test') {
+    const rows = q
+      ? db
+          .prepare(
+            `SELECT id, title, (subject || ' · ' || category || ' · ' || duration_minutes || 'm / ' || total_marks || ' marks') AS subtitle,
+                    description AS extra, created_at
+             FROM online_tests
+             WHERE lower(title) LIKE ? OR lower(subject) LIKE ? OR lower(category) LIKE ? OR lower(description) LIKE ?
+             ORDER BY id DESC LIMIT 50`
+          )
+          .all(like, like, like, like)
+      : db
+          .prepare(
+            `SELECT id, title, (subject || ' · ' || category || ' · ' || duration_minutes || 'm / ' || total_marks || ' marks') AS subtitle,
+                    description AS extra, created_at
+             FROM online_tests
+             ORDER BY id DESC LIMIT 50`
+          )
+          .all();
+    res.json({ items: rows });
+    return;
+  }
+
+  res.status(400).json({ error: 'अमान्य प्रकार।' });
+});
+
+// ============================================================================
+// APP CONTROL PANEL (Strictly Admin-Only Add / Delete Across App Pages)
+// ============================================================================
+db.exec(`
+  CREATE TABLE IF NOT EXISTS app_control_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_type TEXT NOT NULL DEFAULT 'card',
+    target_page TEXT NOT NULL DEFAULT 'home',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    link_url TEXT NOT NULL DEFAULT '',
+    image_url TEXT NOT NULL DEFAULT '',
+    button_color TEXT NOT NULL DEFAULT 'yellow',
+    published INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+const APP_CONTROL_UPLOAD_DIR = path.resolve(process.cwd(), 'public', 'assets', 'app-control');
+fs.mkdirSync(APP_CONTROL_UPLOAD_DIR, { recursive: true });
+
+const ALLOWED_APP_CONTROL_TYPES = new Set([
+  'card',
+  'button',
+  'notice',
+  'notes',
+  'mcq',
+  'pyq_paper',
+  'link',
+  'photo',
+]);
+const ALLOWED_APP_CONTROL_PAGES = new Set(['home', 'notes', 'pyq', 'mcq', 'all']);
+const ALLOWED_APP_CONTROL_COLORS = new Set(['yellow', 'green', 'blue', 'red']);
+const SAFE_APP_CONTROL_FILENAME_RE = /^[0-9a-f-]{36}\.(jpg|png|webp)$/i;
+
+app.get('/assets/app-control/:filename', (req, res) => {
+  const filename = String(req.params.filename || '').trim();
+  if (!SAFE_APP_CONTROL_FILENAME_RE.test(filename)) {
+    res.status(404).end();
+    return;
+  }
+  const fullPath = path.resolve(APP_CONTROL_UPLOAD_DIR, filename);
+  if (!fullPath.startsWith(APP_CONTROL_UPLOAD_DIR + path.sep) || !fs.existsSync(fullPath)) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.sendFile(fullPath);
+});
+
+app.get('/api/app-control-items', (req, res) => {
+  const rawPage = String(req.query.page || 'all').trim().toLowerCase();
+  if (rawPage === 'home' || rawPage === 'notes' || rawPage === 'pyq' || rawPage === 'mcq') {
+    const rows = db
+      .prepare(
+        `SELECT id, item_type, target_page, title, body, link_url, image_url, button_color, created_at
+         FROM app_control_items
+         WHERE published = 1 AND (target_page = ? OR target_page = 'all')
+         ORDER BY id DESC
+         LIMIT 100`
+      )
+      .all(rawPage);
+    res.json({ items: rows });
+    return;
+  }
+  if (rawPage === 'all') {
+    const rows = db
+      .prepare(
+        `SELECT id, item_type, target_page, title, body, link_url, image_url, button_color, created_at
+         FROM app_control_items
+         WHERE published = 1
+         ORDER BY id DESC
+         LIMIT 100`
+      )
+      .all();
+    res.json({ items: rows });
+    return;
+  }
+  const rows = db
+    .prepare(
+      `SELECT id, item_type, target_page, title, body, link_url, image_url, button_color, created_at
+       FROM app_control_items
+       WHERE published = 1 AND target_page = 'all'
+       ORDER BY id DESC
+       LIMIT 100`
+    )
+    .all();
+  res.json({ items: rows });
+});
+
+app.get('/api/admin/app-control-items', requireAdmin, (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const rows = q
+    ? db
+        .prepare(
+          `SELECT id, item_type, target_page, title, body, link_url, image_url, button_color, published, created_at
+           FROM app_control_items
+           WHERE lower(title) LIKE ? OR lower(body) LIKE ? OR lower(item_type) LIKE ? OR lower(target_page) LIKE ?
+           ORDER BY id DESC
+           LIMIT 200`
+        )
+        .all(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`)
+    : db
+        .prepare(
+          `SELECT id, item_type, target_page, title, body, link_url, image_url, button_color, published, created_at
+           FROM app_control_items
+           ORDER BY id DESC
+           LIMIT 200`
+        )
+        .all();
+  res.json({ items: rows });
+});
+
+app.post('/api/admin/app-control-items', requireAdmin, (req, res) => {
+  quickImageUpload.single('photo')(req, res, (uploadErr: any) => {
+    if (uploadErr) {
+      res.status(400).json({ error: uploadErr?.message || 'फोटो अपलोड करने में समस्या आई।' });
+      return;
+    }
+    try {
+      const itemType = String(req.body?.item_type || 'card').trim().toLowerCase();
+      const targetPage = String(req.body?.target_page || 'home').trim().toLowerCase();
+      const buttonColor = String(req.body?.button_color || 'yellow').trim().toLowerCase();
+      const title = String(req.body?.title || '').trim().slice(0, 200);
+      const body = String(req.body?.body || '').trim().slice(0, 4000);
+      const rawLink = String(req.body?.link_url || '').trim();
+
+      if (!ALLOWED_APP_CONTROL_TYPES.has(itemType)) {
+        res.status(400).json({ error: 'सही Type चुनें।' });
+        return;
+      }
+      if (!ALLOWED_APP_CONTROL_PAGES.has(targetPage)) {
+        res.status(400).json({ error: 'सही Page चुनें।' });
+        return;
+      }
+      if (!ALLOWED_APP_CONTROL_COLORS.has(buttonColor)) {
+        res.status(400).json({ error: 'सही Button Colour चुनें।' });
+        return;
+      }
+      if (title.length < 2) {
+        res.status(400).json({ error: 'कृपया Title लिखें।' });
+        return;
+      }
+
+      let linkUrl = '';
+      if (rawLink) {
+        linkUrl = sanitizeQuickTargetUrl(rawLink);
+        if (!linkUrl) {
+          res.status(400).json({ error: 'कृपया सही Link डालें (https://, http:// या / से शुरू होने वाला)।' });
+          return;
+        }
+      }
+
+      let imageUrl = '';
+      if (req.body?.image_url) {
+        const rawImg = String(req.body.image_url).trim();
+        const safeHttps = sanitizeQuickImageUrl(rawImg);
+        if (safeHttps) {
+          imageUrl = safeHttps;
+        } else if (rawImg.startsWith('/assets/app-control/') && !rawImg.includes('..')) {
+          imageUrl = rawImg.slice(0, 400);
+        } else {
+          res.status(400).json({ error: 'केवल वैध HTTPS फोटो URL स्वीकार है।' });
+          return;
+        }
+      } else if (req.file) {
+        imageUrl = saveValidatedQuickImage(req.file, APP_CONTROL_UPLOAD_DIR, '/assets/app-control');
+      }
+
+      const info = db
+        .prepare(
+          `INSERT INTO app_control_items
+           (item_type, target_page, title, body, link_url, image_url, button_color, published, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1, datetime('now'))`
+        )
+        .run(itemType, targetPage, title, body, linkUrl, imageUrl, buttonColor);
+
+      const created = db.prepare('SELECT * FROM app_control_items WHERE id = ?').get(info.lastInsertRowid);
+      res.status(201).json({ item: created });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'आइटम जोड़ने में समस्या आई।' });
+    }
+  });
+});
+
+app.delete('/api/admin/app-control-items/:id', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'अमान्य ID।' });
+    return;
+  }
+  const existing = db.prepare('SELECT id, image_url FROM app_control_items WHERE id = ?').get(id) as
+    | { id: number; image_url: string }
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'आइटम नहीं मिला।' });
+    return;
+  }
+  if (existing.image_url) {
+    removeUploadedAssetIfLocal(existing.image_url, '/assets/app-control', APP_CONTROL_UPLOAD_DIR);
+  }
+  db.prepare('DELETE FROM app_control_items WHERE id = ?').run(id);
+  res.json({ ok: true, id });
+});
+
+// ============================================================================
+// SERVER-SIDE IST SUPPORT PHONE GATE (7:00–8:00 AM & 6:00–8:00 PM IST) & DOUBT MESSAGES
+// ============================================================================
+db.exec(`
+  CREATE TABLE IF NOT EXISTS support_doubt_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER,
+    student_name TEXT NOT NULL DEFAULT '',
+    student_phone TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL,
+    source_page TEXT NOT NULL DEFAULT 'contact',
+    ist_timestamp TEXT NOT NULL,
+    is_read INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+const SUPPORT_UNAVAILABLE_MSG =
+  '🕙 Sir abhi available nahi hain. Call ka time: Subah 7 baje se 8 baje tak aur Shaam 6 baje se 8 baje tak hai. Aap apna Message / Doubt yahan likh kar bhej sakte hain.';
+const SUPPORT_CALL_CLOSED_MSG = 'Abhi Call ka Time khatam ho gaya hai.';
+
+function getIstClockInfo(): { hour: number; minute: number; label: string } {
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+
+  const map: Record<string, string> = {};
+  for (const p of parts) {
+    map[p.type] = p.value;
+  }
+  const rawHour = Number(map.hour ?? 0);
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(map.minute ?? 0);
+  const label = `${map.day || '01'}/${map.month || '01'}/${map.year || '2026'} ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} IST`;
+  return { hour, minute, label };
+}
+
+function getServerSupportPhone(): string {
+  const envPhone = String(process.env.SUPPORT_PHONE || '').trim();
+  if (envPhone) return envPhone.replace(/[^\d+]/g, '');
+  const row = db.prepare('SELECT phonepe_number FROM payment_settings WHERE id = 1').get() as
+    | { phonepe_number?: string }
+    | undefined;
+  return String(row?.phonepe_number || '').replace(/[^\d+]/g, '');
+}
+
+function buildSupportTelHref(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 10) return `tel:+91${digits}`;
+  return `tel:+${digits}`;
+}
+
+function isSupportCallOpenIst(): { available: boolean; istTimeLabel: string } {
+  const { hour, label } = getIstClockInfo();
+  const available = (hour >= 7 && hour < 8) || (hour >= 18 && hour < 20);
+  return { available, istTimeLabel: label };
+}
+
+const supportMsgRateLimiter = new Map<string, number[]>();
+
+app.get('/api/support-availability', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+
+  const { available, istTimeLabel } = isSupportCallOpenIst();
+  if (!available) {
+    res.json({
+      available: false,
+      phone: null,
+      telHref: null,
+      istTimeLabel,
+      windowLabel: 'Subah 7:00 AM – 8:00 AM aur Shaam 6:00 PM – 8:00 PM (IST)',
+      unavailableMessage: SUPPORT_UNAVAILABLE_MSG,
+      callClosedMessage: SUPPORT_CALL_CLOSED_MSG,
+    });
+    return;
+  }
+
+  const phone = getServerSupportPhone();
+  res.json({
+    available: Boolean(phone),
+    phone: phone || null,
+    telHref: phone ? buildSupportTelHref(phone) : null,
+    istTimeLabel,
+    windowLabel: 'Subah 7:00 AM – 8:00 AM aur Shaam 6:00 PM – 8:00 PM (IST)',
+    unavailableMessage: SUPPORT_UNAVAILABLE_MSG,
+    callClosedMessage: SUPPORT_CALL_CLOSED_MSG,
+  });
+});
+
+app.post('/api/support-doubt-messages', (req, res) => {
+  const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+  const nowMs = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  const recent = (supportMsgRateLimiter.get(ip) || []).filter((ts) => nowMs - ts < windowMs);
+  if (recent.length >= 10) {
+    res.status(429).json({ error: 'Thoda intezar karke dobara message bhejein.' });
+    return;
+  }
+  recent.push(nowMs);
+  supportMsgRateLimiter.set(ip, recent);
+
+  const message = String(req.body?.message || '').trim().slice(0, 1500);
+  const sourcePage = String(req.body?.source_page || 'contact').trim().slice(0, 40);
+  if (message.length < 2) {
+    res.status(400).json({ error: 'Kripya apna doubt ya message likhein.' });
+    return;
+  }
+
+  let studentId: number | null = null;
+  let studentName = String(req.body?.student_name || '').trim().slice(0, 100);
+  let studentPhone = String(req.body?.student_phone || '').replace(/[^\d+]/g, '').slice(0, 20);
+
+  const authCtx = resolveAuth(req);
+  if (authCtx && authCtx.role !== 'admin' && authCtx.user) {
+    studentId = Number(authCtx.user.id) || null;
+    if (!studentName) studentName = String(authCtx.user.name || '').slice(0, 100);
+    if (!studentPhone) studentPhone = String(authCtx.user.phone || '').slice(0, 20);
+  }
+
+  const { label } = getIstClockInfo();
+  const info = db
+    .prepare(
+      `INSERT INTO support_doubt_messages
+       (student_id, student_name, student_phone, message, source_page, ist_timestamp, is_read, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, datetime('now'))`
+    )
+    .run(studentId, studentName, studentPhone, message, sourcePage, label);
+
+  res.status(201).json({
+    ok: true,
+    id: Number(info.lastInsertRowid),
+    reply: '✅ Aapka message Sir tak pahunch gaya hai!',
+  });
+});
+
+app.get('/api/admin/support-info', requireAdmin, (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  const { available, istTimeLabel } = isSupportCallOpenIst();
+  const phone = getServerSupportPhone();
+  const unreadRow = db
+    .prepare('SELECT COUNT(*) AS cnt FROM support_doubt_messages WHERE is_read = 0')
+    .get() as { cnt: number };
+  res.json({
+    phone,
+    telHref: buildSupportTelHref(phone),
+    available,
+    istTimeLabel,
+    unreadCount: Number(unreadRow?.cnt || 0),
+  });
+});
+
+app.get('/api/admin/support-doubt-messages', requireAdmin, (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  const rows = db
+    .prepare(
+      `SELECT id, student_id, student_name, student_phone, message, source_page, ist_timestamp, is_read, created_at
+       FROM support_doubt_messages
+       ORDER BY id DESC
+       LIMIT 200`
+    )
+    .all();
+  res.json({ messages: rows });
+});
+
+app.patch('/api/admin/support-doubt-messages/:id/read', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'अमान्य ID।' });
+    return;
+  }
+  const isRead = req.body?.is_read ? 1 : 0;
+  db.prepare('UPDATE support_doubt_messages SET is_read = ? WHERE id = ?').run(isRead, id);
+  res.json({ ok: true, id, is_read: isRead });
+});
+
+app.delete('/api/admin/support-doubt-messages/:id', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'अमान्य ID।' });
+    return;
+  }
+  db.prepare('DELETE FROM support_doubt_messages WHERE id = ?').run(id);
+  res.json({ ok: true, id });
+});
+
 // Student & Guest Published PYQ Feed (Published ONLY + Search, Marks 1-5, Important, Verified-Only Repeated Years & Sort + Premium Gate)
-app.get('/api/pyq', (req, res) => {
+app.get(['/api/pyq', '/api/board-papers'], requireStudent, (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const subject = String(req.query.subject || '').trim();
   const year = req.query.year ? Number(req.query.year) : null;
   const yearFrom = req.query.yearFrom ? Number(req.query.yearFrom) : null;
@@ -8312,7 +11593,7 @@ app.get('/api/pyq', (req, res) => {
     orderBy = 'year DESC, id ASC';
   }
 
-  const sql = `SELECT * FROM pyq_questions WHERE ${conditions.join(' AND ')} ORDER BY ${orderBy} LIMIT 500`;
+  const sql = `SELECT * FROM pyq_questions WHERE ${conditions.join(' AND ')} ORDER BY ${orderBy} LIMIT 1000`;
   const rows = db.prepare(sql).all(...params) as any[];
 
   // Compare ONLY verified published questions across papers to compute authentic repeated-question counts
@@ -8374,21 +11655,21 @@ app.get('/api/pyq', (req, res) => {
   }
 
   // Match exact year or year range including verified repeated years
-  if (year && Number.isInteger(year) && year >= 2016 && year <= 2026) {
+  if (year && Number.isInteger(year) && year >= 2015 && year <= 2026) {
     items = items.filter((item) => item.year === year || (item.verified && item.repeatedYears.includes(year)));
   }
-  if (yearFrom && Number.isInteger(yearFrom) && yearFrom >= 2016 && yearFrom <= 2026) {
+  if (yearFrom && Number.isInteger(yearFrom) && yearFrom >= 2015 && yearFrom <= 2026) {
     items = items.filter((item) => item.repeatedYears.some((y) => y >= yearFrom));
   }
-  if (yearTo && Number.isInteger(yearTo) && yearTo >= 2016 && yearTo <= 2026) {
+  if (yearTo && Number.isInteger(yearTo) && yearTo >= 2015 && yearTo <= 2026) {
     items = items.filter((item) => item.repeatedYears.some((y) => y <= yearTo));
   }
   if (bookmarkedOnly) {
     items = items.filter((item) => item.bookmarked);
   }
-  items = items.slice(0, 300);
+  items = items.slice(0, 1000);
 
-  // Compute accurate per-subject counts and year-wise question + verified-only repeated counts (2016-2026)
+  // Compute accurate per-subject counts and year-wise question + verified-only repeated counts (2015-2026)
   const subjectCountMap: Record<string, { subject: string; total: number; verified_count: number; repeated_count: number }> = {};
   const yearStatsMap = new Map<number, { year: number; total: number; verified_count: number; repeated_count: number }>();
   const verifiedYearsSet = new Set<number>();
@@ -8642,7 +11923,7 @@ app.post('/api/pyq/practice-submit', (req, res) => {
     ).run(
       userId,
       VALID_SUBJECTS.has(subject as any) ? subject : 'all',
-      year && year >= 2016 && year <= 2026 ? year : null,
+      year && year >= 2015 && year <= 2026 ? year : null,
       chapterId && Number.isInteger(chapterId) ? chapterId : null,
       totalQuestions,
       correctCount,
@@ -8680,7 +11961,7 @@ app.get('/api/admin/pyq', requireAdmin, (req, res) => {
     conditions.push('subject = ?');
     params.push(subject);
   }
-  if (year && Number.isInteger(year) && year >= 2016 && year <= 2026) {
+  if (year && Number.isInteger(year) && year >= 2015 && year <= 2026) {
     conditions.push('year = ?');
     params.push(year);
   }
@@ -8720,8 +12001,8 @@ function extractValidatedPyqBody(req: Request): {
     throw new Error('कृपया मान्य विषय चुनें (6 विषयों में से एक)।');
   }
   const year = Number(req.body?.year);
-  if (!Number.isInteger(year) || year < 2016 || year > 2026) {
-    throw new Error('परीक्षा वर्ष 2016 से 2026 के बीच होना चाहिए।');
+  if (!Number.isInteger(year) || year < 2015 || year > 2026) {
+    throw new Error('परीक्षा वर्ष 2015 से 2026 के बीच होना चाहिए।');
   }
   const questionType = String(req.body?.questionType || '').trim();
   if (!VALID_PYQ_TYPES.has(questionType)) {
@@ -8809,7 +12090,10 @@ function extractValidatedPyqBody(req: Request): {
       ? 1
       : 0;
   const published = req.body?.published === '0' || req.body?.published === 'false' || req.body?.published === false ? 0 : 1;
-  const isPremium = req.body?.is_premium === '1' || req.body?.is_premium === 'true' || req.body?.is_premium === true ? 1 : 0;
+  const isPremium =
+    req.body?.is_premium === '0' || req.body?.is_premium === 0 || req.body?.is_premium === 'false' || req.body?.is_premium === false
+      ? 0
+      : 1;
 
   if (verified === 1 && source.length < 3) {
     throw new Error('सत्यापित Actual PYQ के लिए आधिकारिक स्रोत (Source, जैसे UPMSP 2024 Set 801) दर्ज करना अनिवार्य है।');
@@ -8854,11 +12138,22 @@ app.post('/api/admin/pyq', requireAdmin, upload.single('pdf'), (req, res) => {
     const data = extractValidatedPyqBody(req);
     let pdfFilename: string | null = null;
     let pdfOriginalName: string | null = null;
-    let storageProvider: 'server' | 'firebase' = 'server';
+    let storageProvider: 'server' | 'firebase' | 'supabase' = 'server';
     let storagePath: string | null = null;
     let storageUrl: string | null = null;
 
-    if (req.body?.storage_provider === 'firebase' && req.body?.storage_url && req.body?.storage_path) {
+    if (req.body?.storage_provider === 'supabase' && req.body?.storage_url) {
+      const rawUrl = String(req.body.storage_url).trim();
+      const rawPath = String(req.body.storage_path || '').trim();
+      if (!isValidSupabaseStorageUrl(rawUrl)) {
+        res.status(400).json({ error: 'अमान्य Supabase Storage PDF URL।' });
+        return;
+      }
+      storageProvider = 'supabase';
+      storagePath = rawPath.slice(0, 400) || null;
+      storageUrl = rawUrl.slice(0, 1500);
+      pdfOriginalName = String(req.body.pdf_original_name || 'question_paper.pdf').trim().slice(0, 200);
+    } else if (req.body?.storage_provider === 'firebase' && req.body?.storage_url && req.body?.storage_path) {
       const rawUrl = String(req.body.storage_url).trim();
       const rawPath = String(req.body.storage_path).trim();
       if (!rawUrl.startsWith('https://firebasestorage.googleapis.com/') || !rawPath.startsWith('pdfs/')) {
@@ -8869,6 +12164,15 @@ app.post('/api/admin/pyq', requireAdmin, upload.single('pdf'), (req, res) => {
       storagePath = rawPath.slice(0, 300);
       storageUrl = rawUrl.slice(0, 1500);
       pdfOriginalName = String(req.body.pdf_original_name || 'question_paper.pdf').trim().slice(0, 200);
+    } else if (req.body?.uploaded_filename) {
+      const pre = resolveUploadedClass10Pdf(req.body.uploaded_filename);
+      if (!pre) {
+        res.status(400).json({ error: 'अपलोड की गई PDF फ़ाइल सत्यापित नहीं हुई। कृपया दोबारा अपलोड करें।' });
+        return;
+      }
+      storageProvider = 'server';
+      pdfFilename = pre.filename;
+      pdfOriginalName = String(req.body.pdf_original_name || pre.filename).trim().slice(0, 200);
     } else if (req.file) {
       const saved = saveValidatedPdf(req.file);
       pdfFilename = saved.filename;
@@ -8927,6 +12231,182 @@ app.post('/api/admin/pyq', requireAdmin, upload.single('pdf'), (req, res) => {
   }
 });
 
+// Non-destructive column migrations for direct Supabase Storage URLs
+for (const ddl of [
+  'ALTER TABLE pyq_questions ADD COLUMN photo_url TEXT',
+  'ALTER TABLE study_materials ADD COLUMN storage_url TEXT',
+  'ALTER TABLE study_notes ADD COLUMN storage_url TEXT',
+]) {
+  try {
+    db.exec(ddl);
+  } catch {
+    // column already exists
+  }
+}
+
+const pyqInlineUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024, files: 2 },
+});
+
+app.post(
+  '/api/admin/pyq-inline',
+  requireAdmin,
+  pyqInlineUpload.fields([
+    { name: 'photo', maxCount: 1 },
+    { name: 'pdf', maxCount: 1 },
+  ]),
+  (req, res) => {
+    try {
+      const subject = String(req.body?.subject || '').trim().toLowerCase();
+      const validSubjects = new Set(['hindi', 'english', 'maths', 'science', 'social_science', 'drawing']);
+      if (!validSubjects.has(subject)) {
+        res.status(400).json({ error: 'अमान्य विषय (Subject)।' });
+        return;
+      }
+      const year = Number(req.body?.year);
+      if (!Number.isInteger(year) || year < 2015 || year > 2030) {
+        res.status(400).json({ error: 'अमान्य वर्ष (2022–2026 चुनें)।' });
+        return;
+      }
+      const rawChapterId = req.body?.chapter_id ? Number(req.body.chapter_id) : null;
+      let chapterId: number | null = null;
+      let chapterTitle = String(req.body?.chapter || '').trim().slice(0, 200);
+      if (rawChapterId !== null) {
+        if (!Number.isInteger(rawChapterId) || rawChapterId <= 0) {
+          res.status(400).json({ error: 'अमान्य अध्याय ID।' });
+          return;
+        }
+        const chRow = db
+          .prepare('SELECT id, title_hi, subject_id FROM chapters WHERE id = ?')
+          .get(rawChapterId) as { id: number; title_hi: string; subject_id: string } | undefined;
+        if (!chRow || chRow.subject_id !== subject) {
+          res.status(400).json({ error: 'चुना गया अध्याय इस विषय का नहीं है।' });
+          return;
+        }
+        chapterId = chRow.id;
+        chapterTitle = chRow.title_hi;
+      }
+
+      const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
+      const photoFile = files.photo?.[0] || null;
+      const pdfFile = files.pdf?.[0] || null;
+      const incomingPhotoUrl = req.body?.photo_url ? sanitizeQuickImageUrl(req.body.photo_url) : '';
+      const incomingPdfUrl = req.body?.pdf_url ? String(req.body.pdf_url).trim() : '';
+
+      let question = String(req.body?.question || '').trim().slice(0, 5000);
+      let correctAnswer = String(req.body?.correctAnswer || '').trim().slice(0, 10000);
+      const rawMarks = Number(String(req.body?.marks ?? '2').replace(/[^\d.]/g, ''));
+      const marks = Number.isFinite(rawMarks) && rawMarks > 0 ? Math.min(100, rawMarks) : 2;
+      const isPremium =
+        req.body?.is_premium === '0' || req.body?.is_premium === 0 || req.body?.is_premium === 'false' || req.body?.is_premium === false
+          ? 0
+          : 1;
+
+      if (incomingPdfUrl && !isValidSupabaseStorageUrl(incomingPdfUrl) && !/^\/api\/pdfs\/[a-zA-Z0-9._-]+\.pdf(?:\?mode=(?:view|download))?$/i.test(incomingPdfUrl)) {
+        res.status(400).json({ error: 'अमान्य PDF URL।' });
+        return;
+      }
+
+      const incomingUploadedPdf = req.body?.uploaded_filename ? resolveUploadedClass10Pdf(req.body.uploaded_filename) : null;
+
+      if (!question && !photoFile && !pdfFile && !incomingPhotoUrl && !incomingPdfUrl && !incomingUploadedPdf) {
+        res.status(400).json({ error: 'कृपया प्रश्न-उत्तर लिखें, या Photo चुनें, या PDF चुनें।' });
+        return;
+      }
+
+      let photoUrl: string | null = incomingPhotoUrl || null;
+      if (!photoUrl && photoFile) {
+        photoUrl = saveValidatedQuickImage(photoFile, PYQ_PHOTO_UPLOAD_DIR, '/assets/pyq-uploads');
+      }
+
+      let pdfFilename: string | null = null;
+      let pdfOriginalName: string | null = null;
+      let storageProvider: 'server' | 'supabase' = 'server';
+      let storagePath: string | null = null;
+      let storageUrl: string | null = null;
+
+      if (incomingUploadedPdf) {
+        storageProvider = 'server';
+        pdfFilename = incomingUploadedPdf.filename;
+        pdfOriginalName = String(req.body?.pdf_original_name || `PYQ_${year}.pdf`).trim().slice(0, 200);
+      } else if (incomingPdfUrl && isValidSupabaseStorageUrl(incomingPdfUrl)) {
+        storageProvider = 'supabase';
+        storageUrl = incomingPdfUrl.slice(0, 1500);
+        storagePath = String(req.body?.storage_path || '').trim().slice(0, 400) || null;
+        pdfOriginalName = String(req.body?.pdf_original_name || `PYQ_${year}.pdf`).trim().slice(0, 200);
+      } else if (incomingPdfUrl) {
+        const localMatch = /^\/api\/pdfs\/([a-zA-Z0-9._-]+\.pdf)/i.exec(incomingPdfUrl);
+        if (localMatch) {
+          const verifiedLocal = resolveUploadedClass10Pdf(localMatch[1]);
+          if (verifiedLocal) {
+            storageProvider = 'server';
+            pdfFilename = verifiedLocal.filename;
+            pdfOriginalName = String(req.body?.pdf_original_name || `PYQ_${year}.pdf`).trim().slice(0, 200);
+          }
+        }
+      } else if (pdfFile) {
+        const savedPdf = saveValidatedPdf(pdfFile);
+        pdfFilename = savedPdf.filename;
+        pdfOriginalName = savedPdf.originalName;
+      }
+
+      const hasPhoto = Boolean(photoUrl);
+      if (!question) {
+        question = hasPhoto
+          ? `UP Board ${year} PYQ (Photo)`
+          : `UP Board ${year} PYQ (PDF: ${pdfOriginalName || 'document.pdf'})`;
+      }
+      if (!correctAnswer) {
+        correctAnswer = hasPhoto
+          ? 'नीचे दी गई फोटो में पूरा प्रश्न / उत्तर देखें।'
+          : 'नीचे दी गई PDF खोलकर पूरा प्रश्न / उत्तर देखें।';
+      }
+
+      const info = db
+        .prepare(
+          `INSERT INTO pyq_questions (
+            subject, year, chapter_id, chapter, question_number, question, question_en, question_type, marks,
+            options_json, correct_answer, answer_en, solution_steps, explanation, explanation_en, source,
+            verified, answer_verified, is_important, published,
+            is_premium, pdf_filename, pdf_original_name, photo_url, storage_provider, storage_path, storage_url,
+            repeated_years_json, repeat_count, updated_at
+          ) VALUES (?, ?, ?, ?, '', ?, ?, 'short', ?, '[]', ?, ?, '', '', '', ?, 1, 1, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'))`
+        )
+        .run(
+          subject,
+          year,
+          chapterId,
+          chapterTitle,
+          question,
+          question,
+          marks,
+          correctAnswer,
+          correctAnswer,
+          `UP Board ${year} Admin Upload`,
+          isPremium,
+          pdfFilename,
+          pdfOriginalName,
+          photoUrl,
+          storageProvider,
+          storagePath,
+          storageUrl,
+          JSON.stringify([year])
+        );
+
+      const createdId = Number(info.lastInsertRowid);
+      const createdRow = db.prepare('SELECT * FROM pyq_questions WHERE id = ?').get(createdId);
+      res.status(201).json({
+        ok: true,
+        id: createdId,
+        question: serializePyqRow(createdRow, { hasPremium: true, isAdmin: true }),
+      });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'PYQ सहेजने में समस्या आई।' });
+    }
+  }
+);
+
 app.put('/api/admin/pyq/:id', requireAdmin, upload.single('pdf'), (req, res) => {
   try {
     const id = Number(req.params.id);
@@ -8954,11 +12434,28 @@ app.put('/api/admin/pyq/:id', requireAdmin, upload.single('pdf'), (req, res) => 
     const data = extractValidatedPyqBody(req);
     let pdfFilename = existing.pdf_filename;
     let pdfOriginalName = existing.pdf_original_name;
-    let storageProvider: 'server' | 'firebase' = existing.storage_provider === 'firebase' ? 'firebase' : 'server';
+    let storageProvider: 'server' | 'firebase' | 'supabase' =
+      existing.storage_provider === 'firebase'
+        ? 'firebase'
+        : existing.storage_provider === 'supabase'
+          ? 'supabase'
+          : 'server';
     let storagePath = existing.storage_path;
     let storageUrl = existing.storage_url;
 
-    if (req.body?.storage_provider === 'firebase' && req.body?.storage_url && req.body?.storage_path) {
+    if (req.body?.storage_provider === 'supabase' && req.body?.storage_url) {
+      const rawUrl = String(req.body.storage_url).trim();
+      const rawPath = String(req.body.storage_path || '').trim();
+      if (!isValidSupabaseStorageUrl(rawUrl)) {
+        res.status(400).json({ error: 'अमान्य Supabase Storage PDF URL।' });
+        return;
+      }
+      storageProvider = 'supabase';
+      storagePath = rawPath ? rawPath.slice(0, 300) : null;
+      storageUrl = rawUrl.slice(0, 1500);
+      pdfFilename = null;
+      pdfOriginalName = String(req.body.pdf_original_name || 'question_paper.pdf').trim().slice(0, 200);
+    } else if (req.body?.storage_provider === 'firebase' && req.body?.storage_url && req.body?.storage_path) {
       const rawUrl = String(req.body.storage_url).trim();
       const rawPath = String(req.body.storage_path).trim();
       if (!rawUrl.startsWith('https://firebasestorage.googleapis.com/') || !rawPath.startsWith('pdfs/')) {
@@ -8970,6 +12467,23 @@ app.put('/api/admin/pyq/:id', requireAdmin, upload.single('pdf'), (req, res) => 
       storageUrl = rawUrl.slice(0, 1500);
       pdfFilename = null;
       pdfOriginalName = String(req.body.pdf_original_name || 'question_paper.pdf').trim().slice(0, 200);
+    } else if (req.body?.uploaded_filename) {
+      const pre = resolveUploadedClass10Pdf(req.body.uploaded_filename);
+      if (!pre) {
+        res.status(400).json({ error: 'अपलोड की गई PDF फ़ाइल सत्यापित नहीं हुई। कृपया दोबारा अपलोड करें।' });
+        return;
+      }
+      if (existing.pdf_filename && existing.pdf_filename !== pre.filename) {
+        const oldPath = path.resolve(UPLOAD_PDF_DIR, existing.pdf_filename);
+        if (oldPath.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(oldPath)) {
+          fs.unlinkSync(oldPath);
+        }
+      }
+      pdfFilename = pre.filename;
+      pdfOriginalName = String(req.body.pdf_original_name || pre.filename).trim().slice(0, 200);
+      storageProvider = 'server';
+      storagePath = null;
+      storageUrl = null;
     } else if (req.file) {
       const saved = saveValidatedPdf(req.file);
       if (existing.pdf_filename) {
@@ -9061,8 +12575,8 @@ app.delete('/api/admin/pyq/:id', requireAdmin, (req, res) => {
     res.status(400).json({ error: 'अमान्य PYQ ID।' });
     return;
   }
-  const existing = db.prepare('SELECT id, pdf_filename FROM pyq_questions WHERE id = ?').get(id) as
-    | { id: number; pdf_filename: string | null }
+  const existing = db.prepare('SELECT id, pdf_filename, photo_url FROM pyq_questions WHERE id = ?').get(id) as
+    | { id: number; pdf_filename: string | null; photo_url?: string | null }
     | undefined;
   if (!existing) {
     res.status(404).json({ error: 'PYQ प्रश्न नहीं मिला।' });
@@ -9073,6 +12587,9 @@ app.delete('/api/admin/pyq/:id', requireAdmin, (req, res) => {
     if (filePath.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
     }
+  }
+  if (existing.photo_url) {
+    removeUploadedAssetIfLocal(existing.photo_url, '/assets/pyq-uploads', PYQ_PHOTO_UPLOAD_DIR);
   }
   db.prepare('DELETE FROM pyq_questions WHERE id = ?').run(id);
   res.json({ ok: true });
@@ -9141,7 +12658,8 @@ function serializeStudyNoteRow(
   row: any,
   opts: { hasPremium: boolean; isAdmin: boolean; bookmarkedSet?: Set<number> }
 ) {
-  const locked = !opts.isAdmin && row.is_premium === 1 && !opts.hasPremium;
+  const isCh1Free = isChapterNumberOne(row.chapter_id, row.chapter_number);
+  const locked = !opts.isAdmin && !opts.hasPremium && !isCh1Free;
   const mcqs = parseNoteMcqsJson(row.mcqs_json);
   return {
     id: row.id,
@@ -9179,7 +12697,7 @@ function serializeStudyNoteRow(
 }
 
 // Student & Guest Published Study Notes (Published ONLY + Subject/Chapter/Search/Bookmark Filter + Premium Gate)
-app.get('/api/notes', (req, res) => {
+app.get('/api/notes', requireStudent, (req, res) => {
   const subject = String(req.query.subject || '').trim();
   const chapterId = req.query.chapterId ? Number(req.query.chapterId) : null;
   const verifiedFilter = String(req.query.verified || '').trim();
@@ -9369,7 +12887,10 @@ function extractValidatedNoteBody(req: Request, hasExistingPdf = false) {
   const source = String(req.body?.source || '').trim().slice(0, 300);
   const verified = req.body?.verified === '1' || req.body?.verified === 'true' || req.body?.verified === true ? 1 : 0;
   const published = req.body?.published === '0' || req.body?.published === 'false' || req.body?.published === false ? 0 : 1;
-  const isPremium = req.body?.is_premium === '1' || req.body?.is_premium === 'true' || req.body?.is_premium === true ? 1 : 0;
+  const isPremium =
+    req.body?.is_premium === '0' || req.body?.is_premium === 0 || req.body?.is_premium === 'false' || req.body?.is_premium === false
+      ? 0
+      : 1;
 
   if (verified === 1 && source.length < 3) {
     throw new Error('सत्यापित नोट्स के लिए स्रोत (Source) दर्ज करना आवश्यक है; बिना सत्यापित सामग्री को Sample Notes के रूप में सहेजें।');
@@ -9404,7 +12925,19 @@ app.post('/api/admin/notes', requireAdmin, upload.single('pdf'), (req, res) => {
     const data = extractValidatedNoteBody(req);
     let pdfFilename: string | null = null;
     let pdfOriginalName: string | null = null;
-    if (req.file) {
+    let storageUrl: string | null = null;
+    if (req.body?.storage_url && isValidSupabaseStorageUrl(String(req.body.storage_url))) {
+      storageUrl = String(req.body.storage_url).trim().slice(0, 1500);
+      pdfOriginalName = String(req.body.pdf_original_name || 'notes.pdf').trim().slice(0, 200);
+    } else if (req.body?.uploaded_filename) {
+      const pre = resolveUploadedClass10Pdf(req.body.uploaded_filename);
+      if (!pre) {
+        res.status(400).json({ error: 'अपलोड की गई PDF फ़ाइल सत्यापित नहीं हुई। कृपया दोबारा अपलोड करें।' });
+        return;
+      }
+      pdfFilename = pre.filename;
+      pdfOriginalName = String(req.body.pdf_original_name || pre.filename).trim().slice(0, 200);
+    } else if (req.file) {
       const saved = saveValidatedPdf(req.file);
       pdfFilename = saved.filename;
       pdfOriginalName = saved.originalName;
@@ -9416,8 +12949,8 @@ app.post('/api/admin/notes', requireAdmin, upload.single('pdf'), (req, res) => {
           subject, chapter_id, chapter, title, introduction, english_explanation, definitions,
           maths_solutions, science_formulas, science_diagrams, diagram_image_url,
           short_answers, long_answers, important_questions, mcqs_json, summary,
-          source, verified, published, is_premium, pdf_filename, pdf_original_name, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+          source, verified, published, is_premium, pdf_filename, pdf_original_name, storage_url, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
       )
       .run(
         data.subject,
@@ -9441,7 +12974,8 @@ app.post('/api/admin/notes', requireAdmin, upload.single('pdf'), (req, res) => {
         data.published,
         data.isPremium,
         pdfFilename,
-        pdfOriginalName
+        pdfOriginalName,
+        storageUrl
       );
 
     const createdId = Number(info.lastInsertRowid);
@@ -9490,18 +13024,38 @@ app.put('/api/admin/notes/:id', requireAdmin, upload.single('pdf'), (req, res) =
       return;
     }
     const existing = db
-      .prepare('SELECT id, pdf_filename, pdf_original_name FROM study_notes WHERE id = ?')
-      .get(id) as { id: number; pdf_filename: string | null; pdf_original_name: string | null } | undefined;
+      .prepare('SELECT id, pdf_filename, pdf_original_name, storage_url FROM study_notes WHERE id = ?')
+      .get(id) as { id: number; pdf_filename: string | null; pdf_original_name: string | null; storage_url: string | null } | undefined;
     if (!existing) {
       res.status(404).json({ error: 'नोट नहीं मिला।' });
       return;
     }
 
-    const data = extractValidatedNoteBody(req, Boolean(existing.pdf_filename));
+    const data = extractValidatedNoteBody(req, Boolean(existing.pdf_filename || existing.storage_url));
     let pdfFilename = existing.pdf_filename;
     let pdfOriginalName = existing.pdf_original_name;
+    let storageUrl = existing.storage_url || null;
 
-    if (req.file) {
+    if (req.body?.storage_url && isValidSupabaseStorageUrl(String(req.body.storage_url))) {
+      storageUrl = String(req.body.storage_url).trim().slice(0, 1500);
+      pdfFilename = null;
+      pdfOriginalName = String(req.body.pdf_original_name || existing.pdf_original_name || 'notes.pdf').trim().slice(0, 200);
+    } else if (req.body?.uploaded_filename) {
+      const pre = resolveUploadedClass10Pdf(req.body.uploaded_filename);
+      if (!pre) {
+        res.status(400).json({ error: 'अपलोड की गई PDF फ़ाइल सत्यापित नहीं हुई। कृपया दोबारा अपलोड करें।' });
+        return;
+      }
+      if (existing.pdf_filename && existing.pdf_filename !== pre.filename) {
+        const oldPath = path.resolve(UPLOAD_PDF_DIR, existing.pdf_filename);
+        if (oldPath.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(oldPath)) {
+          fs.unlinkSync(oldPath);
+        }
+      }
+      pdfFilename = pre.filename;
+      pdfOriginalName = String(req.body.pdf_original_name || pre.filename).trim().slice(0, 200);
+      storageUrl = null;
+    } else if (req.file) {
       const saved = saveValidatedPdf(req.file);
       if (existing.pdf_filename) {
         const oldPath = path.resolve(UPLOAD_PDF_DIR, existing.pdf_filename);
@@ -9511,6 +13065,7 @@ app.put('/api/admin/notes/:id', requireAdmin, upload.single('pdf'), (req, res) =
       }
       pdfFilename = saved.filename;
       pdfOriginalName = saved.originalName;
+      storageUrl = null;
     }
 
     db.prepare(
@@ -9518,7 +13073,7 @@ app.put('/api/admin/notes/:id', requireAdmin, upload.single('pdf'), (req, res) =
        SET subject = ?, chapter_id = ?, chapter = ?, title = ?, introduction = ?, english_explanation = ?,
            definitions = ?, maths_solutions = ?, science_formulas = ?, science_diagrams = ?, diagram_image_url = ?,
            short_answers = ?, long_answers = ?, important_questions = ?, mcqs_json = ?, summary = ?,
-           source = ?, verified = ?, published = ?, is_premium = ?, pdf_filename = ?, pdf_original_name = ?,
+           source = ?, verified = ?, published = ?, is_premium = ?, pdf_filename = ?, pdf_original_name = ?, storage_url = ?,
            updated_at = datetime('now')
        WHERE id = ?`
     ).run(
@@ -9544,6 +13099,7 @@ app.put('/api/admin/notes/:id', requireAdmin, upload.single('pdf'), (req, res) =
       data.isPremium,
       pdfFilename,
       pdfOriginalName,
+      storageUrl,
       id
     );
 
@@ -9864,7 +13420,7 @@ function extractValidatedOnlineTestQuestionBody(body: any, fallbackSubject: stri
 }
 
 // Student Public/Auth: List Published Online Tests ONLY (never leaks answers)
-app.get('/api/online-tests', (req, res) => {
+app.get('/api/online-tests', requireStudent, (req, res) => {
   const subject = String(req.query.subject || '').trim();
   const category = String(req.query.category || '').trim();
   const difficulty = String(req.query.difficulty || '').trim().toLowerCase();
@@ -10027,7 +13583,7 @@ app.get('/api/online-tests/results/:resultId', requireStudent, (req, res) => {
 });
 
 // Start a Published Online Test — STRICTLY strips correct_option & explanation before submission!
-app.get('/api/online-tests/:id/start', (req, res) => {
+app.get('/api/online-tests/:id/start', requireStudent, (req, res) => {
   const testId = Number(req.params.id);
   if (!Number.isInteger(testId) || testId <= 0) {
     res.status(400).json({ error: 'अमान्य टेस्ट ID।' });
@@ -10050,7 +13606,7 @@ app.get('/api/online-tests/:id/start', (req, res) => {
 
   if (!isAdmin && Number(testRow.is_premium) === 1 && !hasPremium) {
     res.status(403).json({
-      error: 'यह प्रीमियम टेस्ट ₹199 वार्षिक सदस्यता (365 दिन) के अंतर्गत उपलब्ध है।',
+      error: 'यह प्रीमियम टेस्ट ₹49 वार्षिक सदस्यता (365 दिन) के अंतर्गत उपलब्ध है।',
       code: 'PREMIUM_REQUIRED',
     });
     return;
@@ -12937,30 +16493,71 @@ function isValidFirebaseStorageUrl(url: string): boolean {
   }
 }
 
+function isValidSupabaseStorageUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const isSupaHost =
+      parsed.hostname.endsWith('.supabase.co') || parsed.hostname.endsWith('.supabase.in');
+    return (
+      parsed.protocol === 'https:' &&
+      isSupaHost &&
+      (parsed.pathname.includes('/storage/v1/object/public/pdfs/') ||
+        parsed.pathname.includes('/storage/v1/object/public/Photo/') ||
+        parsed.pathname.includes('/storage/v1/object/public/photos/'))
+    );
+  } catch {
+    return false;
+  }
+}
+
 function serializeCmsPdfRow(row: any, opts: { hasPremium: boolean; isAdmin: boolean }) {
   const isPremium = Number(row.is_premium) === 1;
   const locked = isPremium && !opts.hasPremium && !opts.isAdmin;
+  const rawUrl = row.storage_url ? String(row.storage_url) : '';
+  const rawUrlEn = row.storage_url_en ? String(row.storage_url_en) : '';
+  const computedUrlEn =
+    rawUrlEn ||
+    (/ncert\.nic\.in\/textbook\/pdf\/jh([a-z]{2}\d{3}\.pdf)/i.test(rawUrl)
+      ? rawUrl.replace(/\/jh([a-z]{2}\d{3}\.pdf)/i, '/je$1')
+      : rawUrl || '');
+  const bookPdfUrl = locked
+    ? null
+    : rawUrl || (row.pdf_filename ? `/api/pdfs/${row.pdf_filename}?mode=view` : null);
   return {
     id: Number(row.id),
     title: String(row.title || ''),
+    title_en: String(row.title_en || row.chapter_title_en || row.title || ''),
     description: String(row.description || ''),
     subject: String(row.subject),
     chapter_id: row.chapter_id ? Number(row.chapter_id) : null,
     chapter: String(row.chapter || row.chapter_title_hi || ''),
+    chapter_title_en: String(row.chapter_title_en || ''),
     exam_year: row.exam_year ? Number(row.exam_year) : null,
     content_type: String(row.content_type),
-    storage_provider: row.storage_provider === 'firebase' ? 'firebase' : 'server',
+    storage_provider:
+      row.storage_provider === 'firebase'
+        ? 'firebase'
+        : row.storage_provider === 'supabase'
+          ? 'supabase'
+          : 'server',
     pdf_filename: locked ? (row.pdf_filename ? 'LOCKED_PREMIUM' : null) : row.pdf_filename || null,
+    pdf_filename_en: locked
+      ? row.pdf_filename_en || row.pdf_filename
+        ? 'LOCKED_PREMIUM'
+        : null
+      : row.pdf_filename_en || null,
     pdf_original_name: String(row.pdf_original_name || 'document.pdf'),
     storage_path: opts.isAdmin ? row.storage_path || null : null,
-    storage_url: locked ? null : row.storage_url || null,
+    storage_url: locked ? null : rawUrl || null,
+    storage_url_en: locked ? null : computedUrlEn || null,
+    bookPdfUrl,
     file_size_bytes: Number(row.file_size_bytes || 0),
     file_hash: opts.isAdmin ? String(row.file_hash || '') : '',
     is_premium: isPremium ? 1 : 0,
     published: Number(row.published) === 1,
     source: String(row.source || ''),
     verified: Number(row.verified) === 1,
-    uploaded_by: String(row.uploaded_by || 'MR. RITESH BABU'),
+    uploaded_by: String(row.uploaded_by || 'MR, RITESH BABU'),
     created_at: String(row.created_at || ''),
     updated_at: String(row.updated_at || row.created_at || ''),
     locked,
@@ -12968,7 +16565,7 @@ function serializeCmsPdfRow(row: any, opts: { hasPremium: boolean; isAdmin: bool
 }
 
 // Student / Public Published PDFs Library (Subject / Chapter / Year / Content Type filtered)
-app.get('/api/pdfs-library', (req, res) => {
+app.get('/api/pdfs-library', requireStudent, (req, res) => {
   const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
   const chapterId = typeof req.query.chapterId === 'string' && req.query.chapterId !== 'all' ? Number(req.query.chapterId) : null;
   const year = typeof req.query.year === 'string' && req.query.year !== 'all' ? Number(req.query.year) : null;
@@ -13002,7 +16599,7 @@ app.get('/api/pdfs-library', (req, res) => {
 
   const rows = db
     .prepare(
-      `SELECT p.*, c.title_hi as chapter_title_hi
+      `SELECT p.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en
        FROM cms_pdfs p
        LEFT JOIN chapters c ON p.chapter_id = c.id
        WHERE ${where.join(' AND ')}
@@ -13029,7 +16626,7 @@ app.get('/api/book-library/summary', (req, res) => {
 
   const cmsPdfRows = db
     .prepare(
-      `SELECT p.*, c.title_hi as chapter_title_hi
+      `SELECT p.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en
        FROM cms_pdfs p
        LEFT JOIN chapters c ON p.chapter_id = c.id
        WHERE p.published = 1
@@ -13100,11 +16697,17 @@ app.get('/api/book-library/summary', (req, res) => {
       serializeCmsPdfRow(row, { hasPremium, isAdmin })
     );
     const latestCompleteBook = serializedCompleteBooks[0] || null;
+    const legacyBookUrl =
+      legacyCompleteBooks.length > 0 && legacyCompleteBooks[0].pdf_filename
+        ? `/api/pdfs/${legacyCompleteBooks[0].pdf_filename}?mode=view`
+        : null;
+    const unifiedBookPdfUrl = latestCompleteBook?.bookPdfUrl || legacyBookUrl || null;
 
     return {
       subject_id: sub.id,
       total_chapters: totalChapters,
-      complete_book_uploaded: completeBookPdfs.length > 0 || legacyCompleteBooks.length > 0,
+      bookPdfUrl: unifiedBookPdfUrl,
+      complete_book_uploaded: Boolean(unifiedBookPdfUrl) || completeBookPdfs.length > 0 || legacyCompleteBooks.length > 0,
       complete_book_count: completeBookPdfs.length + legacyCompleteBooks.length,
       chapter_book_pdfs_count: bookChapterSet.size,
       total_book_pdfs: subBookPdfs.length + subMats.filter((m) => m.category === 'book' && Boolean(m.pdf_filename)).length,
@@ -13129,8 +16732,8 @@ app.get('/api/book-library/catalog', (req, res) => {
   const rows = db
     .prepare(
       isAdmin
-        ? `SELECT p.*, c.title_hi as chapter_title_hi FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type = 'book' ORDER BY p.id DESC`
-        : `SELECT p.*, c.title_hi as chapter_title_hi FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type = 'book' AND p.published = 1 ORDER BY p.id DESC`
+        ? `SELECT p.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type = 'book' ORDER BY p.id DESC`
+        : `SELECT p.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type = 'book' AND p.published = 1 ORDER BY p.id DESC`
     )
     .all() as any[];
 
@@ -13250,11 +16853,17 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), (req, res) => {
     const description = String(req.body?.description || '').trim().slice(0, 2000);
     const source = String(req.body?.source || '').trim().slice(0, 300);
     const verified = req.body?.verified === '0' || req.body?.verified === 'false' || req.body?.verified === false ? 0 : 1;
-    const published = req.body?.published === '0' || req.body?.published === 'false' || req.body?.published === false ? 0 : 1;
-    const isPremium = req.body?.is_premium === '1' || req.body?.is_premium === 'true' || req.body?.is_premium === true ? 1 : 0;
+    // Auto-publish every uploaded book / chapter PDF so students see it immediately
+    const published = 1;
+    const isPremium =
+      req.body?.is_premium === '0' || req.body?.is_premium === 0 || req.body?.is_premium === 'false' || req.body?.is_premium === false
+        ? 0
+        : 1;
     const allowDuplicate = req.body?.allow_duplicate === '1' || req.body?.allow_duplicate === 'true' || req.body?.allow_duplicate === true;
 
-    const requestedProvider = String(req.body?.storage_provider || 'server').trim() === 'firebase' ? 'firebase' : 'server';
+    const rawProvider = String(req.body?.storage_provider || 'server').trim();
+    const requestedProvider =
+      rawProvider === 'firebase' ? 'firebase' : rawProvider === 'supabase' ? 'supabase' : 'server';
 
     let pdfFilename: string | null = null;
     let pdfOriginalName = '';
@@ -13263,11 +16872,27 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), (req, res) => {
     let fileSizeBytes = 0;
     let fileHash = '';
 
-    if (requestedProvider === 'firebase') {
+    if (requestedProvider === 'supabase') {
+      const incomingUrl = String(req.body?.storage_url || '').trim().slice(0, 1500);
+      const incomingPath = String(req.body?.storage_path || '').trim().slice(0, 400);
+      pdfOriginalName = String(req.body?.pdf_original_name || 'document.pdf').trim().slice(0, 250);
+      fileSizeBytes = Math.max(0, Math.round(Number(req.body?.file_size_bytes || 0)));
+      fileHash = String(req.body?.file_hash || '').trim().toLowerCase().slice(0, 128);
+
+      if (!incomingUrl || !isValidSupabaseStorageUrl(incomingUrl)) {
+        res.status(400).json({ error: 'अमान्य Supabase Storage PDF URL।' });
+        return;
+      }
+      if (!pdfOriginalName.toLowerCase().endsWith('.pdf')) {
+        pdfOriginalName = `${pdfOriginalName}.pdf`;
+      }
+      storageUrl = incomingUrl;
+      storagePath = incomingPath || null;
+    } else if (requestedProvider === 'firebase') {
       const incomingUrl = String(req.body?.storage_url || '').trim().slice(0, 1000);
       const incomingPath = String(req.body?.storage_path || '').trim().slice(0, 400);
       pdfOriginalName = String(req.body?.pdf_original_name || '').trim().slice(0, 250);
-      fileSizeBytes = Math.max(0, Math.min(26214400, Math.round(Number(req.body?.file_size_bytes || 0))));
+      fileSizeBytes = Math.max(0, Math.round(Number(req.body?.file_size_bytes || 0)));
       fileHash = String(req.body?.file_hash || '').trim().toLowerCase().slice(0, 128);
 
       if (!incomingUrl || !isValidFirebaseStorageUrl(incomingUrl) || !incomingPath.startsWith('pdfs/')) {
@@ -13280,6 +16905,32 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), (req, res) => {
       }
       storageUrl = incomingUrl;
       storagePath = incomingPath;
+    } else if (req.body?.uploaded_filename) {
+      const pre = resolveUploadedClass10Pdf(req.body.uploaded_filename);
+      if (!pre) {
+        res.status(400).json({ error: 'अपलोड की गई PDF फ़ाइल सत्यापित नहीं हुई। कृपया दोबारा अपलोड करें।' });
+        return;
+      }
+      pdfFilename = pre.filename;
+      pdfOriginalName = String(req.body?.pdf_original_name || pre.filename).trim().slice(0, 250);
+      if (!pdfOriginalName.toLowerCase().endsWith('.pdf')) {
+        pdfOriginalName = `${pdfOriginalName}.pdf`;
+      }
+      fileSizeBytes = pre.sizeBytes;
+      fileHash = String(req.body?.file_hash || '').trim().toLowerCase().slice(0, 128);
+      if (fileHash && !allowDuplicate) {
+        const dup = db
+          .prepare('SELECT id, title, subject, content_type, pdf_original_name, created_at FROM cms_pdfs WHERE file_hash = ? LIMIT 1')
+          .get(fileHash);
+        if (dup) {
+          res.status(409).json({
+            code: 'DUPLICATE_PDF',
+            error: `यह PDF फ़ाइल पहले से अपलोड है ("${(dup as any).title}")। डुप्लिकेट अपलोड रोका गया।`,
+            duplicate: dup,
+          });
+          return;
+        }
+      }
     } else {
       if (!req.file) {
         res.status(400).json({ error: 'कृपया अपलोड करने के लिए एक वैध PDF फ़ाइल चुनें।' });
@@ -13305,7 +16956,7 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), (req, res) => {
       pdfOriginalName = saved.originalName;
     }
 
-    if (requestedProvider === 'firebase' && fileHash && !allowDuplicate) {
+    if ((requestedProvider === 'firebase' || requestedProvider === 'supabase') && fileHash && !allowDuplicate) {
       const dup = db
         .prepare('SELECT id, title, subject, content_type, pdf_original_name, created_at FROM cms_pdfs WHERE file_hash = ? LIMIT 1')
         .get(fileHash);
@@ -13326,7 +16977,7 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), (req, res) => {
             title, description, subject, chapter_id, chapter, exam_year, content_type,
             storage_provider, pdf_filename, pdf_original_name, storage_path, storage_url,
             file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MR. RITESH BABU', datetime('now'))`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MR, RITESH BABU', datetime('now'))`
         )
         .run(
           title,
@@ -13607,7 +17258,10 @@ app.post('/api/admin/pdfs/import-url', requireAdmin, async (req, res) => {
     const source = String(req.body?.source || finalUrl).trim().slice(0, 300);
     const verified = req.body?.verified === false || req.body?.verified === 0 || req.body?.verified === '0' ? 0 : 1;
     const published = req.body?.published === false || req.body?.published === 0 || req.body?.published === '0' ? 0 : 1;
-    const isPremium = req.body?.is_premium === true || req.body?.is_premium === 1 || req.body?.is_premium === '1' ? 1 : 0;
+    const isPremium =
+      req.body?.is_premium === '0' || req.body?.is_premium === 0 || req.body?.is_premium === 'false' || req.body?.is_premium === false
+        ? 0
+        : 1;
     const allowDuplicate = req.body?.allow_duplicate === true || req.body?.allow_duplicate === 1 || req.body?.allow_duplicate === '1';
 
     const fileHash = crypto.createHash('sha256').update(buffer).digest('hex');
@@ -13640,7 +17294,7 @@ app.post('/api/admin/pdfs/import-url', requireAdmin, async (req, res) => {
             title, description, subject, chapter_id, chapter, exam_year, content_type,
             storage_provider, pdf_filename, pdf_original_name, storage_path, storage_url,
             file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'server', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 'MR. RITESH BABU', datetime('now'))`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'server', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 'MR, RITESH BABU', datetime('now'))`
         )
         .run(
           title,
@@ -13876,8 +17530,13 @@ app.put('/api/admin/pdfs/:id', requireAdmin, upload.single('pdf'), (req, res) =>
     const description = String(req.body?.description || '').trim().slice(0, 2000);
     const source = String(req.body?.source || '').trim().slice(0, 300);
     const verified = req.body?.verified === '0' || req.body?.verified === 'false' || req.body?.verified === false ? 0 : 1;
-    const published = req.body?.published === '0' || req.body?.published === 'false' || req.body?.published === false ? 0 : 1;
-    const isPremium = req.body?.is_premium === '1' || req.body?.is_premium === 'true' || req.body?.is_premium === true ? 1 : 0;
+    const isPremium =
+      req.body?.is_premium === undefined
+        ? Number(existing.is_premium ? 1 : 0)
+        : req.body?.is_premium === '1' || req.body?.is_premium === 'true' || req.body?.is_premium === true
+          ? 1
+          : 0;
+    let published = req.body?.published === '0' || req.body?.published === 'false' || req.body?.published === false ? 0 : 1;
 
     let storageProvider = existing.storage_provider;
     let pdfFilename = existing.pdf_filename;
@@ -13886,14 +17545,12 @@ app.put('/api/admin/pdfs/:id', requireAdmin, upload.single('pdf'), (req, res) =>
     let storageUrl = existing.storage_url;
     let fileSizeBytes = existing.file_size_bytes;
     let fileHash = existing.file_hash;
+    let oldFilenameToDelete: string | null = null;
 
     if (req.file) {
       const saved = saveValidatedPdf(req.file);
-      if (existing.pdf_filename) {
-        const oldPath = path.resolve(UPLOAD_PDF_DIR, existing.pdf_filename);
-        if (oldPath.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(oldPath)) {
-          fs.unlinkSync(oldPath);
-        }
+      if (existing.pdf_filename && existing.pdf_filename !== saved.filename) {
+        oldFilenameToDelete = existing.pdf_filename;
       }
       storageProvider = 'server';
       pdfFilename = saved.filename;
@@ -13902,6 +17559,26 @@ app.put('/api/admin/pdfs/:id', requireAdmin, upload.single('pdf'), (req, res) =>
       storageUrl = null;
       fileSizeBytes = req.file.buffer.length;
       fileHash = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
+      // Auto-publish on PDF replace
+      published = 1;
+    } else if (req.body?.storage_provider === 'supabase' && req.body?.storage_url) {
+      const incomingUrl = String(req.body.storage_url).trim().slice(0, 1500);
+      const incomingPath = String(req.body.storage_path || '').trim().slice(0, 400);
+      if (!isValidSupabaseStorageUrl(incomingUrl)) {
+        res.status(400).json({ error: 'अमान्य Supabase Storage PDF URL।' });
+        return;
+      }
+      if (existing.pdf_filename) {
+        oldFilenameToDelete = existing.pdf_filename;
+      }
+      storageProvider = 'supabase';
+      pdfFilename = null;
+      pdfOriginalName = String(req.body?.pdf_original_name || existing.pdf_original_name).trim().slice(0, 250);
+      storagePath = incomingPath || null;
+      storageUrl = incomingUrl;
+      fileSizeBytes = Math.max(0, Math.round(Number(req.body?.file_size_bytes || existing.file_size_bytes)));
+      fileHash = String(req.body?.file_hash || existing.file_hash).trim().toLowerCase().slice(0, 128);
+      published = 1;
     } else if (req.body?.storage_provider === 'firebase' && req.body?.storage_url && req.body?.storage_path) {
       const incomingUrl = String(req.body.storage_url).trim().slice(0, 1000);
       const incomingPath = String(req.body.storage_path).trim().slice(0, 400);
@@ -13910,18 +17587,34 @@ app.put('/api/admin/pdfs/:id', requireAdmin, upload.single('pdf'), (req, res) =>
         return;
       }
       if (existing.pdf_filename) {
-        const oldPath = path.resolve(UPLOAD_PDF_DIR, existing.pdf_filename);
-        if (oldPath.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(oldPath)) {
-          fs.unlinkSync(oldPath);
-        }
+        oldFilenameToDelete = existing.pdf_filename;
       }
       storageProvider = 'firebase';
       pdfFilename = null;
       pdfOriginalName = String(req.body?.pdf_original_name || existing.pdf_original_name).trim().slice(0, 250);
       storagePath = incomingPath;
       storageUrl = incomingUrl;
-      fileSizeBytes = Math.max(0, Math.min(26214400, Math.round(Number(req.body?.file_size_bytes || existing.file_size_bytes))));
+      fileSizeBytes = Math.max(0, Math.round(Number(req.body?.file_size_bytes || existing.file_size_bytes)));
       fileHash = String(req.body?.file_hash || existing.file_hash).trim().toLowerCase().slice(0, 128);
+      // Auto-publish on PDF replace
+      published = 1;
+    } else if (req.body?.uploaded_filename) {
+      const pre = resolveUploadedClass10Pdf(req.body.uploaded_filename);
+      if (!pre) {
+        res.status(400).json({ error: 'अपलोड की गई PDF फ़ाइल सत्यापित नहीं हुई। कृपया दोबारा अपलोड करें।' });
+        return;
+      }
+      if (existing.pdf_filename && existing.pdf_filename !== pre.filename) {
+        oldFilenameToDelete = existing.pdf_filename;
+      }
+      storageProvider = 'server';
+      pdfFilename = pre.filename;
+      pdfOriginalName = String(req.body?.pdf_original_name || existing.pdf_original_name).trim().slice(0, 250);
+      storagePath = null;
+      storageUrl = null;
+      fileSizeBytes = pre.sizeBytes;
+      fileHash = String(req.body?.file_hash || existing.file_hash).trim().toLowerCase().slice(0, 128);
+      published = 1;
     }
 
     db.prepare(
@@ -13952,6 +17645,19 @@ app.put('/api/admin/pdfs/:id', requireAdmin, upload.single('pdf'), (req, res) =>
       verified,
       id
     );
+
+    // Safe replace: delete the old PDF file ONLY AFTER the database UPDATE succeeds
+    if (oldFilenameToDelete && oldFilenameToDelete !== pdfFilename) {
+      const stillReferenced = db
+        .prepare('SELECT 1 FROM cms_pdfs WHERE pdf_filename = ? LIMIT 1')
+        .get(oldFilenameToDelete);
+      if (!stillReferenced) {
+        const oldPath = path.resolve(UPLOAD_PDF_DIR, oldFilenameToDelete);
+        if (oldPath.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(oldPath)) {
+          fs.unlinkSync(oldPath);
+        }
+      }
+    }
 
     const updatedRow = db
       .prepare('SELECT p.*, c.title_hi as chapter_title_hi FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.id = ?')
@@ -15061,8 +18767,8 @@ function collectRealActivityEvents(options: { studentId?: number; category?: str
       actor_role: 'student',
       category: 'payment',
       event_type: 'payment_verified',
-      title_hi: `₹${Math.round(Number(p.amount_paise || 19900) / 100)} सत्यापित Razorpay भुगतान`,
-      title_en: `Verified ₹${Math.round(Number(p.amount_paise || 19900) / 100)} Razorpay Payment`,
+      title_hi: `₹${Math.round(Number(p.amount_paise || 4900) / 100)} सत्यापित Razorpay भुगतान`,
+      title_en: `Verified ₹${Math.round(Number(p.amount_paise || 4900) / 100)} Razorpay Payment`,
       detail: `${p.razorpay_payment_id} · ${p.upi_app}`,
       created_at: String(p.payment_date || p.created_at || ''),
     });
@@ -15320,7 +19026,6 @@ app.get('/api/admin/super-overview', requireAdmin, (req, res) => {
       totalVerifiedCount: Number(payAgg?.total_verified_count || 0),
       totalVerifiedAmountPaise: Number(payAgg?.total_verified_amount_paise || 0),
       uniquePaidStudents: Number(payAgg?.unique_paid_students || 0),
-      razorpayMode: getRazorpayMode(),
     },
     content: {
       subjectsCount,
@@ -15342,8 +19047,11 @@ app.get('/api/admin/super-overview', requireAdmin, (req, res) => {
     },
     rbac: {
       adminRoleVerified: true,
-      adminIdentity: req.authCtx?.user?.email || 'MR. RITESH BABU',
-      adminAuthMethod: req.authCtx?.user?.email === OWNER_ADMIN_EMAIL ? 'firebase_owner_verified' : 'server_admin_session',
+      adminIdentity: req.authCtx?.user?.email || 'MR, RITESH BABU',
+      adminAuthMethod:
+        OWNER_ADMIN_EMAIL && req.authCtx?.user?.email === OWNER_ADMIN_EMAIL
+          ? 'firebase_owner_verified'
+          : 'server_admin_session',
       firebaseProjectId: getActiveFirebaseProjectId(),
       firestoreRulesProtected: fs.existsSync(path.resolve(ROOT_DIR, 'firestore.rules')),
       storageRulesProtected: fs.existsSync(path.resolve(ROOT_DIR, 'storage.rules')),
@@ -15573,6 +19281,287 @@ app.get('/api/admin/activity-reports', requireAdmin, (req, res) => {
   });
 });
 
+// ============================================================================
+// SUPABASE RUNTIME CONFIGURATION & CONNECTION DIAGNOSTICS (PUBLIC KEYS ONLY)
+// ============================================================================
+function resolveRuntimeSupabaseConfig() {
+  const url = String(process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const publishableKey = String(
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+      process.env.SUPABASE_PUBLISHABLE_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      ''
+  ).trim();
+
+  let urlValid = false;
+  let isSupabaseHost = false;
+  let normalizedOrigin = '';
+  let hasExtraPath = false;
+  if (url) {
+    try {
+      const parsed = new URL(url);
+      urlValid = parsed.protocol === 'https:' && parsed.hostname.length > 0;
+      isSupabaseHost = parsed.hostname.endsWith('.supabase.co') || parsed.hostname.endsWith('.supabase.in');
+      normalizedOrigin = parsed.origin;
+      hasExtraPath = Boolean((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash);
+    } catch {
+      urlValid = false;
+    }
+  }
+
+  const keyLower = publishableKey.toLowerCase();
+  const publishableKeySet = publishableKey.length > 0;
+  const publishableKeySafe =
+    publishableKey.length >= 16 &&
+    !keyLower.startsWith('sb_secret_') &&
+    !keyLower.includes('service_role');
+
+  const configured = Boolean(urlValid && isSupabaseHost && publishableKeySafe && normalizedOrigin);
+  return {
+    configured,
+    urlSet: Boolean(url),
+    urlValid,
+    isSupabaseHost,
+    hasExtraPath,
+    publishableKeySet,
+    publishableKeySafe,
+    keyFormat: publishableKey.startsWith('sb_publishable_')
+      ? 'sb_publishable'
+      : publishableKey.split('.').length === 3
+        ? 'jwt'
+        : publishableKeySet
+          ? 'other'
+          : 'none',
+    url: configured ? normalizedOrigin : '',
+    publishableKey: configured ? publishableKey : '',
+    urlEnvName: process.env.VITE_SUPABASE_URL
+      ? 'VITE_SUPABASE_URL'
+      : process.env.SUPABASE_URL
+        ? 'SUPABASE_URL'
+        : null,
+    keyEnvName: process.env.VITE_SUPABASE_PUBLISHABLE_KEY
+      ? 'VITE_SUPABASE_PUBLISHABLE_KEY'
+      : process.env.SUPABASE_PUBLISHABLE_KEY
+        ? 'SUPABASE_PUBLISHABLE_KEY'
+        : process.env.VITE_SUPABASE_ANON_KEY
+          ? 'VITE_SUPABASE_ANON_KEY'
+          : process.env.SUPABASE_ANON_KEY
+            ? 'SUPABASE_ANON_KEY'
+            : null,
+  };
+}
+
+app.get('/api/app-version', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.json({
+    version: APP_BUILD_VERSION,
+    startedAt: SERVER_STARTED_AT,
+  });
+});
+
+app.get('/api/supabase/status', (_req, res) => {
+  const cfg = resolveRuntimeSupabaseConfig();
+  res.json({
+    configured: cfg.configured,
+    urlSet: cfg.urlSet,
+    urlValid: cfg.urlValid,
+    isSupabaseHost: cfg.isSupabaseHost,
+    hasExtraPath: cfg.hasExtraPath,
+    publishableKeySet: cfg.publishableKeySet,
+    publishableKeySafe: cfg.publishableKeySafe,
+    keyFormat: cfg.keyFormat,
+    detectedUrlVar: cfg.urlEnvName,
+    detectedKeyVar: cfg.keyEnvName,
+    serverAdminConfigured: Boolean(getSupabaseServerAdminClient()),
+  });
+});
+
+app.get('/api/supabase/public-config', (_req, res) => {
+  const cfg = resolveRuntimeSupabaseConfig();
+  if (!cfg.configured) {
+    res.json({ configured: false });
+    return;
+  }
+  res.json({
+    configured: true,
+    url: cfg.url,
+    publishableKey: cfg.publishableKey,
+  });
+});
+
+// Admin-only metadata endpoint for direct resumable (TUS) Supabase Storage uploads.
+// Exact buckets enforced: PDFs -> "pdfs", Photos -> "Photo". Zero file bytes pass through Express.
+app.post('/api/admin/storage/direct-upload-init', requireAdmin, async (req, res) => {
+  const cfg = resolveRuntimeSupabaseConfig();
+  if (!cfg.configured) {
+    res.status(503).json({
+      error:
+        'Supabase Storage configured nahi hai. Project Settings / Secrets me VITE_SUPABASE_URL aur VITE_SUPABASE_ANON_KEY (ya PUBLISHABLE_KEY) set karein.',
+    });
+    return;
+  }
+
+  const kind = req.body?.kind === 'photo' ? 'photo' : req.body?.kind === 'pdf' ? 'pdf' : '';
+  const requestedBucket = String(req.body?.bucket || '').trim();
+  const bucket: 'pdfs' | 'Photo' = kind === 'photo' || requestedBucket === 'Photo' ? 'Photo' : 'pdfs';
+
+  if (requestedBucket && requestedBucket !== bucket) {
+    res.status(400).json({ error: 'Sirf "pdfs" ya "Photo" bucket hi allow hai.' });
+    return;
+  }
+
+  const rawFolder = String(req.body?.folder || 'general')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 40) || 'general';
+
+  const rawFileName = String(req.body?.fileName || (bucket === 'pdfs' ? 'file.pdf' : 'photo.jpg')).trim();
+  const extMatch = rawFileName.toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+  const rawExt = extMatch ? `.${extMatch[1]}` : '';
+
+  const allowedPhotoExts = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp', '.heic', '.heif']);
+  let safeExt = '.pdf';
+  let contentType = 'application/pdf';
+  if (bucket === 'Photo') {
+    safeExt = allowedPhotoExts.has(rawExt) ? rawExt : '.jpg';
+    const rawMime = String(req.body?.contentType || '').trim().toLowerCase();
+    contentType = rawMime.startsWith('image/')
+      ? rawMime
+      : safeExt === '.png'
+        ? 'image/png'
+        : safeExt === '.webp'
+          ? 'image/webp'
+          : safeExt === '.gif'
+            ? 'image/gif'
+            : safeExt === '.avif'
+              ? 'image/avif'
+              : 'image/jpeg';
+  }
+
+  const objectPath = `${rawFolder}/${Date.now()}-${crypto.randomUUID()}${safeExt}`;
+  let storageOrigin = cfg.url;
+  try {
+    const parsed = new URL(cfg.url);
+    if (parsed.hostname.endsWith('.supabase.co')) {
+      const ref = parsed.hostname.slice(0, -'.supabase.co'.length);
+      if (ref && !ref.endsWith('.storage')) {
+        storageOrigin = `https://${ref}.storage.supabase.co`;
+      }
+    }
+  } catch {
+    // keep cfg.url
+  }
+
+  const encodedPath = objectPath
+    .split('/')
+    .map((s) => encodeURIComponent(s))
+    .join('/');
+  const publicUrl = `${cfg.url}/storage/v1/object/public/${encodeURIComponent(bucket)}/${encodedPath}`;
+
+  let useSigned = false;
+  let token: string | undefined;
+  const sbAdmin = getSupabaseServerAdminClient();
+  if (sbAdmin) {
+    try {
+      const { data: signedData, error: signedErr } = await sbAdmin.storage
+        .from(bucket)
+        .createSignedUploadUrl(objectPath);
+      if (!signedErr && signedData?.token) {
+        useSigned = true;
+        token = signedData.token;
+      }
+    } catch {
+      // Fall back cleanly to publishable key upload
+    }
+  }
+
+  res.json({
+    bucket,
+    objectPath,
+    publicUrl,
+    supabaseUrl: cfg.url,
+    storageOrigin,
+    publishableKey: cfg.publishableKey,
+    useSigned,
+    token,
+    contentType,
+  });
+});
+
+app.get('/api/supabase/test', async (_req, res) => {
+  const cfg = resolveRuntimeSupabaseConfig();
+  if (!cfg.configured) {
+    res.status(503).json({
+      ok: false,
+      configured: false,
+      error: !cfg.urlSet || !cfg.publishableKeySet
+        ? 'VITE_SUPABASE_URL and/or VITE_SUPABASE_PUBLISHABLE_KEY are not available in server environment.'
+        : !cfg.urlValid || !cfg.isSupabaseHost
+          ? 'Supabase URL must be a valid https://*.supabase.co URL.'
+          : 'Blocked unsafe key. Use a Publishable / Anon key only.',
+    });
+    return;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const headers: Record<string, string> = {
+      apikey: cfg.publishableKey,
+      Prefer: 'count=exact',
+    };
+    if (cfg.keyFormat === 'jwt') {
+      headers.Authorization = `Bearer ${cfg.publishableKey}`;
+    }
+    const resp = await fetch(`${cfg.url}/rest/v1/subjects?select=id&limit=1`, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+
+    const contentRange = resp.headers.get('content-range') || '';
+    const totalMatch = contentRange.match(/\/(\d+)$/);
+    const subjectsCount = totalMatch ? Number(totalMatch[1]) : null;
+    if (!resp.ok) {
+      const text = await resp.text().catch(() => '');
+      res.status(502).json({
+        ok: false,
+        configured: true,
+        httpStatus: resp.status,
+        error: text.slice(0, 240) || `Supabase REST returned HTTP ${resp.status}`,
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      configured: true,
+      httpStatus: resp.status,
+      subjectsCount,
+    });
+  } catch (err) {
+    const errAny = err as { cause?: { code?: string; message?: string }; code?: string; message?: string };
+    const errorCode = errAny?.cause?.code || errAny?.code || null;
+    res.status(502).json({
+      ok: false,
+      configured: true,
+      error: errAny?.message || 'Unable to reach Supabase.',
+      errorCode,
+    });
+  }
+});
+
+// KAMI NO. 4: Idempotent additive fill for Class 10 Drawing/Art before Free/Premium locks
+seedDrawingKami4(db);
+
+// Register Class 12 UP Board tables, seeding & server-gated routes (keeps Class 10 untouched)
+enforceClass10FreePremiumRules();
+registerClass12Routes(app, db, requireStudent, requireAdmin, (userId) => {
+  void syncStudentToSupabaseSafely(userId);
+});
+registerChunkedUploadRoutes(app, requireAdmin);
+
 // Clean JSON 404 for unmatched /api/* routes (prevents SPA HTML fallback)
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'अनुरोधित API मार्ग उपलब्ध नहीं है।' });
@@ -15584,8 +19573,10 @@ app.use('/api', (err: any, _req: Request, res: Response, next: NextFunction) => 
     next();
     return;
   }
-  if (err.code === 'LIMIT_FILE_SIZE') {
-    res.status(400).json({ error: 'अपलोड फ़ाइल का आकार स्वीकृत सीमा से अधिक है।' });
+  if (err.code === 'LIMIT_FILE_SIZE' || err.status === 413 || err.type === 'entity.too.large') {
+    res.status(413).json({
+      error: 'फ़ाइल काफी बड़ी थी इसलिए एक बार में नहीं गई। कृपया स्वचालित टुकड़ा (chunk) अपलोड के लिए Retry दबाएं — 100 MB+ तक की फ़ाइल भी सुरक्षित अपलोड होगी।',
+    });
     return;
   }
   if (err.type === 'entity.parse.failed') {
@@ -15614,26 +19605,56 @@ async function startServer() {
       },
       appType: 'spa',
     });
+    app.use((req, res, next) => {
+      if (req.path === '/manifest.json' || req.path === '/manifest.webmanifest') {
+        res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+      }
+      if (
+        req.path === '/sw.js' ||
+        req.path === '/firebase-messaging-sw.js' ||
+        req.path === '/sw-offline-fallback.js'
+      ) {
+        const swFile = path.resolve(ROOT_DIR, 'public', req.path.slice(1));
+        if (fs.existsSync(swFile)) {
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Service-Worker-Allowed', '/');
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          res.sendFile(swFile);
+          return;
+        }
+      }
+      next();
+    });
     app.use(viteServer.middlewares);
   } else {
     const distDir = path.resolve(ROOT_DIR, 'dist');
     app.use(
       express.static(distDir, {
         setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+          }
           if (filePath.endsWith('manifest.json') || filePath.endsWith('manifest.webmanifest')) {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
           }
           if (
             filePath.endsWith('sw.js') ||
             filePath.endsWith('firebase-messaging-sw.js') ||
             filePath.endsWith('sw-offline-fallback.js')
           ) {
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            res.setHeader('Service-Worker-Allowed', '/');
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           }
         },
       })
     );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

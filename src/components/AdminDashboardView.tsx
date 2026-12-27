@@ -60,6 +60,16 @@ import { SuperAdminDashboardPanel } from './SuperAdminDashboardPanel.tsx';
 import { AdminStudentProfileModal } from './AdminStudentProfileModal.tsx';
 import { AdminStudentActivityReports } from './AdminStudentActivityReports.tsx';
 import { AdminPaymentSettingsManager } from './AdminPaymentSettingsManager.tsx';
+import { AdminAddQuestionModal } from './AdminAddQuestionModal.tsx';
+import { AdminQuickActivatePanel } from './AdminQuickActivatePanel.tsx';
+import { AppControlPanel } from './AppControlPanel.tsx';
+import {
+  IDLE_UPLOAD_PROGRESS,
+  uploadFileDirectToSupabase,
+  type DirectUploadProgressState,
+} from '../lib/supabaseDirectUpload.ts';
+import { DirectUploadProgress } from './DirectUploadProgress.tsx';
+import { AdminSupportMessagesPanel } from './AdminSupportMessagesPanel.tsx';
 import {
   deleteChapterFromFirestore,
   deleteMaterialFromFirestore,
@@ -77,6 +87,9 @@ import {
   syncSubjectToFirestore,
   type FirestoreCloudStats,
 } from '../lib/firestoreSync.ts';
+import { ClassSwitchButtons } from './ClassSwitchButtons.tsx';
+import { AdminClass12Panel, type Class12CountsSnapshot } from './AdminClass12Panel.tsx';
+import type { C12AdminTab } from './AdminClass12CmsTabs.tsx';
 
 interface Props {
   lang: Language;
@@ -85,6 +98,8 @@ interface Props {
   onAdminAuthenticated: (user: UserProfile) => void;
   onLogout: () => void;
   onContentChanged: () => void;
+  activeClassLevel?: '10' | '12';
+  onSwitchClassLevel?: (level: '10' | '12') => void;
 }
 
 interface AdminSummary {
@@ -134,7 +149,9 @@ type AdminTab =
   | 'activity_reports'
   | 'premium_students'
   | 'payments'
-  | 'ai_doubts';
+  | 'ai_doubts'
+  | 'app_control'
+  | 'support_messages';
 
 export function AdminDashboardView({
   lang,
@@ -143,7 +160,78 @@ export function AdminDashboardView({
   onAdminAuthenticated,
   onLogout,
   onContentChanged,
+  activeClassLevel = '10',
+  onSwitchClassLevel,
 }: Props) {
+  const [adminClass, setAdminClass] = useState<'10' | '12'>(activeClassLevel);
+  const selectedClass = adminClass;
+  const [c12Counts, setC12Counts] = useState<Class12CountsSnapshot | null>(null);
+  const [c12Extra, setC12Extra] = useState<{
+    importantQa: number;
+    papers: number;
+    onlineTests: number;
+    activeSubscribers12: number;
+    testAttempts: number;
+    announcements: number;
+  } | null>(null);
+  const [c12ModalMode, setC12ModalMode] = useState<'single' | 'bulk' | null>(null);
+  const [c12TabSignal, setC12TabSignal] = useState<{ tab: C12AdminTab; nonce: number } | null>(null);
+  const [c12SyncNonce, setC12SyncNonce] = useState(0);
+  useEffect(() => {
+    setAdminClass(activeClassLevel);
+  }, [activeClassLevel]);
+  useEffect(() => {
+    if (selectedClass !== '12' || user?.role !== 'admin') return;
+    let active = true;
+    void apiRequest<{ counts: any }>('/api/admin/class12/summary')
+      .then((res) => {
+        if (!active || !res?.counts) return;
+        setC12Counts({
+          chapters: res.counts.chapters ?? 0,
+          notes: res.counts.notes ?? 0,
+          books: res.counts.books ?? 0,
+          mcqs: res.counts.mcqs ?? 0,
+          pyqs: res.counts.pyqs ?? 0,
+          pdfs: res.counts.pdfs ?? 0,
+          students: res.counts.totalRegisteredStudents ?? 0,
+        });
+        setC12Extra({
+          importantQa: res.counts.importantQa ?? 0,
+          papers: res.counts.papers ?? 0,
+          onlineTests: res.counts.onlineTests ?? 0,
+          activeSubscribers12: res.counts.activeSubscribers12 ?? 0,
+          testAttempts: res.counts.testAttempts ?? 0,
+          announcements: res.counts.announcements ?? 0,
+        });
+      })
+      .catch(() => {
+        void apiRequest<{ stats: any }>(`/api/class12/overview?lang=${lang}`)
+          .then((ov) => {
+            if (!active || !ov?.stats) return;
+            setC12Counts((prev) => prev ?? {
+              chapters: ov.stats.totalChapters ?? 0,
+              notes: ov.stats.totalNotes ?? 0,
+              books: ov.stats.totalBooks ?? 0,
+              mcqs: ov.stats.totalMcqs ?? 0,
+              pyqs: ov.stats.totalPyqs ?? 0,
+              pdfs: 0,
+              students: 0,
+            });
+            setC12Extra((prev) => prev ?? {
+              importantQa: ov.stats.totalQa ?? 0,
+              papers: ov.stats.totalPapers ?? 0,
+              onlineTests: ov.stats.totalMockTests ?? 0,
+              activeSubscribers12: 0,
+              testAttempts: 0,
+              announcements: 0,
+            });
+          })
+          .catch(() => {});
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedClass, user?.role, c12SyncNonce, lang]);
   const [adminStatus, setAdminStatus] = useState<AdminStatus | null>(null);
   const [passcode, setPasscode] = useState('');
   const [confirmPasscode, setConfirmPasscode] = useState('');
@@ -153,6 +241,7 @@ export function AdminDashboardView({
   const [activeTab, setActiveTab] = useState<AdminTab>(() =>
     initialPdfPreset?.nonce ? 'pdfs' : 'super_admin'
   );
+  const [addQuestionModalMode, setAddQuestionModalMode] = useState<'single' | 'bulk' | null>(null);
   const [localPdfPreset, setLocalPdfPreset] = useState<AdminPdfUploadPreset | null>(
     () => initialPdfPreset || null
   );
@@ -168,6 +257,7 @@ export function AdminDashboardView({
   const [paymentsSummary, setPaymentsSummary] = useState<AdminPaymentsSummary | null>(null);
   const [previewPdf, setPreviewPdf] = useState<{ filename: string; title: string; externalUrl?: string | null } | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [directUploadProgress, setDirectUploadProgress] = useState<DirectUploadProgressState>(IDLE_UPLOAD_PROGRESS);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
   const [cloudStats, setCloudStats] = useState<FirestoreCloudStats | null>(null);
@@ -575,9 +665,17 @@ export function AdminDashboardView({
     setAuthLoading(true);
     try {
       const endpoint = isClaim ? '/api/admin/claim' : '/api/admin/login';
+      const payload: Record<string, string> = { passcode };
+      if (isClaim && auth.currentUser) {
+        try {
+          payload.idToken = await auth.currentUser.getIdToken(true);
+        } catch {
+          // Server will reject if neither valid admin session nor verified owner idToken is present
+        }
+      }
       const res = await apiRequest<{ token: string; user: UserProfile }>(endpoint, {
         method: 'POST',
-        body: JSON.stringify({ passcode }),
+        body: JSON.stringify(payload),
       });
       setAuthToken(res.token);
       setPasscode('');
@@ -585,7 +683,7 @@ export function AdminDashboardView({
       onAdminAuthenticated(res.user);
       setAdminStatus({ mode: 'claimed' });
     } catch (err: any) {
-      setAuthError(err.message || 'एडमिन लॉगिन विफल रहा।');
+      setAuthError(err.message || t(lang, 'एडमिन लॉगिन विफल रहा।', 'Admin login failed.'));
     } finally {
       setAuthLoading(false);
     }
@@ -660,7 +758,7 @@ export function AdminDashboardView({
       loadAdminData();
       onContentChanged();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message || 'नया विषय जोड़ने में त्रुटि।' });
+      setFeedback({ type: 'error', text: err.message || t(lang, 'नया विषय जोड़ने में त्रुटि।', 'Failed to add new subject.') });
     } finally {
       setSaving(false);
     }
@@ -716,7 +814,7 @@ export function AdminDashboardView({
       loadAdminData();
       onContentChanged();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message || 'विषय अपडेट विफल रहा।' });
+      setFeedback({ type: 'error', text: err.message || t(lang, 'विषय अपडेट विफल रहा।', 'Failed to update subject.') });
     } finally {
       setSaving(false);
     }
@@ -738,7 +836,7 @@ export function AdminDashboardView({
       loadAdminData();
       onContentChanged();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message || 'विषय हटाने में त्रुटि।' });
+      setFeedback({ type: 'error', text: err.message || t(lang, 'विषय हटाने में त्रुटि।', 'Failed to delete subject.') });
     }
   };
 
@@ -833,34 +931,49 @@ export function AdminDashboardView({
     setFeedback(null);
     setSaving(true);
     try {
-      const form = new FormData();
-      form.append('subject_id', matSubject);
-      if (matChapterId) form.append('chapter_id', matChapterId);
-      form.append('category', matCategory);
-      form.append('content_label', matLabel);
-      form.append('title_hi', matTitleHi);
-      form.append('title_en', matTitleEn || matTitleHi);
-      form.append('content_hi', matContentHi);
-      form.append('content_en', matContentEn || matContentHi);
-      form.append('answer_hi', matAnswerHi);
-      form.append('answer_en', matAnswerEn || matAnswerHi);
-      if (matCategory === 'board_paper' && matExamYear) {
-        form.append('exam_year', matExamYear);
-      }
-      form.append('is_premium', matPremium ? '1' : '0');
-      form.append('published', matPublished ? '1' : '0');
+      let uploadedPdfUrl = '';
+      let uploadedPdfFilename = '';
+      let uploadedPdfName = '';
       if (matPdfFile) {
-        form.append('pdf', matPdfFile);
+        const up = await uploadFileDirectToSupabase({
+          file: matPdfFile,
+          kind: 'pdf',
+          folder: `materials-${matSubject}`,
+          onProgress: setDirectUploadProgress,
+        });
+        uploadedPdfUrl = up.provider === 'supabase' ? up.publicUrl : '';
+        uploadedPdfFilename = up.provider === 'server' ? (up.filename || up.objectPath) : '';
+        uploadedPdfName = up.originalName;
       }
+
+      const payload = {
+        subject_id: matSubject,
+        chapter_id: matChapterId || undefined,
+        category: matCategory,
+        content_label: matLabel,
+        title_hi: matTitleHi,
+        title_en: matTitleEn || matTitleHi,
+        content_hi: matContentHi,
+        content_en: matContentEn || matContentHi,
+        answer_hi: matAnswerHi,
+        answer_en: matAnswerEn || matAnswerHi,
+        exam_year: matCategory === 'board_paper' && matExamYear ? matExamYear : undefined,
+        is_premium: matPremium ? '1' : '0',
+        published: matPublished ? '1' : '0',
+        storage_url: uploadedPdfUrl || undefined,
+        uploaded_filename: uploadedPdfFilename || undefined,
+        pdf_original_name: uploadedPdfName || undefined,
+      };
 
       if (editingMaterialId) {
         const res = await apiRequest<{ ok: boolean; pdf_filename?: string | null; pdf_original_name?: string | null }>(
           `/api/admin/materials/${editingMaterialId}`,
           {
             method: 'PUT',
-            body: form,
+            body: JSON.stringify(payload),
           }
         );
+        setDirectUploadProgress(IDLE_UPLOAD_PROGRESS);
         if (firebaseAdminLinked) {
           void syncMaterialToFirestore(editingMaterialId, {
             subjectId: matSubject,
@@ -889,9 +1002,10 @@ export function AdminDashboardView({
           '/api/admin/materials',
           {
             method: 'POST',
-            body: form,
+            body: JSON.stringify(payload),
           }
         );
+        setDirectUploadProgress(IDLE_UPLOAD_PROGRESS);
         if (firebaseAdminLinked && res.id) {
           void syncMaterialToFirestore(res.id, {
             subjectId: matSubject,
@@ -923,7 +1037,7 @@ export function AdminDashboardView({
       loadAdminData();
       onContentChanged();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message || 'अपलोड विफल रहा।' });
+      setFeedback({ type: 'error', text: err.message || t(lang, 'अपलोड विफल रहा।', 'Upload failed.') });
     } finally {
       setSaving(false);
     }
@@ -934,26 +1048,44 @@ export function AdminDashboardView({
     setFeedback(null);
     setSaving(true);
     try {
-      const form = new FormData();
-      form.append('subject_id', bpSubject);
-      if (bpChapterId) form.append('chapter_id', bpChapterId);
-      form.append('category', 'board_paper');
-      form.append('content_label', 'verified');
-      form.append('exam_year', bpYear);
-      form.append('title_hi', bpTitleHi);
-      form.append('title_en', bpTitleHi);
-      form.append('content_hi', bpDetailsHi);
-      form.append('content_en', bpDetailsHi);
-      form.append('answer_hi', bpSolutionHi);
-      form.append('answer_en', bpSolutionHi);
-      form.append('is_premium', bpPremium ? '1' : '0');
+      let uploadedBpUrl = '';
+      let uploadedBpFilename = '';
+      let uploadedBpName = '';
       if (bpPdfFile) {
-        form.append('pdf', bpPdfFile);
+        const up = await uploadFileDirectToSupabase({
+          file: bpPdfFile,
+          kind: 'pdf',
+          folder: `board-papers-${bpSubject}-${bpYear}`,
+          onProgress: setDirectUploadProgress,
+        });
+        uploadedBpUrl = up.provider === 'supabase' ? up.publicUrl : '';
+        uploadedBpFilename = up.provider === 'server' ? (up.filename || up.objectPath) : '';
+        uploadedBpName = up.originalName;
       }
       const res = await apiRequest<{ id: number; pdf_filename?: string | null; pdf_original_name?: string | null }>(
         '/api/admin/materials',
-        { method: 'POST', body: form }
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            subject_id: bpSubject,
+            chapter_id: bpChapterId || undefined,
+            category: 'board_paper',
+            content_label: 'verified',
+            exam_year: bpYear,
+            title_hi: bpTitleHi,
+            title_en: bpTitleHi,
+            content_hi: bpDetailsHi,
+            content_en: bpDetailsHi,
+            answer_hi: bpSolutionHi,
+            answer_en: bpSolutionHi,
+            is_premium: bpPremium ? '1' : '0',
+            storage_url: uploadedBpUrl || undefined,
+            uploaded_filename: uploadedBpFilename || undefined,
+            pdf_original_name: uploadedBpName || undefined,
+          }),
+        }
       );
+      setDirectUploadProgress(IDLE_UPLOAD_PROGRESS);
       if (firebaseAdminLinked && res.id) {
         void syncMaterialToFirestore(res.id, {
           subjectId: bpSubject,
@@ -984,7 +1116,7 @@ export function AdminDashboardView({
       loadAdminData();
       onContentChanged();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message || 'बोर्ड पेपर अपलोड विफल रहा।' });
+      setFeedback({ type: 'error', text: err.message || t(lang, 'बोर्ड पेपर अपलोड विफल रहा।', 'Board paper upload failed.') });
     } finally {
       setSaving(false);
     }
@@ -1114,7 +1246,7 @@ export function AdminDashboardView({
       loadAdminData();
       onContentChanged();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message || 'MCQ सेव करने में त्रुटि।' });
+      setFeedback({ type: 'error', text: err.message || t(lang, 'MCQ सेव करने में त्रुटि।', 'Failed to save MCQ.') });
     } finally {
       setSaving(false);
     }
@@ -1209,7 +1341,7 @@ export function AdminDashboardView({
       loadAdminData();
       onContentChanged();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message || 'अध्याय सेव करने में त्रुटि।' });
+      setFeedback({ type: 'error', text: err.message || t(lang, 'अध्याय सेव करने में त्रुटि।', 'Failed to save chapter.') });
     } finally {
       setSaving(false);
     }
@@ -1398,7 +1530,7 @@ export function AdminDashboardView({
       setSuperOverviewNonce((n) => n + 1);
       loadAdminData();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message || 'सदस्यता अपडेट विफल रहा।' });
+      setFeedback({ type: 'error', text: err.message || t(lang, 'सदस्यता अपडेट विफल रहा।', 'Failed to update subscription.') });
     } finally {
       setUpdatingStudentId(null);
     }
@@ -1432,7 +1564,7 @@ export function AdminDashboardView({
       setSuperOverviewNonce((n) => n + 1);
       loadAdminData();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message || 'खाता स्थिति अपडेट विफल रही।' });
+      setFeedback({ type: 'error', text: err.message || t(lang, 'खाता स्थिति अपडेट विफल रही।', 'Failed to update account status.') });
     } finally {
       setUpdatingStudentId(null);
     }
@@ -1468,7 +1600,7 @@ export function AdminDashboardView({
       setSuperOverviewNonce((n) => n + 1);
       loadAdminData();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message || 'छात्र विवरण अपडेट विफल रहा।' });
+      setFeedback({ type: 'error', text: err.message || t(lang, 'छात्र विवरण अपडेट विफल रहा।', 'Failed to update student details.') });
     } finally {
       setUpdatingStudentId(null);
     }
@@ -1492,7 +1624,7 @@ export function AdminDashboardView({
       setSuperOverviewNonce((n) => n + 1);
       loadAdminData();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message || 'खाता हटाने में त्रुटि।' });
+      setFeedback({ type: 'error', text: err.message || t(lang, 'खाता हटाने में त्रुटि।', 'Failed to delete account.') });
     } finally {
       setUpdatingStudentId(null);
     }
@@ -1601,8 +1733,8 @@ export function AdminDashboardView({
           <p className="text-center text-[11px] text-[#959BB0]">
             {t(
               lang,
-              'केवल सत्यापित स्वामी खाता (MR. RITESH BABU) स्वीकृत है — छात्रों का प्रवेश पूर्णतः प्रतिबंधित है।',
-              'Only verified owner account (MR. RITESH BABU) is authorized — student access is strictly blocked.'
+              'केवल सत्यापित स्वामी खाता (MR, RITESH BABU) स्वीकृत है — छात्रों का प्रवेश पूर्णतः प्रतिबंधित है।',
+              'Only verified owner account (MR, RITESH BABU) is authorized — student access is strictly blocked.'
             )}
           </p>
 
@@ -1673,54 +1805,150 @@ export function AdminDashboardView({
   // --- AUTHENTICATED ADMIN CMS DASHBOARD ---
   return (
     <div className="space-y-8 pb-12">
-      <div className="flex flex-col gap-4 border-b border-[#1E3766] pb-6 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="text-xs font-semibold text-[#E8BE59]">
+      {/* Top Admin-Only App Control Button */}
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <button
+          type="button"
+          onClick={() => {
+            if (selectedClass === '12') {
+              setC12TabSignal({ tab: 'overview', nonce: Date.now() });
+            } else {
+              setActiveTab('app_control');
+            }
+            setFeedback(null);
+          }}
+          className={`flex min-h-[56px] flex-1 items-center justify-center gap-2 rounded-2xl border-2 px-6 py-3.5 text-base font-extrabold transition-colors sm:text-lg ${
+            activeTab === 'app_control'
+              ? 'border-[#F6DC8C] bg-[#E8BE59] text-[#071124]'
+              : 'border-[#D9A93E] bg-[#D9A93E] text-[#071124] hover:bg-[#E8BE59]'
+          }`}
+        >
+          <span>
+            {selectedClass === '12'
+              ? '➕ Class 12th Me Kuch Bhi Jodo / Hatao'
+              : t(lang, '➕ App Me Kuch Bhi Jodo / Hatao', '➕ Add / Manage Anything in App')}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('support_messages');
+            setFeedback(null);
+          }}
+          className={`flex min-h-[56px] items-center justify-center gap-2 rounded-2xl border px-5 py-3 text-sm font-bold transition-colors shrink-0 ${
+            activeTab === 'support_messages'
+              ? 'border-[#D9A93E] bg-[#14284C] text-[#F6DC8C]'
+              : 'border-[#1E3766] bg-[#0B1830] text-[#F4F1E8] hover:border-[#D9A93E]/60'
+          }`}
+        >
+          <span>💬 Doubt Messages / My Number</span>
+        </button>
+      </div>
+
+      <div className="flex flex-col gap-4 border-b border-[#1E3766] pb-6">
+        <div className="min-w-0 space-y-1.5">
+          <p className="text-xs font-semibold leading-snug text-[#E8BE59]">
             {t(lang, `सुपर एडमिन एवं कंटेंट मैनेजमेंट सिस्टम · ${APP_OWNER}`, `Super Admin & Content Management System · ${APP_OWNER}`)}
           </p>
-          <h1 className="mt-1 text-2xl font-bold text-[#F4F1E8] sm:text-3xl">
-            {t(lang, 'UP BOARD CLASS 10 TOPPER — सुपर एडमिन व CMS डैशबोर्ड', 'UP BOARD CLASS 10 TOPPER — Super Admin & CMS')}
+          <h1 className="font-sans text-lg font-extrabold leading-[1.3] text-[#F4F1E8] break-words sm:text-2xl">
+            <span className="block">UP BOARD CLASS 10 &amp; 12 TOPPER</span>
+            <span className="block text-base font-bold text-[#E8BE59] sm:text-xl">
+              {selectedClass === '12'
+                ? 'Class 12th सुपर एडमिन व CMS डैशबोर्ड'
+                : t(lang, 'सुपर एडमिन व CMS डैशबोर्ड', 'Super Admin & CMS Dashboard')}
+            </span>
           </h1>
-          <p className="mt-1.5 text-xs text-[#959BB0]">
-            {firebaseAdminLinked
-              ? t(
-                  lang,
-                  `Firebase Firestore क्लाउड सिंक सक्रिय · सिंक रिकॉर्ड: ${cloudStats ? `${cloudStats.subjectsCount} विषय, ${cloudStats.chaptersCount} अध्याय, ${cloudStats.studentsCount} छात्र, ${cloudStats.materialsCount} सामग्री, ${cloudStats.mcqsCount} MCQ` : 'जुड़ा हुआ'}`,
-                  `Firebase Firestore cloud sync active · Synced: ${cloudStats ? `${cloudStats.subjectsCount} subjects, ${cloudStats.chaptersCount} chapters, ${cloudStats.studentsCount} students, ${cloudStats.materialsCount} materials, ${cloudStats.mcqsCount} MCQs` : 'connected'}`
-                )
-              : t(
-                  lang,
-                  'स्थानीय डेटाबेस सक्रिय · Firestore क्लाउड सिंक हेतु Google स्वामी खाता लिंक करें।',
-                  'Server database active · Link Owner Google account to enable live Firestore cloud sync.'
-                )}
+          <p className="pt-0.5 text-xs leading-relaxed text-[#959BB0]">
+            {selectedClass === '12'
+              ? `Class 12th डेटाबेस सक्रिय · ${c12Counts ? `${c12Counts.chapters} अध्याय, ${c12Counts.notes + c12Counts.books} नोट्स/पुस्तकें, ${c12Counts.mcqs} MCQ, ${c12Counts.pyqs} PYQ, ${c12Counts.pdfs} PDF` : 'लोड हो रहा है...'}`
+              : firebaseAdminLinked
+                ? t(
+                    lang,
+                    `Firebase Firestore क्लाउड सिंक सक्रिय · सिंक रिकॉर्ड: ${cloudStats ? `${cloudStats.subjectsCount} विषय, ${cloudStats.chaptersCount} अध्याय, ${cloudStats.studentsCount} छात्र, ${cloudStats.materialsCount} सामग्री, ${cloudStats.mcqsCount} MCQ` : 'जुड़ा हुआ'}`,
+                    `Firebase Firestore cloud sync active · Synced: ${cloudStats ? `${cloudStats.subjectsCount} subjects, ${cloudStats.chaptersCount} chapters, ${cloudStats.studentsCount} students, ${cloudStats.materialsCount} materials, ${cloudStats.mcqsCount} MCQs` : 'connected'}`
+                  )
+                : t(
+                    lang,
+                    'स्थानीय डेटाबेस सक्रिय · Firestore क्लाउड सिंक हेतु Google स्वामी खाता लिंक करें।',
+                    'Server database active · Link Owner Google account to enable live Firestore cloud sync.'
+                  )}
           </p>
+          <ClassSwitchButtons
+            activeClass={selectedClass}
+            onSwitch={(lvl) => {
+              setAdminClass(lvl);
+              onSwitchClassLevel?.(lvl);
+            }}
+            className="mt-3 max-w-sm"
+          />
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+
+        <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
           <button
             type="button"
             onClick={() => {
-              setActiveTab('pdfs');
-              window.setTimeout(() => {
-                document.getElementById('admin-pdf-upload-studio')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }, 80);
+              if (selectedClass === '12') setC12ModalMode('single');
+              else setAddQuestionModalMode('single');
             }}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-bold text-[#071124] hover:bg-[#E8BE59] whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-3.5 py-2 text-center text-xs font-bold leading-snug text-[#051410] hover:bg-emerald-400"
           >
-            <Upload className="h-4 w-4" />
-            <span>{t(lang, 'PDF अपलोड करें', 'Upload PDF')}</span>
+            <PlusCircle className="h-4 w-4 shrink-0" />
+            <span>Add Question</span>
           </button>
-          {firebaseAdminLinked ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (selectedClass === '12') setC12ModalMode('bulk');
+              else setAddQuestionModalMode('bulk');
+            }}
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#D9A93E]/70 bg-[#14284C] px-3.5 py-2 text-center text-xs font-bold leading-snug text-[#F6DC8C] hover:bg-[#1E3766]"
+          >
+            <Upload className="h-4 w-4 shrink-0 text-[#E8BE59]" />
+            <span>Bulk Upload</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (selectedClass === '12') {
+                setC12TabSignal({ tab: 'pdfs', nonce: Date.now() });
+              } else {
+                setActiveTab('pdfs');
+                window.setTimeout(() => {
+                  document.getElementById('admin-pdf-upload-studio')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 80);
+              }
+            }}
+            className={`inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-center text-xs font-bold leading-snug ${
+              selectedClass === '12'
+                ? 'bg-blue-600 text-white hover:bg-blue-500'
+                : 'bg-[#D9A93E] text-[#071124] hover:bg-[#E8BE59]'
+            }`}
+          >
+            <Upload className="h-4 w-4 shrink-0" />
+            <span>{t(lang, 'PDF अपलोड', 'PDF Upload')}</span>
+          </button>
+          {selectedClass === '12' ? (
+            <button
+              type="button"
+              onClick={() => setC12SyncNonce((n) => n + 1)}
+              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-950/60 px-3.5 py-2 text-center text-xs font-semibold leading-snug text-emerald-100 hover:bg-emerald-900"
+            >
+              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-300" />
+              <span>{`Sync (${c12Counts ? c12Counts.chapters : '—'})`}</span>
+            </button>
+          ) : firebaseAdminLinked ? (
             <button
               type="button"
               disabled={syncingSyllabusCloud}
               onClick={handleSyncSyllabusToFirebase}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-950/30 px-4 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-950/60 disabled:opacity-60 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-950/60 px-3.5 py-2 text-center text-xs font-semibold leading-snug text-emerald-100 hover:bg-emerald-900 disabled:opacity-60"
             >
-              <ShieldCheck className="h-4 w-4 text-emerald-300" />
+              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-300" />
               <span>
                 {syncingSyllabusCloud
-                  ? t(lang, 'Firebase सिंक हो रहा है...', 'Syncing to Firebase...')
-                  : t(lang, `सिलेबस Firebase सिंक (${allChapters.length})`, `Sync Syllabus to Firebase (${allChapters.length})`)}
+                  ? t(lang, 'सिंक हो रहा...', 'Syncing...')
+                  : t(lang, `सिंक (${allChapters.length})`, `Sync (${allChapters.length})`)}
               </span>
             </button>
           ) : (
@@ -1728,24 +1956,92 @@ export function AdminDashboardView({
               type="button"
               disabled={googleAuthLoading}
               onClick={handleGoogleAdminAuth}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#D9A93E]/60 bg-[#071124] px-4 py-2 text-xs font-semibold text-[#F6DC8C] hover:border-[#E8BE59] hover:bg-[#102347] whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#D9A93E]/60 bg-[#071124] px-3.5 py-2 text-center text-xs font-semibold leading-snug text-[#F6DC8C] hover:border-[#E8BE59] hover:bg-[#102347]"
             >
-              <ShieldCheck className="h-4 w-4 text-[#E8BE59]" />
-              <span>{t(lang, 'Firebase क्लाउड लिंक करें', 'Link Firebase Cloud')}</span>
+              <ShieldCheck className="h-4 w-4 shrink-0 text-[#E8BE59]" />
+              <span>{t(lang, 'Firebase लिंक', 'Link Firebase')}</span>
             </button>
           )}
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#1E3766] bg-[#0B1830] px-4 py-2 text-xs font-semibold text-[#C7C4B8] hover:border-rose-400/50 hover:text-rose-200 whitespace-nowrap shrink-0"
+            className="col-span-2 inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#1E3766] bg-[#0B1830] px-4 py-2 text-center text-xs font-semibold leading-snug text-[#C7C4B8] hover:border-rose-400/50 hover:text-rose-200 sm:col-span-1"
           >
-            <LogOut className="h-4 w-4" />
+            <LogOut className="h-4 w-4 shrink-0" />
             <span>{t(lang, 'एडमिन लॉगआउट', 'Admin Logout')}</span>
           </button>
         </div>
       </div>
 
-      {/* KPI Strip — Interactive Real-Time Counts (Zero Fake Data) */}
+      {selectedClass === '12' ? (
+        <div className="space-y-4">
+          {c12Counts && (
+            <div className="rounded-2xl border border-[#1E3766] bg-[#0B1830] p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[#E8BE59]">
+                  {t(lang, 'Class 12th लाइब्रेरी सारांश (Live Counts)', 'Class 12th Content Library Metrics')}
+                </h2>
+                <span className="text-[11px] text-[#959BB0]">
+                  {t(lang, 'केवल Class 12 डेटाबेस', 'Strictly Class 12 DB')}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
+                {[
+                  { label: t(lang, 'कुल अध्याय', 'Total Chapters'), val: c12Counts.chapters, tone: 'text-[#F6DC8C]' },
+                  { label: t(lang, 'कुल नोट्स', 'Total Notes'), val: c12Counts.notes, tone: 'text-emerald-300' },
+                  { label: t(lang, 'कुल MCQ', 'Total MCQs'), val: c12Counts.mcqs, tone: 'text-sky-300' },
+                  { label: t(lang, 'कुल PYQ', 'Total PYQ'), val: c12Counts.pyqs, tone: 'text-amber-300' },
+                  { label: t(lang, 'महत्वपूर्ण Q&A', 'Important Q&A'), val: c12Extra?.importantQa ?? 0, tone: 'text-[#E8BE59]' },
+                  { label: t(lang, 'कुल मॉक टेस्ट', 'Total Mock Tests'), val: c12Extra?.onlineTests ?? 0, tone: 'text-emerald-300' },
+                  { label: t(lang, 'कुल बोर्ड पेपर', 'Total Board Papers'), val: c12Extra?.papers ?? 0, tone: 'text-sky-300' },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="min-h-[68px] rounded-xl border border-[#1E3766] bg-[#071124] p-3 text-left"
+                  >
+                    <p className="truncate text-[11px] text-[#959BB0]">{item.label}</p>
+                    <p className={`mt-1 font-mono-tabular text-lg font-bold sm:text-xl ${item.tone}`}>
+                      {item.val.toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <AdminClass12Panel
+            isAdmin={isAdmin}
+            lang={lang}
+            externalTabSignal={c12TabSignal}
+            externalModalMode={c12ModalMode}
+            externalSyncNonce={c12SyncNonce}
+            onExternalModalClose={() => setC12ModalMode(null)}
+            onCountsLoaded={(counts) => setC12Counts(counts)}
+          />
+        </div>
+      ) : (
+        <>
+          <AdminAddQuestionModal
+        open={addQuestionModalMode !== null}
+        initialMode={addQuestionModalMode || 'single'}
+        lang={lang}
+        subjects={liveSubjects}
+        chapters={allChapters}
+        onClose={() => setAddQuestionModalMode(null)}
+        onQuestionsAdded={() => {
+          void loadAdminData();
+          onContentChanged();
+        }}
+      />
+
+      <AdminQuickActivatePanel
+        lang={lang}
+        onStatusChanged={() => {
+          void loadAdminData();
+          onContentChanged();
+        }}
+      />
+
+      {/* KPI Strip — Interactive Real-Time Counts (Zero Fake Data, Strictly Class 10) */}
       {summary && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9">
           {[
@@ -1781,7 +2077,7 @@ export function AdminDashboardView({
               },
             },
             {
-              label: t(lang, 'प्रीमियम ₹199', 'Premium ₹199'),
+              label: t(lang, 'प्रीमियम ₹49', 'Premium ₹49'),
               val: summary.counts.activeSubs,
               tone: 'text-[#F6DC8C]',
               onClick: () => setActiveTab('premium_students'),
@@ -1899,9 +2195,9 @@ export function AdminDashboardView({
         </div>
       )}
 
-      {/* Primary 12-Section Professional Admin CMS Navigation */}
-      <div className="space-y-2 border-b border-[#1E3766] pb-3">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      {/* Primary 12-Section Professional Admin CMS Navigation — Clean wrapped layout with gaps */}
+      <div className="space-y-3 border-b border-[#1E3766] pb-4">
+        <div className="flex flex-wrap items-center gap-2">
           {[
             { id: 'super_admin', hi: '0. सुपर एडमिन (Super Admin)', en: '0. Super Admin' },
             { id: 'students', hi: `1. छात्र खाते (${summary?.counts.students ?? students.length})`, en: `1. Students (${summary?.counts.students ?? students.length})` },
@@ -1919,8 +2215,8 @@ export function AdminDashboardView({
             { id: 'premium_students', hi: `12. प्रीमियम (${summary?.counts.activeSubs ?? 0})`, en: `12. Premium (${summary?.counts.activeSubs ?? 0})` },
             {
               id: 'payments',
-              hi: `13. भुगतान व सेटिंग्स (${payments.length}${(paymentsSummary?.pending_manual_upi_count ?? 0) > 0 ? ` · Pending ${paymentsSummary?.pending_manual_upi_count}` : ''})`,
-              en: `13. Payments & Settings (${payments.length}${(paymentsSummary?.pending_manual_upi_count ?? 0) > 0 ? ` · Pending ${paymentsSummary?.pending_manual_upi_count}` : ''})`,
+              hi: `13. Payment Requests (${payments.length}${(paymentsSummary?.pending_manual_upi_count ?? 0) > 0 ? ` · Pending ${paymentsSummary?.pending_manual_upi_count}` : ''})`,
+              en: `13. Payment Requests (${payments.length}${(paymentsSummary?.pending_manual_upi_count ?? 0) > 0 ? ` · Pending ${paymentsSummary?.pending_manual_upi_count}` : ''})`,
             },
             { id: 'ai_doubts', hi: '14. AI डाउट लिमिट', en: '14. AI Limits' },
           ].map((tab) => (
@@ -1931,8 +2227,10 @@ export function AdminDashboardView({
                 setActiveTab(tab.id as AdminTab);
                 setFeedback(null);
               }}
-              className={`min-h-[42px] rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                activeTab === tab.id ? 'bg-[#D9A93E] text-[#071124]' : 'bg-[#0B1830] text-[#C7C4B8] hover:text-white'
+              className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold leading-snug transition-colors ${
+                activeTab === tab.id
+                  ? 'border-[#D9A93E] bg-[#D9A93E] text-[#071124]'
+                  : 'border-[#1E3766] bg-[#0B1830] text-[#F4F1E8] hover:border-[#D9A93E]/60'
               }`}
             >
               {t(lang, tab.hi, tab.en)}
@@ -1941,8 +2239,8 @@ export function AdminDashboardView({
         </div>
 
         {/* Additional Existing CMS Tools (Preserved 100%) */}
-        <div className="flex items-center gap-2 overflow-x-auto pt-1">
-          <span className="text-[11px] font-semibold text-[#959BB0] whitespace-nowrap shrink-0">
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <span className="text-[11px] font-semibold text-[#959BB0]">
             {t(lang, 'अध्याय Q&A / MCQ उपकरण:', 'Chapter Q&A & MCQ Tools:')}
           </span>
           {[
@@ -1958,7 +2256,7 @@ export function AdminDashboardView({
                 setActiveTab(tab.id as AdminTab);
                 setFeedback(null);
               }}
-              className={`min-h-[34px] rounded-lg border px-3 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[36px] rounded-lg border px-3 py-1.5 text-[11px] font-semibold leading-snug transition-colors ${
                 activeTab === tab.id
                   ? 'border-[#D9A93E] bg-[#14284C] text-[#F6DC8C]'
                   : 'border-[#1E3766] bg-[#071124] text-[#959BB0] hover:text-white'
@@ -1980,6 +2278,26 @@ export function AdminDashboardView({
         >
           {feedback.text}
         </div>
+      )}
+
+      {activeTab === 'support_messages' && (
+        <AdminSupportMessagesPanel
+          lang={lang}
+          onBack={() => {
+            setActiveTab('super_admin');
+            setFeedback(null);
+          }}
+        />
+      )}
+
+      {activeTab === 'app_control' && (
+        <AppControlPanel
+          lang={lang}
+          onBack={() => {
+            setActiveTab('super_admin');
+            setFeedback(null);
+          }}
+        />
       )}
 
       {activeTab === 'super_admin' && (
@@ -2442,7 +2760,7 @@ export function AdminDashboardView({
                     required
                     value={subNameHi}
                     onChange={(e) => setSubNameHi(e.target.value)}
-                    placeholder="जैसे: संस्कृत"
+                    placeholder={t(lang, 'जैसे: संस्कृत', 'e.g. Sanskrit (Hindi name)')}
                     className="min-h-[42px] w-full rounded-xl border border-[#1E3766] bg-[#071124] px-3 text-sm text-[#F4F1E8]"
                   />
                 </label>
@@ -2868,8 +3186,8 @@ export function AdminDashboardView({
               <label className="block space-y-1.5">
                 <span className="text-xs font-semibold text-[#C7C4B8]">
                   {editingMaterialId
-                    ? t(lang, 'नई PDF फाइल बदलें / संलग्न करें (वैकल्पिक, अधिकतम 15 MB)', 'Replace / Attach PDF (Optional, Max 15 MB)')
-                    : t(lang, 'PDF फाइल संलग्न करें (अधिकतम 15 MB)', 'Attach PDF File (Max 15 MB)')}
+                    ? t(lang, 'नई PDF फाइल बदलें / संलग्न करें (वैकल्पिक, कोई MB लिमिट नहीं)', 'Replace / Attach PDF (Optional, no MB limit)')
+                    : t(lang, 'PDF फाइल संलग्न करें (कोई MB लिमिट नहीं)', 'Attach PDF File (No MB limit)')}
                 </span>
                 <input
                   type="file"
@@ -2878,6 +3196,7 @@ export function AdminDashboardView({
                   className="block w-full rounded-xl border border-[#1E3766] bg-[#071124] p-2.5 text-xs text-[#C7C4B8] file:mr-3 file:rounded-lg file:border-0 file:bg-[#D9A93E] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#071124]"
                 />
               </label>
+              <DirectUploadProgress state={directUploadProgress} />
               {editingMaterialPdf && (
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-[#D9A93E]/40 bg-[#071124] px-3 py-2 text-xs">
                   <span className="truncate text-[#C7C4B8]">
@@ -2922,7 +3241,7 @@ export function AdminDashboardView({
                   onChange={(e) => setMatPremium(e.target.checked)}
                   className="h-4 w-4 accent-[#D9A93E]"
                 />
-                <span>{t(lang, 'केवल ₹199 प्रीमियम छात्रों के लिए लॉक करें', 'Lock for ₹199 Premium Subscribers Only')}</span>
+                <span>{t(lang, 'केवल ₹49 प्रीमियम छात्रों के लिए लॉक करें', 'Lock for ₹49 Premium Subscribers Only')}</span>
               </label>
             </div>
           </div>
@@ -3018,7 +3337,7 @@ export function AdminDashboardView({
                   required
                   value={bpTitleHi}
                   onChange={(e) => setBpTitleHi(e.target.value)}
-                  placeholder="जैसे: UP बोर्ड विज्ञान 2025 सेट 824(EJ)"
+                  placeholder={t(lang, 'जैसे: UP बोर्ड विज्ञान 2025 सेट 824(EJ)', 'e.g. UP Board Science 2025 Set 824(EJ)')}
                   className="min-h-[44px] w-full rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 text-sm text-[#F4F1E8]"
                 />
               </label>
@@ -3030,7 +3349,7 @@ export function AdminDashboardView({
                 rows={2}
                 value={bpDetailsHi}
                 onChange={(e) => setBpDetailsHi(e.target.value)}
-                placeholder="जैसे: 70 अंक, 3 घंटे 15 मिनट या वास्तविक बोर्ड प्रश्न लिखें"
+                placeholder={t(lang, 'जैसे: 70 अंक, 3 घंटे 15 मिनट या वास्तविक बोर्ड प्रश्न लिखें', 'e.g. 70 Marks, 3 hrs 15 mins or actual board question')}
                 className="w-full rounded-xl border border-[#1E3766] bg-[#071124] p-3 text-sm text-[#F4F1E8]"
               />
             </label>
@@ -3048,7 +3367,7 @@ export function AdminDashboardView({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label className="block space-y-1.5">
                 <span className="text-xs font-semibold text-[#C7C4B8]">
-                  {t(lang, 'बोर्ड पेपर PDF अपलोड करें (अधिकतम 15 MB)', 'Upload Board Paper PDF (Max 15 MB)')}
+                  {t(lang, 'बोर्ड पेपर PDF अपलोड करें (कोई MB लिमिट नहीं)', 'Upload Board Paper PDF (No MB limit)')}
                 </span>
                 <input
                   type="file"
@@ -3057,6 +3376,7 @@ export function AdminDashboardView({
                   className="block w-full rounded-xl border border-[#1E3766] bg-[#071124] p-2.5 text-xs text-[#C7C4B8] file:mr-3 file:rounded-lg file:border-0 file:bg-[#D9A93E] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#071124]"
                 />
               </label>
+              <DirectUploadProgress state={directUploadProgress} />
 
               <label className="flex items-center gap-3 self-end rounded-xl border border-[#1E3766] bg-[#071124] px-4 py-3 text-sm text-[#F4F1E8]">
                 <input
@@ -3065,7 +3385,7 @@ export function AdminDashboardView({
                   onChange={(e) => setBpPremium(e.target.checked)}
                   className="h-4 w-4 accent-[#D9A93E]"
                 />
-                <span>{t(lang, '₹199 प्रीमियम छात्रों के लिए लॉक रखें', 'Lock for ₹199 Premium Plan')}</span>
+                <span>{t(lang, '₹49 प्रीमियम छात्रों के लिए लॉक रखें', 'Lock for ₹49 Premium Plan')}</span>
               </label>
             </div>
 
@@ -3246,10 +3566,10 @@ export function AdminDashboardView({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {[
-              { label: 'विकल्प A *', val: optA, set: setOptA },
-              { label: 'विकल्प B *', val: optB, set: setOptB },
-              { label: 'विकल्प C *', val: optC, set: setOptC },
-              { label: 'विकल्प D *', val: optD, set: setOptD },
+              { label: t(lang, 'विकल्प A *', 'Option A *'), val: optA, set: setOptA },
+              { label: t(lang, 'विकल्प B *', 'Option B *'), val: optB, set: setOptB },
+              { label: t(lang, 'विकल्प C *', 'Option C *'), val: optC, set: setOptC },
+              { label: t(lang, 'विकल्प D *', 'Option D *'), val: optD, set: setOptD },
             ].map((o) => (
               <label key={o.label} className="space-y-1">
                 <span className="text-xs font-semibold text-[#C7C4B8]">{o.label}</span>
@@ -3395,7 +3715,7 @@ export function AdminDashboardView({
                   required
                   value={chUnitHi}
                   onChange={(e) => setChUnitHi(e.target.value)}
-                  placeholder="जैसे: इकाई 2: बीजगणित"
+                  placeholder={t(lang, 'जैसे: इकाई 2: बीजगणित', 'e.g. Unit 2: Algebra')}
                   className="min-h-[44px] w-full rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 text-sm text-[#F4F1E8]"
                 />
               </label>
@@ -3440,7 +3760,7 @@ export function AdminDashboardView({
                   type="text"
                   value={chMarks}
                   onChange={(e) => setChMarks(e.target.value)}
-                  placeholder="जैसे: 10 अंक"
+                  placeholder={t(lang, 'जैसे: 10 अंक', 'e.g. 10 Marks')}
                   className="min-h-[44px] w-full rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 text-sm text-[#F4F1E8]"
                 />
               </label>
@@ -3770,7 +4090,7 @@ export function AdminDashboardView({
                           {q.published === 0 ? t(lang, 'ड्राफ्ट (अप्रकाशित)', 'Draft') : t(lang, 'प्रकाशित', 'Published')}
                         </span>
                         <span>·</span>
-                        <span>उत्तर: {q.correct_option}</span>
+                        <span>{t(lang, 'उत्तर:', 'Answer:')} {q.correct_option}</span>
                       </p>
                       <p className="mt-0.5 text-sm text-[#F4F1E8]">{q.question_hi}</p>
                     </div>
@@ -3846,7 +4166,7 @@ export function AdminDashboardView({
               </p>
             </div>
             <div className="rounded-xl border border-[#D9A93E]/35 bg-[#0B1830] p-4">
-              <p className="text-xs text-[#959BB0]">{t(lang, 'सक्रिय प्रीमियम (₹199)', 'Active Premium')}</p>
+              <p className="text-xs text-[#959BB0]">{t(lang, 'सक्रिय प्रीमियम (₹49)', 'Active Premium')}</p>
               <p className="mt-1 font-mono-tabular text-2xl font-bold text-[#F6DC8C]">
                 {students.filter((s) => s.subscription_status === 'active').length}
               </p>
@@ -4313,8 +4633,8 @@ export function AdminDashboardView({
             <p className="text-xs text-[#C7C4B8]">
               {t(
                 lang,
-                'नोट: सामान्य छात्रों को प्रीमियम सामग्री केवल ₹199 PhonePe UPI भुगतान और एडमिन सत्यापन के बाद मिलती है। खाता निष्क्रिय करने पर छात्र का सक्रिय लॉगिन सत्र तुरंत समाप्त हो जाता है।',
-                'Note: Students unlock premium content strictly after ₹199 PhonePe UPI payment and Admin verification. Deactivating an account immediately revokes all active sessions.'
+                'नोट: सामान्य छात्रों को प्रीमियम सामग्री केवल ₹49 PhonePe UPI भुगतान और एडमिन सत्यापन के बाद मिलती है। खाता निष्क्रिय करने पर छात्र का सक्रिय लॉगिन सत्र तुरंत समाप्त हो जाता है।',
+                'Note: Students unlock premium content strictly after ₹49 PhonePe UPI payment and Admin verification. Deactivating an account immediately revokes all active sessions.'
               )}
             </p>
             <button
@@ -4366,7 +4686,7 @@ export function AdminDashboardView({
                   students.filter((s) => s.subscription_status === 'active').length}
               </p>
               <p className="mt-0.5 text-[11px] text-[#959BB0]">
-                {t(lang, '₹199 · 365 दिन वैध', '₹199 · 365d active')}
+                {t(lang, '₹49 · 365 दिन वैध', '₹49 · 365d active')}
               </p>
             </div>
             <div className="rounded-xl border border-[#1E3766] bg-[#0B1830] p-4">
@@ -4450,7 +4770,7 @@ export function AdminDashboardView({
 
           <section className="space-y-3">
             <h2 className="text-lg font-bold text-[#E8BE59]">
-              {t(lang, `सत्यापित ₹199 PhonePe UPI भुगतान रिकॉर्ड (${filteredPayments.length})`, `Verified ₹199 PhonePe UPI Payment Records (${filteredPayments.length})`)}
+              {t(lang, `सत्यापित ₹49 PhonePe UPI भुगतान रिकॉर्ड (${filteredPayments.length})`, `Verified ₹49 PhonePe UPI Payment Records (${filteredPayments.length})`)}
             </h2>
 
             {filteredPayments.length === 0 ? (
@@ -4461,8 +4781,8 @@ export function AdminDashboardView({
                 <p className="mx-auto max-w-xl text-xs text-[#959BB0]">
                   {t(
                     lang,
-                    'हम कभी भी नकली भुगतान रिकॉर्ड नहीं बनाते। जैसे ही कोई छात्र PhonePe UPI से ₹199 भुगतान करके UTR भेजेगा और एडमिन द्वारा स्वीकृत होगा, वास्तविक Transaction / UTR ID, छात्र विवरण एवं 365 दिन की वैधता यहाँ स्थायी रूप से दर्ज हो जाएगी।',
-                    'Fake payment records are never generated. As soon as a student pays ₹199 via PhonePe UPI and Admin approves the submitted UTR, the verified Transaction / UTR ID, student details, and 365-day expiry appear here permanently.'
+                    'हम कभी भी नकली भुगतान रिकॉर्ड नहीं बनाते। जैसे ही कोई छात्र PhonePe UPI से ₹49 भुगतान करके UTR भेजेगा और एडमिन द्वारा स्वीकृत होगा, वास्तविक Transaction / UTR ID, छात्र विवरण एवं 365 दिन की वैधता यहाँ स्थायी रूप से दर्ज हो जाएगी।',
+                    'Fake payment records are never generated. As soon as a student pays ₹49 via PhonePe UPI and Admin approves the submitted UTR, the verified Transaction / UTR ID, student details, and 365-day expiry appear here permanently.'
                   )}
                 </p>
               </div>
@@ -4610,6 +4930,8 @@ export function AdminDashboardView({
             )}
           </section>
         </div>
+      )}
+        </>
       )}
 
       {previewPdf && (

@@ -47,6 +47,7 @@ import {
   syncCmsPdfToFirestore,
   syncPyqToFirestore,
 } from '../lib/firestoreSync.ts';
+import { uploadFileDirectToSupabase } from '../lib/supabaseDirectUpload.ts';
 
 interface Props {
   lang: Language;
@@ -155,11 +156,11 @@ export function AdminPyqManager({
       const res = await apiRequest<{ questions: PyqQuestionItem[] }>('/api/admin/pyq');
       setPyqs(res.questions || []);
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'PYQ सूची लोड नहीं हो सकी।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'PYQ सूची लोड नहीं हो सकी।', 'Failed to load PYQ list.') });
     } finally {
       setLoading(false);
     }
-  }, [onFeedback]);
+  }, [onFeedback, lang]);
 
   const loadAdminPapers = useCallback(async () => {
     setLoadingPapers(true);
@@ -402,8 +403,19 @@ export function AdminPyqManager({
           formData.append('storage_url', uploaded.downloadUrl);
           formData.append('pdf_original_name', pdfFile.name);
         } else {
-          formData.append('storage_provider', 'server');
-          formData.append('pdf', pdfFile);
+          const up = await uploadFileDirectToSupabase({
+            file: pdfFile,
+            kind: 'pdf',
+            folder: `pyq-${subject}-${year}`,
+          });
+          formData.append('storage_provider', up.provider);
+          if (up.provider === 'supabase') {
+            formData.append('storage_path', up.objectPath);
+            formData.append('storage_url', up.publicUrl);
+          } else {
+            formData.append('uploaded_filename', up.filename || up.objectPath);
+          }
+          formData.append('pdf_original_name', up.originalName);
         }
       }
 
@@ -469,7 +481,7 @@ export function AdminPyqManager({
       await loadAdminPyqs();
       onContentChanged();
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'PYQ सेव करने में त्रुटि आई।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'PYQ सेव करने में त्रुटि आई।', 'Failed to save PYQ.') });
     } finally {
       setSaving(false);
     }
@@ -523,7 +535,7 @@ export function AdminPyqManager({
           : t(lang, 'प्रश्न अप्रकाशित (Unpublished Draft) कर दिया गया।', 'Question unpublished (hidden from students).'),
       });
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'प्रकाशन स्थिति बदलने में त्रुटि।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'प्रकाशन स्थिति बदलने में त्रुटि।', 'Failed to update publish status.') });
     }
   };
 
@@ -543,7 +555,7 @@ export function AdminPyqManager({
       onFeedback({ type: 'success', text: t(lang, 'PYQ प्रश्न सफलतापूर्वक हटा दिया गया।', 'PYQ question deleted permanently.') });
       onContentChanged();
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'PYQ हटाने में त्रुटि।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'PYQ हटाने में त्रुटि।', 'Failed to delete PYQ.') });
     }
   };
 
@@ -581,7 +593,7 @@ export function AdminPyqManager({
     setPaperFile(file);
     if (!paperTitle.trim()) {
       const subMeta = SUBJECT_MAP[paperSubject];
-      setPaperTitle(`${subMeta.name_hi} प्रश्नपत्र ${paperYear}`);
+      setPaperTitle(t(lang, `${subMeta.name_hi} प्रश्नपत्र ${paperYear}`, `${subMeta.name_en} Question Paper ${paperYear}`));
     }
     try {
       const hash = await computeFileSha256(file);
@@ -641,20 +653,29 @@ export function AdminPyqManager({
         fd.append('pdf_original_name', paperFile.name);
         if (paperFileHash) fd.append('file_hash', paperFileHash);
       } else if (paperFile) {
-        fd.append('storage_provider', 'server');
-        fd.append('pdf', paperFile);
-        if (paperFileHash) fd.append('file_hash', paperFileHash);
+        const up = await uploadFileDirectToSupabase({
+          file: paperFile,
+          kind: 'pdf',
+          folder: `pyq-papers-${paperSubject}-${paperYear}`,
+          onProgress: (st) => setPaperProgress(Math.min(92, Math.max(5, st.percent))),
+        });
+        fd.append('storage_provider', up.provider);
+        if (up.provider === 'supabase') {
+          fd.append('storage_path', up.objectPath);
+          fd.append('storage_url', up.publicUrl);
+        } else {
+          fd.append('uploaded_filename', up.filename || up.objectPath);
+        }
+        fd.append('file_size_bytes', String(up.sizeBytes));
+        fd.append('pdf_original_name', up.originalName);
+        if (up.fileHash || paperFileHash) fd.append('file_hash', up.fileHash || paperFileHash);
       }
 
       const endpoint = paperEditingId ? `/api/admin/pdfs/${paperEditingId}` : '/api/admin/pdfs';
       const method = paperEditingId ? 'PUT' : 'POST';
-      const res = await uploadFormDataWithProgress<{ pdf: CmsPdfItem }>({
-        url: endpoint,
+      const res = await apiRequest<{ pdf: CmsPdfItem }>(endpoint, {
         method,
-        formData: fd,
-        onProgress: (pct) => {
-          if (!useFirebase) setPaperProgress(Math.min(95, Math.max(10, pct)));
-        },
+        body: fd,
       });
 
       const savedPdf = res.pdf;
@@ -696,7 +717,7 @@ export function AdminPyqManager({
       await loadAdminPapers();
       onContentChanged();
     } catch (err: any) {
-      setPaperFileError(err?.message || 'प्रश्नपत्र PDF अपलोड विफल रहा।');
+      setPaperFileError(err?.message || t(lang, 'प्रश्नपत्र PDF अपलोड विफल रहा।', 'Question paper PDF upload failed.'));
     } finally {
       setPaperUploading(false);
     }
@@ -716,7 +737,7 @@ export function AdminPyqManager({
       onFeedback({ type: 'success', text: t(lang, 'प्रश्नपत्र PDF हटा दिया गया।', 'Question paper PDF deleted.') });
       onContentChanged();
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'प्रश्नपत्र हटाने में त्रुटि।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'प्रश्नपत्र हटाने में त्रुटि।', 'Failed to delete question paper.') });
     }
   };
 
@@ -954,7 +975,7 @@ export function AdminPyqManager({
                       paperPremium ? 'bg-[#D9A93E] text-[#071124]' : 'text-[#959BB0]'
                     }`}
                   >
-                    {t(lang, '₹199 प्रीमियम', '₹199 Premium')}
+                    {t(lang, '₹49 प्रीमियम', '₹49 Premium')}
                   </button>
                 </div>
               </div>
@@ -1082,7 +1103,7 @@ export function AdminPyqManager({
                           onClick={() =>
                             onPreviewPdf({
                               filename: p.pdf_filename || '',
-                              externalUrl: p.storage_provider === 'firebase' ? p.storage_url : null,
+                              externalUrl: p.storage_provider === 'firebase' || p.storage_provider === 'supabase' ? p.storage_url : null,
                               title: p.title,
                             })
                           }
@@ -1096,7 +1117,7 @@ export function AdminPyqManager({
                           onClick={() => {
                             void downloadPdfSecure({
                               filename: p.pdf_filename,
-                              externalUrl: p.storage_provider === 'firebase' ? p.storage_url : null,
+                              externalUrl: p.storage_provider === 'firebase' || p.storage_provider === 'supabase' ? p.storage_url : null,
                               downloadName: p.pdf_original_name || `${p.title}.pdf`,
                             }).catch(() => {});
                           }}
@@ -1799,7 +1820,7 @@ export function AdminPyqManager({
                       isPremium ? 'bg-[#D9A93E] text-[#071124]' : 'text-[#959BB0]'
                     }`}
                   >
-                    {t(lang, '₹199 प्रीमियम', '₹199 Premium')}
+                    {t(lang, '₹49 प्रीमियम', '₹49 Premium')}
                   </button>
                 </div>
               </div>
@@ -2030,7 +2051,7 @@ export function AdminPyqManager({
                             onClick={() =>
                               onPreviewPdf({
                                 filename: item.pdf_filename || '',
-                                externalUrl: item.storage_provider === 'firebase' ? item.storage_url : null,
+                                externalUrl: item.storage_provider === 'firebase' || item.storage_provider === 'supabase' ? item.storage_url : null,
                                 title: `${t(lang, sub.name_hi, sub.name_en)} ${item.year} · ${item.chapter}`,
                               })
                             }

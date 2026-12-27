@@ -382,7 +382,7 @@ export function ImportantQuestionsView({
                       <span>
                         {!user
                           ? t(lang, 'उत्तर देखने हेतु लॉगिन करें', 'Login to View Answer')
-                          : t(lang, '₹199 प्रीमियम से अनलॉक करें', 'Unlock with ₹199 Premium')}
+                          : t(lang, '₹49 प्रीमियम से अनलॉक करें', 'Unlock with ₹49 Premium')}
                       </span>
                     </button>
                   ) : (

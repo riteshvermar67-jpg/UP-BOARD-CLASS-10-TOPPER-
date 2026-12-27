@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, Download, ExternalLink, FileText, Loader2, X } from 'lucide-react';
+import { AlertCircle, ExternalLink, FileText, Loader2, X } from 'lucide-react';
 import type { Language } from '../types.ts';
 import {
-  downloadPdfSecure,
   fetchPdfBlob,
   getSafeFirebaseStoragePdfUrl,
   t,
@@ -31,7 +30,7 @@ export function PdfViewerModal({
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(!safeExternal && !localFile);
   const [errorMsg, setErrorMsg] = useState<string>('');
-  const [downloading, setDownloading] = useState(false);
+  void downloadName;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -94,35 +93,7 @@ export function PdfViewerModal({
   }, [filename, safeExternal, localFile, lang]);
 
   const previewUrl = safeExternal || blobUrl || '';
-
-  const handleDownload = async () => {
-    setDownloading(true);
-    try {
-      if (localFile && blobUrl) {
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = downloadName || localFile.name || 'preview.pdf';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        return;
-      }
-
-      await downloadPdfSecure({
-        filename,
-        externalUrl: safeExternal,
-        downloadName: downloadName || `${title.replace(/[^a-zA-Z0-9._\-\u0900-\u097F ]/g, '').slice(0, 80) || 'notes'}.pdf`,
-      });
-    } catch (err: unknown) {
-      setErrorMsg(
-        err instanceof Error && err.message
-          ? err.message
-          : t(lang, 'PDF डाउनलोड विफल रहा।', 'Failed to download PDF.')
-      );
-    } finally {
-      setDownloading(false);
-    }
-  };
+  const readerUrl = previewUrl ? `${previewUrl}#toolbar=0&navpanes=0` : '';
 
   return (
     <div
@@ -143,24 +114,15 @@ export function PdfViewerModal({
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {previewUrl && (
               <a
-                href={previewUrl}
+                href={readerUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-[#1E3766] bg-[#071124] px-3 py-2 text-xs font-semibold text-[#F6DC8C] transition-colors hover:border-[#D9A93E]/60 whitespace-nowrap shrink-0"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
-                <span>{t(lang, 'नए टैब में खोलें', 'Open Fullscreen')}</span>
+                <span>{t(lang, 'फुल स्क्रीन में पढ़ें', 'Open Fullscreen')}</span>
               </a>
             )}
-            <button
-              type="button"
-              disabled={downloading || Boolean(errorMsg)}
-              onClick={() => void handleDownload()}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3.5 py-2 text-xs font-semibold text-[#071124] transition-colors hover:bg-[#E8BE59] disabled:opacity-60 whitespace-nowrap shrink-0"
-            >
-              {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-              <span>{t(lang, 'डाउनलोड PDF', 'Download PDF')}</span>
-            </button>
             <button
               type="button"
               onClick={onClose}
@@ -184,7 +146,7 @@ export function PdfViewerModal({
               <p className="font-semibold">{errorMsg}</p>
             </div>
           ) : (
-            <iframe src={previewUrl} title={title} className="h-full w-full border-0" />
+            <iframe src={readerUrl} title={title} className="h-full w-full border-0" />
           )}
         </div>
 
@@ -192,31 +154,22 @@ export function PdfViewerModal({
           <span className="text-[11px] text-[#959BB0]">
             {t(
               lang,
-              'यदि Android मोबाइल पर इनलाइन PDF प्रीव्यू खाली दिखे, तो नीचे दिए गए "डाउनलोड PDF" या "PDF ऐप में खोलें" बटन का उपयोग करें।',
-              'On Android mobile browsers, if inline iframe preview is blank, tap "Open in PDF App" or "Download PDF".'
+              'आप इस PDF को केवल ऐप के अंदर पढ़ सकते हैं।',
+              'This PDF is available for reading inside the app only.'
             )}
           </span>
           <div className="flex flex-wrap items-center gap-2 sm:hidden">
             {previewUrl && (
               <a
-                href={previewUrl}
+                href={readerUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#D9A93E]/60 bg-[#0B1830] px-3 text-xs font-bold text-[#F6DC8C]"
               >
                 <ExternalLink className="h-4 w-4" />
-                <span>{t(lang, 'PDF ऐप में खोलें', 'Open in PDF App')}</span>
+                <span>{t(lang, 'फुल स्क्रीन में पढ़ें', 'Open Fullscreen')}</span>
               </a>
             )}
-            <button
-              type="button"
-              disabled={downloading || Boolean(errorMsg)}
-              onClick={() => void handleDownload()}
-              className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 text-xs font-bold text-[#071124] disabled:opacity-60"
-            >
-              {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-              <span>{t(lang, 'डाउनलोड PDF', 'Download PDF')}</span>
-            </button>
           </div>
         </div>
       </div>

@@ -1,0 +1,1269 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  ImagePlus,
+  Loader2,
+  Plus,
+  Search,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { Language, SubjectId, SubjectMeta } from '../types.ts';
+import { SUBJECTS } from '../data/syllabus.ts';
+import { apiRequest, t } from '../lib/api.ts';
+import {
+  IDLE_UPLOAD_PROGRESS,
+  uploadFileDirectToSupabase,
+  type DirectUploadProgressState,
+} from '../lib/supabaseDirectUpload.ts';
+import { DirectUploadProgress } from './DirectUploadProgress.tsx';
+
+type QuickItemType =
+  | 'custom'
+  | 'announcement'
+  | 'pyq_paper'
+  | 'mcq'
+  | 'material'
+  | 'mock_test'
+  | 'chapter';
+
+interface QuickBoxRow {
+  id: number;
+  title: string;
+  subtitle: string;
+  extra?: string;
+  photo_count?: number;
+  image_url?: string;
+  created_at?: string;
+}
+
+interface ChapterOption {
+  id: number;
+  subject_id: string;
+  chapter_number: number;
+  title_hi: string;
+}
+
+interface Props {
+  isAdmin?: boolean;
+  lang: Language;
+  subjects?: SubjectMeta[];
+  defaultItemType?: QuickItemType;
+  defaultExpanded?: boolean;
+  compactBar?: boolean;
+  barLabel?: string;
+  onDataChanged: () => void;
+  onQuickItemAdded?: (item: any) => void;
+  onQuickItemDeleted?: (id: number) => void;
+}
+
+const TYPE_OPTIONS: { id: QuickItemType; labelHi: string; labelEn: string }[] = [
+  { id: 'custom', labelHi: 'Front Page Card / Update (नया बॉक्स / पोस्ट)', labelEn: 'Front Page Card / Update' },
+  { id: 'announcement', labelHi: 'Notice / Announcement (सूचना)', labelEn: 'Notice / Announcement' },
+  { id: 'pyq_paper', labelHi: 'PYQ Paper & Asli Photos (बोर्ड पेपर / फोटो)', labelEn: 'PYQ Paper & Real Photos' },
+  { id: 'mcq', labelHi: 'MCQ Question (बहुविकल्पीय प्रश्न)', labelEn: 'MCQ Question' },
+  { id: 'material', labelHi: 'Notes / Q&A (नोट्स / प्रश्नोत्तर)', labelEn: 'Notes / Q&A' },
+  { id: 'mock_test', labelHi: 'Mock Test (ऑनलाइन टेस्ट)', labelEn: 'Mock Test' },
+  { id: 'chapter', labelHi: 'Chapter (अध्याय)', labelEn: 'Chapter' },
+];
+
+export function FrontPageQuickBox(props: Props) {
+  if (!props.isAdmin) return null;
+  return <FrontPageQuickBoxInner {...props} />;
+}
+
+function FrontPageQuickBoxInner({
+  lang,
+  subjects = SUBJECTS,
+  defaultItemType = 'custom',
+  defaultExpanded = true,
+  compactBar = false,
+  barLabel,
+  onDataChanged,
+  onQuickItemAdded,
+  onQuickItemDeleted,
+}: Props) {
+  const submittingRef = useRef(false);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const [expanded, setExpanded] = useState(compactBar ? false : defaultExpanded);
+  const [mode, setMode] = useState<'add' | 'delete'>('add');
+  const [itemType, setItemType] = useState<QuickItemType>(defaultItemType);
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  // Shared subjects & chapters for dropdowns
+  const [subjectId, setSubjectId] = useState<SubjectId>('hindi');
+  const [chapters, setChapters] = useState<ChapterOption[]>([]);
+  const [chapterId, setChapterId] = useState('');
+  const [isPremium, setIsPremium] = useState(true);
+
+  // Custom Front Page Card fields
+  const [customTitle, setCustomTitle] = useState('');
+  const [customDesc, setCustomDesc] = useState('');
+  const [customSection, setCustomSection] = useState(lang === 'en' ? 'New Update' : 'नया अपडेट');
+  const [customBtnLabel, setCustomBtnLabel] = useState('');
+  const [customTargetUrl, setCustomTargetUrl] = useState('');
+  const [customImage, setCustomImage] = useState<File | null>(null);
+  const [customMediaTab, setCustomMediaTab] = useState<'photo' | 'pdf'>('photo');
+  const [customPdf, setCustomPdf] = useState<File | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<DirectUploadProgressState>(IDLE_UPLOAD_PROGRESS);
+
+  // Announcement fields
+  const [annTitle, setAnnTitle] = useState('');
+  const [annMsg, setAnnMsg] = useState('');
+
+  // PYQ Paper / Photo fields
+  const [pyqMode, setPyqMode] = useState<'upload_photos' | 'new_paper'>('upload_photos');
+  const [pyqPapers, setPyqPapers] = useState<QuickBoxRow[]>([]);
+  const [selectedPaperId, setSelectedPaperId] = useState('');
+  const [pyqFiles, setPyqFiles] = useState<File[]>([]);
+  const [pyqReplacePhotos, setPyqReplacePhotos] = useState(false);
+  const [newPyqYear, setNewPyqYear] = useState('2026');
+  const [newPyqCode, setNewPyqCode] = useState('');
+  const [newPyqSet, setNewPyqSet] = useState('Set A');
+  const [newPyqMarks, setNewPyqMarks] = useState('70');
+  const [newPyqAnswerKey, setNewPyqAnswerKey] = useState('');
+
+  // MCQ fields
+  const [mcqQ, setMcqQ] = useState('');
+  const [optA, setOptA] = useState('');
+  const [optB, setOptB] = useState('');
+  const [optC, setOptC] = useState('');
+  const [optD, setOptD] = useState('');
+  const [correctOpt, setCorrectOpt] = useState<'A' | 'B' | 'C' | 'D'>('A');
+  const [mcqExp, setMcqExp] = useState('');
+
+  // Material fields
+  const [matCategory, setMatCategory] = useState('note');
+  const [matTitle, setMatTitle] = useState('');
+  const [matContent, setMatContent] = useState('');
+  const [matAnswer, setMatAnswer] = useState('');
+
+  // Chapter fields
+  const [chUnit, setChUnit] = useState(lang === 'en' ? 'Unit 1' : 'इकाई 1');
+  const [chNumber, setChNumber] = useState('1');
+  const [chTitle, setChTitle] = useState('');
+
+  // Mock Test fields (Class 10 online_tests only)
+  const [mockTitle, setMockTitle] = useState('');
+  const [mockDesc, setMockDesc] = useState('');
+  const [mockSubject, setMockSubject] = useState<string>('all');
+  const [mockCategory, setMockCategory] = useState<
+    'chapter_wise' | 'subject_wise' | 'full_syllabus' | 'important_questions' | 'previous_year_practice' | 'model_paper'
+  >('full_syllabus');
+  const [mockDuration, setMockDuration] = useState('30');
+  const [mockMarks, setMockMarks] = useState('20');
+
+  // Delete / Manage list state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [listItems, setListItems] = useState<QuickBoxRow[]>([]);
+  const [loadingList, setLoadingList] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+
+  const fetchChapters = useCallback(async (sub: SubjectId) => {
+    try {
+      const res = await apiRequest<{ chapters: ChapterOption[] }>(
+        `/api/admin/chapters?subject_id=${encodeURIComponent(sub)}`
+      );
+      setChapters(res.chapters || []);
+      setChapterId(res.chapters?.[0] ? String(res.chapters[0].id) : '');
+    } catch {
+      setChapters([]);
+      setChapterId('');
+    }
+  }, []);
+
+  const fetchList = useCallback(async (type: QuickItemType, q: string) => {
+    setLoadingList(true);
+    try {
+      const res = await apiRequest<{ items: QuickBoxRow[] }>(
+        `/api/admin/quick-box/items?type=${encodeURIComponent(type)}&q=${encodeURIComponent(q.trim())}&t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      setListItems(res.items || []);
+      if (type === 'pyq_paper') {
+        setPyqPapers(res.items || []);
+        setSelectedPaperId((prev) => prev || (res.items?.[0] ? String(res.items[0].id) : ''));
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || t(lang, 'लिस्ट लोड नहीं हो सकी।', 'Failed to load list.'));
+      setListItems([]);
+    } finally {
+      setLoadingList(false);
+    }
+  }, [lang]);
+
+  useEffect(() => {
+    if (itemType === 'mcq' || itemType === 'material') {
+      void fetchChapters(subjectId);
+    }
+  }, [itemType, subjectId, fetchChapters]);
+
+  useEffect(() => {
+    if (mode === 'delete' || itemType === 'pyq_paper') {
+      void fetchList(itemType, searchQuery);
+    }
+  }, [mode, itemType, searchQuery, fetchList]);
+
+  const showSuccess = (msg: string) => {
+    setErrorMsg('');
+    setStatusMsg(msg);
+    setTimeout(() => setStatusMsg(''), 4000);
+  };
+
+  const handleAddSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mode !== 'add' || submittingRef.current || saving) return;
+    submittingRef.current = true;
+    setSaving(true);
+    setErrorMsg('');
+    setStatusMsg('');
+
+    try {
+      if (itemType === 'custom') {
+        if (!customTitle.trim()) throw new Error(t(lang, 'कृपया शीर्षक (Title) लिखें।', 'Please enter a title.'));
+        const wasPdf = customMediaTab === 'pdf' && Boolean(customPdf);
+        const wasPhoto = customMediaTab === 'photo' && Boolean(customImage);
+
+        if (wasPdf && customPdf) {
+          const lowerName = customPdf.name.toLowerCase();
+          if (!lowerName.endsWith('.pdf') && customPdf.type !== 'application/pdf') {
+            throw new Error(t(lang, 'PDF Upload Fail Hua - कृपया केवल .pdf फाइल चुनें।', 'PDF upload failed — please select only a .pdf file.'));
+          }
+        }
+        if (wasPhoto && customImage) {
+          const lowerImg = customImage.name.toLowerCase();
+          const okImg =
+            ['image/jpeg', 'image/png', 'image/webp'].includes(customImage.type) ||
+            /\.(jpe?g|png|webp)$/.test(lowerImg);
+          if (!okImg) {
+            throw new Error(t(lang, 'Photo Upload Fail Hua - कृपया केवल JPG, PNG या WebP फोटो चुनें।', 'Photo upload failed — please select only JPG, PNG, or WebP images.'));
+          }
+        }
+
+        // Direct resumable chunked upload to Supabase Storage (pdfs / Photo bucket) — zero MB limit, zero 413.
+        let uploadedImageUrl = '';
+        let uploadedPdfUrl = '';
+        let uploadedPdfName = '';
+
+        if (wasPdf && customPdf) {
+          const up = await uploadFileDirectToSupabase({
+            file: customPdf,
+            kind: 'pdf',
+            folder: 'quick-pdfs',
+            onProgress: setUploadProgress,
+          });
+          uploadedPdfUrl = up.publicUrl;
+          uploadedPdfName = up.originalName;
+        } else if (wasPhoto && customImage) {
+          const up = await uploadFileDirectToSupabase({
+            file: customImage,
+            kind: 'photo',
+            folder: 'quick-images',
+            onProgress: setUploadProgress,
+          });
+          uploadedImageUrl = up.publicUrl;
+        }
+
+        const res = await apiRequest<{ item?: any }>('/api/admin/quick-items', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: customTitle.trim(),
+            description: customDesc.trim(),
+            section_label: customSection.trim() || t(lang, 'नया अपडेट', 'New Update'),
+            button_label: customBtnLabel.trim(),
+            target_url: customTargetUrl.trim(),
+            media_type: wasPdf ? 'pdf' : 'image',
+            is_premium: '1',
+            image_url: uploadedImageUrl || undefined,
+            pdf_url: uploadedPdfUrl || undefined,
+            pdf_name: uploadedPdfName || undefined,
+          }),
+        });
+        const savedItem = res?.item;
+        if (!savedItem || !savedItem.id) {
+          throw new Error(t(lang, 'Save Nahi Hua (Supabase) - Dobara Try Karo', 'Could not save to Supabase — please try again.'));
+        }
+
+        // Notify parent immediately with verified Supabase DB row (prepended to TOP, NO localStorage)
+        onQuickItemAdded?.(savedItem);
+
+        // Clear form ONCE only after verified Supabase save
+        setCustomTitle('');
+        setCustomDesc('');
+        setCustomBtnLabel('');
+        setCustomTargetUrl('');
+        setCustomImage(null);
+        setCustomPdf(null);
+        setUploadProgress(IDLE_UPLOAD_PROGRESS);
+        if (photoInputRef.current) photoInputRef.current.value = '';
+        if (pdfInputRef.current) pdfInputRef.current.value = '';
+
+        showSuccess(
+          wasPdf
+            ? t(lang, 'Front Page par PDF Card Supabase me pakka Save ho gaya!', 'PDF Card saved to Front Page in Supabase!')
+            : t(lang, 'Front Page par naya Card Supabase me pakka Save ho gaya!', 'New Card saved to Front Page in Supabase!')
+        );
+      } else if (itemType === 'announcement') {
+        if (!annTitle.trim() || !annMsg.trim()) {
+          throw new Error(t(lang, 'कृपया सूचना का शीर्षक और संदेश लिखें।', 'Please enter the announcement title and message.'));
+        }
+        await apiRequest('/api/admin/announcements', {
+          method: 'POST',
+          body: JSON.stringify({
+            title_hi: annTitle.trim(),
+            title_en: annTitle.trim(),
+            message_hi: annMsg.trim(),
+            message_en: annMsg.trim(),
+            priority: 'important',
+            target_audience: 'all',
+            category: 'announcement',
+            published: true,
+            is_premium: 1,
+            from_quick_box: true,
+          }),
+        });
+        setAnnTitle('');
+        setAnnMsg('');
+        showSuccess(t(lang, 'Notice / Announcement Supabase me pakka Save ho gaya!', 'Notice / Announcement saved to Supabase!'));
+      } else if (itemType === 'pyq_paper') {
+        if (pyqMode === 'upload_photos') {
+          if (!selectedPaperId) throw new Error(t(lang, 'कृपया पेपर चुनें।', 'Please select a paper.'));
+          if (pyqFiles.length === 0) throw new Error(t(lang, 'कृपया कम से कम 1 फोटो चुनें।', 'Please select at least 1 photo.'));
+          const uploadedUrls: string[] = [];
+          for (const f of pyqFiles) {
+            const up = await uploadFileDirectToSupabase({
+              file: f,
+              kind: 'photo',
+              folder: `pyq-papers-${selectedPaperId}`,
+              onProgress: setUploadProgress,
+            });
+            uploadedUrls.push(up.publicUrl);
+          }
+          const data = await apiRequest<{ photo_urls?: string[] }>(
+            `/api/admin/upmsp-papers/${selectedPaperId}/photos`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                mode: pyqReplacePhotos ? 'replace' : 'append',
+                is_premium: 1,
+                from_quick_box: '1',
+                photo_urls: uploadedUrls,
+              }),
+            }
+          );
+          setPyqFiles([]);
+          setUploadProgress(IDLE_UPLOAD_PROGRESS);
+          await fetchList('pyq_paper', '');
+          showSuccess(
+            t(
+              lang,
+              `Asli Paper photo upload ho gayi! (Total: ${data.photo_urls?.length || 0} pages)`,
+              `Real paper photos uploaded! (Total: ${data.photo_urls?.length || 0} pages)`
+            )
+          );
+        } else {
+          if (!newPyqCode.trim()) throw new Error(t(lang, 'कृपया Paper Code दर्ज करें (जैसे 822 (AB))।', 'Please enter the Paper Code (e.g. 822 (AB)).'));
+          await apiRequest('/api/admin/upmsp-papers', {
+            method: 'POST',
+            body: JSON.stringify({
+              year: Number(newPyqYear),
+              subject: subjectId,
+              paper_code: newPyqCode.trim(),
+              set_label: newPyqSet.trim() || 'Set A',
+              total_marks: Number(newPyqMarks) || 70,
+              is_premium: isPremium ? 1 : 0,
+              answer_key: newPyqAnswerKey.trim(),
+            }),
+          });
+          setNewPyqCode('');
+          setNewPyqAnswerKey('');
+          await fetchList('pyq_paper', '');
+          showSuccess(t(lang, 'Naya PYQ Paper ADD ho gaya!', 'New PYQ Paper added!'));
+        }
+      } else if (itemType === 'mcq') {
+        if (!mcqQ.trim() || !optA.trim() || !optB.trim() || !optC.trim() || !optD.trim()) {
+          throw new Error(t(lang, 'कृपया प्रश्न और चारों विकल्प (A, B, C, D) लिखें।', 'Please enter the question and all four options (A, B, C, D).'));
+        }
+        await apiRequest('/api/admin/mcqs', {
+          method: 'POST',
+          body: JSON.stringify({
+            subject_id: subjectId,
+            chapter_id: chapterId ? Number(chapterId) : null,
+            question_hi: mcqQ.trim(),
+            question_en: mcqQ.trim(),
+            option_a_hi: optA.trim(),
+            option_b_hi: optB.trim(),
+            option_c_hi: optC.trim(),
+            option_d_hi: optD.trim(),
+            option_a_en: optA.trim(),
+            option_b_en: optB.trim(),
+            option_c_en: optC.trim(),
+            option_d_en: optD.trim(),
+            correct_option: correctOpt,
+            explanation_hi: mcqExp.trim(),
+            explanation_en: mcqExp.trim(),
+            is_premium: isPremium ? 1 : 0,
+            published: 1,
+          }),
+        });
+        setMcqQ('');
+        setOptA('');
+        setOptB('');
+        setOptC('');
+        setOptD('');
+        setMcqExp('');
+        showSuccess(t(lang, 'Naya MCQ Question ADD ho gaya!', 'New MCQ Question added!'));
+      } else if (itemType === 'material') {
+        if (!matTitle.trim()) throw new Error(t(lang, 'कृपया शीर्षक (Title) लिखें।', 'Please enter a title.'));
+        await apiRequest('/api/admin/materials', {
+          method: 'POST',
+          body: JSON.stringify({
+            subject_id: subjectId,
+            chapter_id: chapterId ? Number(chapterId) : null,
+            category: matCategory,
+            title_hi: matTitle.trim(),
+            title_en: matTitle.trim(),
+            content_hi: matContent.trim(),
+            content_en: matContent.trim(),
+            answer_hi: matAnswer.trim(),
+            answer_en: matAnswer.trim(),
+            is_premium: isPremium ? 1 : 0,
+            published: 1,
+          }),
+        });
+        setMatTitle('');
+        setMatContent('');
+        setMatAnswer('');
+        showSuccess(t(lang, 'Notes / Study Material ADD ho gaya!', 'Notes / Study Material added!'));
+      } else if (itemType === 'chapter') {
+        if (!chTitle.trim()) throw new Error(t(lang, 'कृपया अध्याय का नाम लिखें।', 'Please enter a chapter name.'));
+        await apiRequest('/api/admin/chapters', {
+          method: 'POST',
+          body: JSON.stringify({
+            subject_id: subjectId,
+            unit_hi: chUnit.trim() || 'इकाई 1',
+            unit_en: chUnit.trim() || 'Unit 1',
+            chapter_number: Number(chNumber) || 1,
+            title_hi: chTitle.trim(),
+            title_en: chTitle.trim(),
+            is_premium: 1,
+            from_quick_box: true,
+          }),
+        });
+        setChTitle('');
+        showSuccess(t(lang, 'Naya Chapter ADD ho gaya!', 'New Chapter added!'));
+      } else if (itemType === 'mock_test') {
+        if (!mockTitle.trim()) {
+          throw new Error(t(lang, 'कृपया Mock Test का नाम लिखें।', 'Please enter a mock test title.'));
+        }
+        await apiRequest('/api/admin/online-tests', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: mockTitle.trim(),
+            description: mockDesc.trim(),
+            subject: mockSubject,
+            category: mockCategory,
+            difficulty: 'medium',
+            duration_minutes: Math.max(1, Number(mockDuration) || 30),
+            total_marks: Math.max(1, Number(mockMarks) || 20),
+            published: 1,
+            is_premium: isPremium ? 1 : 0,
+            verified: 1,
+          }),
+        });
+        setMockTitle('');
+        setMockDesc('');
+        showSuccess(t(lang, 'Class 10 Mock Test ADD ho gaya!', 'Class 10 Mock Test added!'));
+      }
+
+      onDataChanged();
+    } catch (err: any) {
+      setErrorMsg(err?.message || t(lang, 'Save Nahi Hua - Dobara Try Karo', 'Could not save — please try again.'));
+    } finally {
+      submittingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteItem = async (id: number) => {
+    if (mode !== 'delete') return;
+    setDeletingId(id);
+    setErrorMsg('');
+    try {
+      const endpointMap: Record<QuickItemType, string> = {
+        custom: `/api/admin/quick-items/${id}`,
+        announcement: `/api/admin/announcements/${id}`,
+        pyq_paper: `/api/admin/upmsp-papers/${id}`,
+        mcq: `/api/admin/mcqs/${id}`,
+        material: `/api/admin/materials/${id}`,
+        mock_test: `/api/admin/online-tests/${id}`,
+        chapter: `/api/admin/chapters/${id}`,
+      };
+      await apiRequest(endpointMap[itemType], { method: 'DELETE' });
+      if (itemType === 'custom') {
+        onQuickItemDeleted?.(id);
+      }
+      setConfirmDeleteId(null);
+      setListItems((prev) => prev.filter((x) => x.id !== id));
+      if (itemType === 'pyq_paper') {
+        setPyqPapers((prev) => prev.filter((x) => x.id !== id));
+      }
+      showSuccess(t(lang, 'Item safely DELETE ho gaya!', 'Item deleted safely!'));
+      onDataChanged();
+    } catch (err: any) {
+      setErrorMsg(err?.message || t(lang, 'Delete करने में समस्या आई।', 'Failed to delete item.'));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleClearPaperPhotos = async (paperId: number) => {
+    setDeletingId(paperId);
+    setErrorMsg('');
+    try {
+      await apiRequest(`/api/admin/upmsp-papers/${paperId}/photos`, { method: 'DELETE' });
+      await fetchList('pyq_paper', searchQuery);
+      showSuccess(t(lang, 'Paper ki photos hata di gayi hain!', 'Paper photos removed!'));
+      onDataChanged();
+    } catch (err: any) {
+      setErrorMsg(err?.message || t(lang, 'Photos हटाने में समस्या आई।', 'Failed to remove photos.'));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border-2 border-[#D9A93E]/60 bg-gradient-to-br from-[#0B1830] via-[#09152B] to-[#071124] shadow-xl">
+      {/* Header Bar */}
+      {compactBar ? (
+        <div className="flex flex-col gap-2.5 p-3 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+          <div className="flex items-center gap-2 text-xs font-extrabold text-[#F6DC8C]">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-[#E8BE59]" />
+            <span>
+              {barLabel || t(lang, 'Class 10th — ADD / DELETE', 'Class 10th — ADD / DELETE')}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 sm:w-auto sm:min-w-[280px]">
+            <button
+              type="button"
+              onClick={() => {
+                setItemType(defaultItemType);
+                setErrorMsg('');
+                setConfirmDeleteId(null);
+                if (expanded && mode === 'add') {
+                  setExpanded(false);
+                } else {
+                  setMode('add');
+                  setExpanded(true);
+                }
+              }}
+              className={`inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-extrabold transition-colors ${
+                expanded && mode === 'add'
+                  ? 'bg-emerald-500 text-[#051410]'
+                  : 'bg-emerald-600 text-white hover:bg-emerald-500'
+              }`}
+            >
+              <Plus className="h-4 w-4" />
+              <span>ADD KARO</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setItemType(defaultItemType);
+                setErrorMsg('');
+                setConfirmDeleteId(null);
+                if (expanded && mode === 'delete') {
+                  setExpanded(false);
+                } else {
+                  setMode('delete');
+                  setExpanded(true);
+                }
+              }}
+              className={`inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-extrabold transition-colors ${
+                expanded && mode === 'delete'
+                  ? 'bg-rose-600 text-white ring-2 ring-rose-300'
+                  : 'bg-rose-600 text-white hover:bg-rose-500'
+              }`}
+            >
+              <Trash2 className="h-4 w-4" />
+              <span>DELETE KARO</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left sm:px-6"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#D9A93E] text-[#071124]">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-extrabold text-[#F6DC8C] sm:text-base">
+                {t(lang, 'Admin Quick Add / Delete Box (सिर्फ आपको दिखता है)', 'Admin Quick Add / Delete Box (Visible only to you)')}
+              </h2>
+              <p className="text-[11px] text-[#C7C4B8]">
+                {t(
+                  lang,
+                  'यहीं से कुछ भी ADD करें या DELETE करें — Card, Notice, PYQ Photo, MCQ, Notes, Mock Test, Chapter',
+                  'Add or delete anything right here — Cards, Notices, PYQ Photos, MCQs, Notes, Mock Tests, Chapters'
+                )}
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#1E3766] bg-[#071124] text-[#F6DC8C]">
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </span>
+        </button>
+      )}
+
+      {expanded && (
+        <div className="space-y-4 border-t border-[#1E3766] p-4 sm:p-6">
+          {/* Top Switch: ADD KARO / DELETE KARO + Section Selector */}
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div className="grid grid-cols-2 gap-2.5 sm:max-w-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('add');
+                  setErrorMsg('');
+                  setConfirmDeleteId(null);
+                }}
+                className={`inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-extrabold transition-colors sm:text-sm ${
+                  mode === 'add'
+                    ? 'bg-emerald-500 text-[#051410]'
+                    : 'border border-[#1E3766] bg-[#071124] text-[#C7C4B8] hover:text-white'
+                }`}
+              >
+                <Plus className="h-4 w-4" />
+                <span>ADD KARO</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('delete');
+                  setErrorMsg('');
+                  setConfirmDeleteId(null);
+                }}
+                className={`inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-extrabold transition-colors sm:text-sm ${
+                  mode === 'delete'
+                    ? 'bg-rose-600 text-white'
+                    : 'border border-[#1E3766] bg-[#071124] text-[#C7C4B8] hover:text-white'
+                }`}
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>DELETE KARO</span>
+              </button>
+            </div>
+
+            <div className="flex flex-1 items-center gap-2 md:max-w-md">
+              <label htmlFor="quick-box-type" className="shrink-0 text-xs font-bold text-[#F6DC8C]">
+                Section:
+              </label>
+              <select
+                id="quick-box-type"
+                value={itemType}
+                onChange={(e) => {
+                  setItemType(e.target.value as QuickItemType);
+                  setErrorMsg('');
+                  setConfirmDeleteId(null);
+                  setSearchQuery('');
+                }}
+                className="min-h-[42px] w-full rounded-xl border border-[#D9A93E]/50 bg-[#071124] px-3 text-xs font-semibold text-[#F4F1E8] focus:border-[#D9A93E] focus:outline-none sm:text-sm"
+              >
+                {TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {lang === 'hi' ? opt.labelHi : opt.labelEn}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Feedback messages */}
+          {statusMsg && (
+            <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/35 px-4 py-2.5 text-xs font-bold text-emerald-200">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{statusMsg}</span>
+            </div>
+          )}
+          {errorMsg && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-2.5 text-xs font-bold text-rose-200">
+              <span>{errorMsg}</span>
+              <button type="button" onClick={() => setErrorMsg('')} aria-label="Close">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* ======================== ADD MODE ======================== */}
+          {mode === 'add' && (
+            <form onSubmit={handleAddSubmit} className="space-y-3 rounded-xl border border-[#1E3766] bg-[#071124]/80 p-4">
+              {itemType === 'custom' && (
+                <>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={customTitle}
+                      onChange={(e) => setCustomTitle(e.target.value)}
+                      placeholder={t(lang, 'Title / Heading (जैसे: 2026 Maths Paper Aa Gaya!)', 'Title / Heading (e.g. 2026 Maths Paper is Live!)')}
+                      className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-sm text-[#F4F1E8] placeholder:text-[#6E7790] focus:border-[#D9A93E] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={customSection}
+                      onChange={(e) => setCustomSection(e.target.value)}
+                      placeholder={t(lang, 'Tag (जैसे: नया अपडेट / जरूरी सूचना)', 'Tag (e.g. New Update / Important Notice)')}
+                      className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-sm text-[#F4F1E8] placeholder:text-[#6E7790] focus:border-[#D9A93E] focus:outline-none"
+                    />
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={customDesc}
+                    onChange={(e) => setCustomDesc(e.target.value)}
+                    placeholder={t(lang, 'Details / Message (Hindi ya English me likhein)...', 'Details / Message (write in Hindi or English)...')}
+                    className="w-full rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 py-2 text-sm text-[#F4F1E8] placeholder:text-[#6E7790] focus:border-[#D9A93E] focus:outline-none"
+                  />
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <input
+                      type="text"
+                      value={customBtnLabel}
+                      onChange={(e) => setCustomBtnLabel(e.target.value)}
+                      placeholder={t(lang, 'Button Text (optional, e.g. Paper Dekho)', 'Button Text (optional, e.g. View Paper)')}
+                      className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8] placeholder:text-[#6E7790] focus:border-[#D9A93E] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={customTargetUrl}
+                      onChange={(e) => setCustomTargetUrl(e.target.value)}
+                      placeholder="Link URL (optional, https://...)"
+                      className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8] placeholder:text-[#6E7790] focus:border-[#D9A93E] focus:outline-none"
+                    />
+                    <div className="flex flex-col gap-1.5">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCustomMediaTab('photo')}
+                          className={`inline-flex min-h-[30px] items-center justify-center gap-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                            customMediaTab === 'photo'
+                              ? 'border-[#D9A93E] bg-[#D9A93E] text-[#071124]'
+                              : 'border-[#1E3766] bg-[#0B1830] text-[#C7C4B8] hover:text-white'
+                          }`}
+                        >
+                          <ImagePlus className="h-3.5 w-3.5" />
+                          <span>Photo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCustomMediaTab('pdf')}
+                          className={`inline-flex min-h-[30px] items-center justify-center gap-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                            customMediaTab === 'pdf'
+                              ? 'border-[#D9A93E] bg-[#D9A93E] text-[#071124]'
+                              : 'border-[#1E3766] bg-[#0B1830] text-[#C7C4B8] hover:text-white'
+                          }`}
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          <span>PDF</span>
+                        </button>
+                      </div>
+                      {customMediaTab === 'photo' ? (
+                        <label className="flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#D9A93E]/50 bg-[#0B1830] px-3 text-xs font-semibold text-[#F6DC8C] hover:border-[#D9A93E]">
+                          <ImagePlus className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{customImage ? customImage.name : t(lang, 'Photo Jodein (optional)', 'Attach Photo (optional)')}</span>
+                          <input
+                            ref={photoInputRef}
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(e) => setCustomImage(e.target.files?.[0] || null)}
+                            className="hidden"
+                          />
+                        </label>
+                      ) : (
+                        <label className="flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#D9A93E]/50 bg-[#0B1830] px-3 text-xs font-semibold text-[#F6DC8C] hover:border-[#D9A93E]">
+                          <FileText className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{customPdf ? customPdf.name : t(lang, 'PDF Jodein (.pdf)', 'Attach PDF (.pdf)')}</span>
+                          <input
+                            ref={pdfInputRef}
+                            type="file"
+                            accept=".pdf,application/pdf"
+                            onChange={(e) => {
+                              const picked = e.target.files?.[0] || null;
+                              if (picked && !picked.name.toLowerCase().endsWith('.pdf') && picked.type !== 'application/pdf') {
+                                setErrorMsg(t(lang, 'PDF Upload Fail Hua - कृपया केवल .pdf फाइल चुनें।', 'PDF upload failed — please select only a .pdf file.'));
+                                e.target.value = '';
+                                return;
+                              }
+                              setErrorMsg('');
+                              setCustomPdf(picked);
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {itemType === 'announcement' && (
+                <>
+                  <input
+                    type="text"
+                    value={annTitle}
+                    onChange={(e) => setAnnTitle(e.target.value)}
+                    placeholder={t(lang, 'सूचना का शीर्षक (Title)...', 'Announcement Title...')}
+                    className="min-h-[42px] w-full rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-sm text-[#F4F1E8] placeholder:text-[#6E7790] focus:border-[#D9A93E] focus:outline-none"
+                  />
+                  <textarea
+                    rows={3}
+                    value={annMsg}
+                    onChange={(e) => setAnnMsg(e.target.value)}
+                    placeholder={t(lang, 'सूचना का पूरा संदेश (Message)...', 'Full Announcement Message...')}
+                    className="w-full rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 py-2 text-sm text-[#F4F1E8] placeholder:text-[#6E7790] focus:border-[#D9A93E] focus:outline-none"
+                  />
+                </>
+              )}
+
+              {itemType === 'pyq_paper' && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPyqMode('upload_photos')}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                        pyqMode === 'upload_photos'
+                          ? 'border-[#D9A93E] bg-[#D9A93E] text-[#071124]'
+                          : 'border-[#1E3766] bg-[#0B1830] text-[#C7C4B8]'
+                      }`}
+                    >
+                      {t(lang, 'Asli Paper Photo Upload Karo', 'Upload Real Paper Photos')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPyqMode('new_paper')}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                        pyqMode === 'new_paper'
+                          ? 'border-[#D9A93E] bg-[#D9A93E] text-[#071124]'
+                          : 'border-[#1E3766] bg-[#0B1830] text-[#C7C4B8]'
+                      }`}
+                    >
+                      {t(lang, 'Naya Paper Entry Banao', 'Create New Paper Entry')}
+                    </button>
+                  </div>
+
+                  {pyqMode === 'upload_photos' ? (
+                    <>
+                      <select
+                        value={selectedPaperId}
+                        onChange={(e) => setSelectedPaperId(e.target.value)}
+                        className="min-h-[42px] w-full rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8] focus:border-[#D9A93E] focus:outline-none sm:text-sm"
+                      >
+                        {pyqPapers.map((p) => (
+                          <option key={p.id} value={String(p.id)}>
+                            {`${p.title} — ${p.subtitle}`}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                        <label className="flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#D9A93E]/60 bg-[#0B1830] px-4 text-xs font-bold text-[#F6DC8C] hover:border-[#D9A93E]">
+                          <ImagePlus className="h-4 w-4" />
+                          <span>
+                            {pyqFiles.length > 0
+                              ? t(lang, `${pyqFiles.length} Photo chuni gayi hain`, `${pyqFiles.length} photo(s) selected`)
+                              : t(lang, 'Gallery se Paper Photos chunein (max 12)', 'Select paper photos from gallery (max 12)')}
+                          </span>
+                          <input
+                            type="file"
+                            multiple
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(e) => setPyqFiles(Array.from(e.target.files || []))}
+                            className="hidden"
+                          />
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-xs text-[#C7C4B8]">
+                          <input
+                            type="checkbox"
+                            checked={pyqReplacePhotos}
+                            onChange={(e) => setPyqReplacePhotos(e.target.checked)}
+                            className="h-4 w-4 accent-[#D9A93E]"
+                          />
+                          <span>{t(lang, 'Purani photos replace karein', 'Replace existing photos')}</span>
+                        </label>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        <input
+                          type="number"
+                          value={newPyqYear}
+                          onChange={(e) => setNewPyqYear(e.target.value)}
+                          placeholder="Year (2026)"
+                          className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-sm text-[#F4F1E8]"
+                        />
+                        <select
+                          value={subjectId}
+                          onChange={(e) => setSubjectId(e.target.value as SubjectId)}
+                          className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]"
+                        >
+                          {subjects.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {lang === 'hi' ? `${s.name_hi} (${s.name_en})` : s.name_en}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={newPyqCode}
+                          onChange={(e) => setNewPyqCode(e.target.value)}
+                          placeholder="Code (e.g. 822 (AB))"
+                          className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-sm text-[#F4F1E8]"
+                        />
+                        <input
+                          type="text"
+                          value={newPyqSet}
+                          onChange={(e) => setNewPyqSet(e.target.value)}
+                          placeholder="Set A"
+                          className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-sm text-[#F4F1E8]"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <input
+                          type="number"
+                          value={newPyqMarks}
+                          onChange={(e) => setNewPyqMarks(e.target.value)}
+                          placeholder="Marks (70)"
+                          className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-sm text-[#F4F1E8]"
+                        />
+                        <input
+                          type="text"
+                          value={newPyqAnswerKey}
+                          onChange={(e) => setNewPyqAnswerKey(e.target.value)}
+                          placeholder="Answer Key (optional: Q1-B, Q2-A...)"
+                          className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8] sm:col-span-2"
+                        />
+                      </div>
+                      <label className="inline-flex items-center gap-2 text-xs text-[#C7C4B8]">
+                        <input
+                          type="checkbox"
+                          checked={isPremium}
+                          onChange={(e) => setIsPremium(e.target.checked)}
+                          className="h-4 w-4 accent-[#D9A93E]"
+                        />
+                        <span>Premium Lock (₹49)</span>
+                      </label>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {itemType === 'mcq' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <select
+                      value={subjectId}
+                      onChange={(e) => setSubjectId(e.target.value as SubjectId)}
+                      className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]"
+                    >
+                      {subjects.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {lang === 'hi' ? `${s.name_hi} (${s.name_en})` : s.name_en}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={chapterId}
+                      onChange={(e) => setChapterId(e.target.value)}
+                      className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]"
+                    >
+                      <option value="">{t(lang, '-- Chapter chunein (optional) --', '-- Select Chapter (optional) --')}</option>
+                      {chapters.map((c) => (
+                        <option key={c.id} value={String(c.id)}>
+                          {`Ch ${c.chapter_number}: ${c.title_hi}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={mcqQ}
+                    onChange={(e) => setMcqQ(e.target.value)}
+                    placeholder={t(lang, 'Question likhein...', 'Enter question...')}
+                    className="w-full rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 py-2 text-sm text-[#F4F1E8]"
+                  />
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input value={optA} onChange={(e) => setOptA(e.target.value)} placeholder="Option A" className="min-h-[40px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]" />
+                    <input value={optB} onChange={(e) => setOptB(e.target.value)} placeholder="Option B" className="min-h-[40px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]" />
+                    <input value={optC} onChange={(e) => setOptC(e.target.value)} placeholder="Option C" className="min-h-[40px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]" />
+                    <input value={optD} onChange={(e) => setOptD(e.target.value)} placeholder="Option D" className="min-h-[40px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]" />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <select
+                      value={correctOpt}
+                      onChange={(e) => setCorrectOpt(e.target.value as 'A' | 'B' | 'C' | 'D')}
+                      className="min-h-[40px] rounded-xl border border-[#D9A93E]/50 bg-[#0B1830] px-3 text-xs font-bold text-[#F6DC8C]"
+                    >
+                      <option value="A">{t(lang, 'Sahi Answer: A', 'Correct Answer: A')}</option>
+                      <option value="B">{t(lang, 'Sahi Answer: B', 'Correct Answer: B')}</option>
+                      <option value="C">{t(lang, 'Sahi Answer: C', 'Correct Answer: C')}</option>
+                      <option value="D">{t(lang, 'Sahi Answer: D', 'Correct Answer: D')}</option>
+                    </select>
+                    <input
+                      value={mcqExp}
+                      onChange={(e) => setMcqExp(e.target.value)}
+                      placeholder={t(lang, '1-line Vyakhya (optional)', '1-line Explanation (optional)')}
+                      className="min-h-[40px] flex-1 rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]"
+                    />
+                    <label className="inline-flex items-center gap-2 text-xs text-[#C7C4B8]">
+                      <input type="checkbox" checked={isPremium} onChange={(e) => setIsPremium(e.target.checked)} className="h-4 w-4 accent-[#D9A93E]" />
+                      <span>Premium</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {itemType === 'material' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <select value={subjectId} onChange={(e) => setSubjectId(e.target.value as SubjectId)} className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]">
+                      {subjects.map((s) => (
+                        <option key={s.id} value={s.id}>{lang === 'hi' ? `${s.name_hi} (${s.name_en})` : s.name_en}</option>
+                      ))}
+                    </select>
+                    <select value={chapterId} onChange={(e) => setChapterId(e.target.value)} className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]">
+                      <option value="">{t(lang, '-- Chapter chunein --', '-- Select Chapter --')}</option>
+                      {chapters.map((c) => (
+                        <option key={c.id} value={String(c.id)}>{`Ch ${c.chapter_number}: ${c.title_hi}`}</option>
+                      ))}
+                    </select>
+                    <select value={matCategory} onChange={(e) => setMatCategory(e.target.value)} className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]">
+                      <option value="note">Notes</option>
+                      <option value="important_qa">Important Q&A</option>
+                      <option value="short_answer">Short Answer</option>
+                      <option value="long_answer">Long Answer</option>
+                    </select>
+                  </div>
+                  <input value={matTitle} onChange={(e) => setMatTitle(e.target.value)} placeholder={t(lang, 'Title / Question likhein...', 'Enter Title / Question...')} className="min-h-[42px] w-full rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-sm text-[#F4F1E8]" />
+                  <textarea rows={3} value={matContent} onChange={(e) => setMatContent(e.target.value)} placeholder={t(lang, 'Notes / Main Content likhein...', 'Enter Notes / Main Content...')} className="w-full rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 py-2 text-sm text-[#F4F1E8]" />
+                  <textarea rows={2} value={matAnswer} onChange={(e) => setMatAnswer(e.target.value)} placeholder={t(lang, 'Answer (optional, Q&A ke liye)...', 'Answer (optional, for Q&A)...')} className="w-full rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 py-2 text-sm text-[#F4F1E8]" />
+                  <label className="inline-flex items-center gap-2 text-xs text-[#C7C4B8]">
+                    <input type="checkbox" checked={isPremium} onChange={(e) => setIsPremium(e.target.checked)} className="h-4 w-4 accent-[#D9A93E]" />
+                    <span>Premium Lock (₹49)</span>
+                  </label>
+                </div>
+              )}
+
+              {itemType === 'chapter' && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                  <select value={subjectId} onChange={(e) => setSubjectId(e.target.value as SubjectId)} className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]">
+                    {subjects.map((s) => (
+                      <option key={s.id} value={s.id}>{lang === 'hi' ? `${s.name_hi} (${s.name_en})` : s.name_en}</option>
+                    ))}
+                  </select>
+                  <input value={chUnit} onChange={(e) => setChUnit(e.target.value)} placeholder={t(lang, 'Unit (e.g. इकाई 1)', 'Unit (e.g. Unit 1)')} className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]" />
+                  <input type="number" value={chNumber} onChange={(e) => setChNumber(e.target.value)} placeholder="Ch No." className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]" />
+                  <input value={chTitle} onChange={(e) => setChTitle(e.target.value)} placeholder="Chapter Name..." className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-sm text-[#F4F1E8]" />
+                </div>
+              )}
+
+              {itemType === 'mock_test' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <input
+                      value={mockTitle}
+                      onChange={(e) => setMockTitle(e.target.value)}
+                      placeholder="Mock Test Title (e.g. Science Full Test 1)..."
+                      className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-sm text-[#F4F1E8]"
+                    />
+                    <select
+                      value={mockSubject}
+                      onChange={(e) => setMockSubject(e.target.value)}
+                      className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]"
+                    >
+                      <option value="all">Sabhi Subjects (All)</option>
+                      {subjects.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {lang === 'hi' ? `${s.name_hi} (${s.name_en})` : s.name_en}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <select
+                      value={mockCategory}
+                      onChange={(e) => setMockCategory(e.target.value as any)}
+                      className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]"
+                    >
+                      <option value="full_syllabus">Full Syllabus</option>
+                      <option value="subject_wise">Subject Wise</option>
+                      <option value="chapter_wise">Chapter Wise</option>
+                      <option value="important_questions">Important Q&A</option>
+                      <option value="previous_year_practice">PYQ Practice</option>
+                      <option value="model_paper">Model Paper</option>
+                    </select>
+                    <input
+                      type="number"
+                      min={1}
+                      max={300}
+                      value={mockDuration}
+                      onChange={(e) => setMockDuration(e.target.value)}
+                      placeholder="Time (minutes)"
+                      className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      max={1000}
+                      value={mockMarks}
+                      onChange={(e) => setMockMarks(e.target.value)}
+                      placeholder="Total Marks"
+                      className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]"
+                    />
+                  </div>
+                  <textarea
+                    value={mockDesc}
+                    onChange={(e) => setMockDesc(e.target.value)}
+                    rows={2}
+                    placeholder="Description (optional)..."
+                    className="w-full rounded-xl border border-[#1E3766] bg-[#0B1830] p-3 text-xs text-[#F4F1E8]"
+                  />
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#E8BE59]">
+                    <input
+                      type="checkbox"
+                      checked={isPremium}
+                      onChange={(e) => setIsPremium(e.target.checked)}
+                      className="h-4 w-4 accent-[#D9A93E]"
+                    />
+                    <span>Premium Test (₹49 lock)</span>
+                  </label>
+                </div>
+              )}
+
+              <DirectUploadProgress
+                state={uploadProgress}
+                onRetry={() => {
+                  const fakeEvent = { preventDefault: () => {} } as React.FormEvent;
+                  void handleAddSubmit(fakeEvent);
+                }}
+              />
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-6 text-sm font-extrabold text-[#071124] hover:bg-[#E8BE59] disabled:opacity-60"
+                >
+                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                  <span>{t(lang, 'Save / ADD Karo', 'Save / Add')}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* ======================== DELETE MODE ======================== */}
+          {mode === 'delete' && (
+            <div className="space-y-3 rounded-xl border border-[#1E3766] bg-[#071124]/80 p-4">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#959BB0]" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t(lang, 'Naam / title likh kar khojein aur 1 click me DELETE karein...', 'Search by name / title and delete in 1 click...')}
+                  className="min-h-[42px] w-full rounded-xl border border-[#1E3766] bg-[#0B1830] pl-9 pr-3 text-xs text-[#F4F1E8] placeholder:text-[#6E7790] focus:border-[#D9A93E] focus:outline-none sm:text-sm"
+                />
+              </div>
+
+              {loadingList ? (
+                <div className="flex items-center justify-center gap-2 py-6 text-xs text-[#C7C4B8]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#E8BE59]" />
+                  <span>Loading...</span>
+                </div>
+              ) : listItems.length === 0 ? (
+                <p className="py-5 text-center text-xs text-[#959BB0]">
+                  {t(lang, 'Is section me abhi koi item nahi mila.', 'No items found in this section yet.')}
+                </p>
+              ) : (
+                <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+                  {listItems.map((row) => {
+                    const confirming = confirmDeleteId === row.id;
+                    return (
+                      <div
+                        key={row.id}
+                        className="flex flex-col gap-2 rounded-xl border border-[#1E3766] bg-[#0B1830] p-3 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-[#F4F1E8] sm:text-sm">
+                            {row.title}
+                          </p>
+                          <p className="truncate text-[11px] text-[#959BB0]">
+                            {`ID #${row.id} · ${row.subtitle || ''}`}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          {itemType === 'pyq_paper' && (row.photo_count || 0) > 0 && (
+                            <button
+                              type="button"
+                              disabled={deletingId === row.id}
+                              onClick={() => void handleClearPaperPhotos(row.id)}
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 text-[11px] font-bold text-amber-200 hover:bg-amber-900/40"
+                            >
+                              <span>{t(lang, 'Sirf Photo Hatao', 'Remove Photos Only')}</span>
+                            </button>
+                          )}
+                          {confirming ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={deletingId === row.id}
+                                onClick={() => void handleDeleteItem(row.id)}
+                                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-rose-600 px-3 text-[11px] font-bold text-white hover:bg-rose-500 disabled:opacity-60"
+                              >
+                                {deletingId === row.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                )}
+                                <span>{t(lang, 'Pakka Delete', 'Confirm Delete')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="min-h-[34px] rounded-lg border border-[#1E3766] bg-[#071124] px-2.5 text-[11px] font-semibold text-[#C7C4B8]"
+                              >
+                                {t(lang, 'Nahi', 'Cancel')}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(row.id)}
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 text-[11px] font-bold text-rose-200 hover:bg-rose-900/50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

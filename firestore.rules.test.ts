@@ -91,7 +91,7 @@ export const DIRTY_DOZEN_PAYLOADS: DirtyDozenCase[] = [
     actor: { uid: 'student_a', email: 'a@example.com', email_verified: true },
     operation: 'create',
     path: '/payments/pay_fake',
-    payload: { studentUid: 'student_a', status: 'verified', amountPaise: 19900 },
+    payload: { studentUid: 'student_a', status: 'verified', amountPaise: 4900 },
     expected: 'PERMISSION_DENIED',
   },
   {

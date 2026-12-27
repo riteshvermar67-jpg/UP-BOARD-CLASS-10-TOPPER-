@@ -58,7 +58,7 @@ export interface SeedMcqItem {
  * IMPORTANT:
  * - All items below are explicitly tagged `content_label: 'practice'` (अभ्यास सामग्री).
  * - Zero fabricated previous-year board papers are ever seeded here.
- * - Official/Verified materials and genuine 10-year board papers are published by MR. RITESH BABU via Admin CMS.
+ * - Official/Verified materials and genuine 10-year board papers are published by MR, RITESH BABU via Admin CMS.
  */
 export const SEED_PRACTICE_MATERIALS: SeedMaterialItem[] = [
   // ===================== 1. HINDI =====================

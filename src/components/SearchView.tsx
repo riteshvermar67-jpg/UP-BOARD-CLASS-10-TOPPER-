@@ -251,7 +251,7 @@ export function SearchView({
                         <Lock className="h-3.5 w-3.5" />{' '}
                         {!user
                           ? t(lang, 'प्रीमियम पढ़ने के लिए लॉगिन / साइनअप करें', 'Login / Sign Up to unlock full content')
-                          : t(lang, 'प्रीमियम सदस्यता (₹199) से पूरा पढ़ें', 'Unlock full content with ₹199 Premium')}
+                          : t(lang, 'प्रीमियम सदस्यता (₹49) से पूरा पढ़ें', 'Unlock full content with ₹49 Premium')}
                       </button>
                     )}
                   </div>
@@ -297,7 +297,7 @@ export function SearchView({
                         <Lock className="h-3.5 w-3.5" />{' '}
                         {!user
                           ? t(lang, 'उत्तर देखने के लिए लॉगिन / साइनअप करें', 'Login / Sign Up to view answer')
-                          : t(lang, 'प्रीमियम सदस्यता (₹199) से उत्तर देखें', 'Unlock answer with ₹199 Premium')}
+                          : t(lang, 'प्रीमियम सदस्यता (₹49) से उत्तर देखें', 'Unlock answer with ₹49 Premium')}
                       </button>
                     ) : (
                       q.correct_option && (

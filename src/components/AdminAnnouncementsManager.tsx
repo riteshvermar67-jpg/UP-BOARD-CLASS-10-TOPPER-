@@ -545,7 +545,7 @@ export function AdminAnnouncementsManager({
               <option value="tests">{t(lang, 'ऑनलाइन टेस्ट सीरीज़', 'Online Test Series')}</option>
               <option value="subject">{t(lang, 'चयनित विषय खोलें', 'Open Specific Subject')}</option>
               <option value="planner">{t(lang, 'स्टडी प्लानर', 'Study Planner')}</option>
-              <option value="subscription">{t(lang, '₹199 सदस्यता पृष्ठ', '₹199 Subscription Page')}</option>
+              <option value="subscription">{t(lang, '₹49 सदस्यता पृष्ठ', '₹49 Subscription Page')}</option>
             </select>
           </label>
         </div>

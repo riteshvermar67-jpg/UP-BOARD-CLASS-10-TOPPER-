@@ -56,32 +56,32 @@ interface Props {
 const OFFICIAL_UPMSP_SYLLABUS_URLS: { subject: SubjectId; url: string; title: string }[] = [
   {
     subject: 'hindi',
-    url: 'https://upmsp.edu.in/Downloads/Syllabus/Class10/901-Hindi-Class-10.pdf',
+    url: 'https://www.upmsp.edu.in/Downloads/Syllabus/Class10/901-Hindi-Class-10.pdf',
     title: 'UPMSP Official Syllabus Class 10 — Hindi (901)',
   },
   {
     subject: 'english',
-    url: 'https://upmsp.edu.in/Downloads/Syllabus/Class10/917-English-Class-10.pdf',
+    url: 'https://www.upmsp.edu.in/Downloads/Syllabus/Class10/917-English-Class-10.pdf',
     title: 'UPMSP Official Syllabus Class 10 — English (917)',
   },
   {
     subject: 'maths',
-    url: 'https://upmsp.edu.in/Downloads/Syllabus/Class10/928-Maths-Class-10.pdf',
+    url: 'https://www.upmsp.edu.in/Downloads/Syllabus/Class10/928-Maths-Class-10.pdf',
     title: 'UPMSP Official Syllabus Class 10 — Mathematics (928)',
   },
   {
     subject: 'science',
-    url: 'https://upmsp.edu.in/Downloads/Syllabus/Class10/931-Science-Class-10.pdf',
+    url: 'https://www.upmsp.edu.in/Downloads/Syllabus/Class10/931-Science-Class-10.pdf',
     title: 'UPMSP Official Syllabus Class 10 — Science (931)',
   },
   {
     subject: 'social_science',
-    url: 'https://upmsp.edu.in/Downloads/Syllabus/Class10/932-Social-Science-Class-10.pdf',
+    url: 'https://www.upmsp.edu.in/Downloads/Syllabus/Class10/932-Social-Science-Class-10.pdf',
     title: 'UPMSP Official Syllabus Class 10 — Social Science (932)',
   },
   {
     subject: 'drawing',
-    url: 'https://upmsp.edu.in/Downloads/Syllabus/Class10/936-Art(drawing)-Class-10.pdf',
+    url: 'https://www.upmsp.edu.in/Downloads/Syllabus/Class10/936-Art(drawing)-Class-10.pdf',
     title: 'UPMSP Official Syllabus Class 10 — Art & Drawing (936)',
   },
 ];
@@ -89,32 +89,32 @@ const OFFICIAL_UPMSP_SYLLABUS_URLS: { subject: SubjectId; url: string; title: st
 const OFFICIAL_UPMSP_MODEL_URLS: { subject: SubjectId; url: string; title: string }[] = [
   {
     subject: 'hindi',
-    url: 'https://upmsp.edu.in/Downloads/ModelPaper/class10/901-Hindi.pdf',
+    url: 'https://www.upmsp.edu.in/Downloads/ModelPaper/class10/901-Hindi.pdf',
     title: 'UPMSP Official Model Paper Class 10 — Hindi (901)',
   },
   {
     subject: 'english',
-    url: 'https://upmsp.edu.in/Downloads/ModelPaper/class10/917-English.pdf',
+    url: 'https://www.upmsp.edu.in/Downloads/ModelPaper/class10/917-English.pdf',
     title: 'UPMSP Official Model Paper Class 10 — English (917)',
   },
   {
     subject: 'maths',
-    url: 'https://upmsp.edu.in/Downloads/ModelPaper/class10/928-Math.pdf',
+    url: 'https://www.upmsp.edu.in/Downloads/ModelPaper/class10/928-Math.pdf',
     title: 'UPMSP Official Model Paper Class 10 — Mathematics (928)',
   },
   {
     subject: 'science',
-    url: 'https://upmsp.edu.in/Downloads/ModelPaper/class10/931-Science.pdf',
+    url: 'https://www.upmsp.edu.in/Downloads/ModelPaper/class10/931-Science.pdf',
     title: 'UPMSP Official Model Paper Class 10 — Science (931)',
   },
   {
     subject: 'social_science',
-    url: 'https://upmsp.edu.in/Downloads/ModelPaper/class10/932-Social-Science.pdf',
+    url: 'https://www.upmsp.edu.in/Downloads/ModelPaper/class10/932-Social-Science.pdf',
     title: 'UPMSP Official Model Paper Class 10 — Social Science (932)',
   },
   {
     subject: 'drawing',
-    url: 'https://upmsp.edu.in/Downloads/ModelPaper/class10/936-Drawing.pdf',
+    url: 'https://www.upmsp.edu.in/Downloads/ModelPaper/class10/936-Drawing.pdf',
     title: 'UPMSP Official Model Paper Class 10 — Art & Drawing (936)',
   },
 ];
@@ -409,7 +409,7 @@ export function AdminUrlPdfImporter({
             disabled={importing}
             className="h-4 w-4 accent-[#D9A93E]"
           />
-          <span>{t(lang, '₹199 प्रीमियम चिह्नित करें', 'Mark Premium ₹199')}</span>
+          <span>{t(lang, '₹49 प्रीमियम चिह्नित करें', 'Mark Premium ₹49')}</span>
         </label>
       </div>
 
@@ -476,7 +476,7 @@ export function AdminUrlPdfImporter({
             <ExternalLink className="h-3 w-3" />
           </a>
           <a
-            href="https://upmsp.edu.in/Board_Syllabus.aspx"
+            href="https://www.upmsp.edu.in/Board_Syllabus.aspx"
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 font-semibold text-[#E8BE59] hover:underline"
@@ -498,7 +498,7 @@ export function AdminUrlPdfImporter({
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             disabled={importing}
-            placeholder={`https://upmsp.edu.in/Downloads/Syllabus/Class10/928-Maths-Class-10.pdf\nhttps://example.org/class10_science_ch1.pdf`}
+            placeholder={`https://www.upmsp.edu.in/Downloads/Syllabus/Class10/928-Maths-Class-10.pdf\nhttps://example.org/class10_science_ch1.pdf`}
             className="w-full rounded-xl border border-[#1E3766] bg-[#071124] p-3 text-xs text-[#F4F1E8] placeholder:text-[#6E7790] focus:border-[#D9A93E] focus:outline-none"
           />
         </label>

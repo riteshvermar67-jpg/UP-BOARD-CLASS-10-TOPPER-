@@ -1,14 +1,175 @@
 import { useState } from 'react';
 import type { SubjectMeta } from '../types.ts';
-import literatureImg from '../assets/images/subject_literature_visual_1797070857413.jpg';
-import mathsImg from '../assets/images/subject_maths_visual_1797070859856.jpg';
-import scienceImg from '../assets/images/subject_science_visual_1797070857335.jpg';
+import type { Class12SubjectId, Class12SubjectMeta } from '../data/class12/types.ts';
+import coverHindiImg from '../assets/images/cover_hindi_saffron_1798388041498.jpg';
+import coverEnglishImg from '../assets/images/cover_english_blue_1798388044788.jpg';
+import coverMathsImg from '../assets/images/cover_maths_green_1798388043343.jpg';
+import coverScienceImg from '../assets/images/cover_science_purple_1798388043744.jpg';
+import coverSocialImg from '../assets/images/cover_social_brown_1798388042303.jpg';
+import coverArtImg from '../assets/images/cover_art_pink_1798388044205.jpg';
+import coverChemistryImg from '../assets/images/cover_chemistry_teal_1798388067868.jpg';
+import coverPhysicsImg from '../assets/images/cover_physics_indigo_1798388067950.jpg';
+import coverBiologyImg from '../assets/images/cover_biology_emerald_1798388068165.jpg';
 
-const BUNDLED_SUBJECT_IMAGES: Partial<Record<SubjectMeta['id'], string>> = {
-  hindi: literatureImg,
-  maths: mathsImg,
-  science: scienceImg,
+interface CoverSpec {
+  image: string;
+  title: string;
+  overlayGradient: string;
+  accentBar: string;
+  subtitleColor: string;
+  fallbackBg: string;
+}
+
+const CLASS10_COVERS: Record<SubjectMeta['id'], CoverSpec> = {
+  hindi: {
+    image: coverHindiImg,
+    title: 'हिन्दी',
+    overlayGradient: 'from-[#4a1c02]/92 via-[#7a3106]/55 to-transparent',
+    accentBar: 'bg-orange-400',
+    subtitleColor: 'text-orange-100/95',
+    fallbackBg: 'from-[#9a3d0a] to-[#3b1502]',
+  },
+  english: {
+    image: coverEnglishImg,
+    title: 'English',
+    overlayGradient: 'from-[#071c4a]/92 via-[#0f347e]/55 to-transparent',
+    accentBar: 'bg-sky-400',
+    subtitleColor: 'text-sky-100/95',
+    fallbackBg: 'from-[#14439e] to-[#06163a]',
+  },
+  maths: {
+    image: coverMathsImg,
+    title: 'गणित',
+    overlayGradient: 'from-[#052e1d]/92 via-[#0a5233]/55 to-transparent',
+    accentBar: 'bg-emerald-400',
+    subtitleColor: 'text-emerald-100/95',
+    fallbackBg: 'from-[#0d6b42] to-[#042114]',
+  },
+  science: {
+    image: coverScienceImg,
+    title: 'विज्ञान',
+    overlayGradient: 'from-[#230b42]/92 via-[#43187a]/55 to-transparent',
+    accentBar: 'bg-purple-300',
+    subtitleColor: 'text-purple-100/95',
+    fallbackBg: 'from-[#562099] to-[#1a0732]',
+  },
+  social_science: {
+    image: coverSocialImg,
+    title: 'सामाजिक विज्ञान',
+    overlayGradient: 'from-[#2e170a]/92 via-[#582e14]/55 to-transparent',
+    accentBar: 'bg-amber-400',
+    subtitleColor: 'text-amber-100/95',
+    fallbackBg: 'from-[#6e3a19] to-[#231006]',
+  },
+  drawing: {
+    image: coverArtImg,
+    title: 'कला',
+    overlayGradient: 'from-[#4a0c2d]/92 via-[#831850]/55 to-transparent',
+    accentBar: 'bg-pink-300',
+    subtitleColor: 'text-pink-100/95',
+    fallbackBg: 'from-[#9e1d60] to-[#34071f]',
+  },
 };
+
+const CLASS12_COVERS: Record<Class12SubjectId, CoverSpec> = {
+  hindi: {
+    image: coverHindiImg,
+    title: 'हिन्दी',
+    overlayGradient: 'from-[#4a1c02]/92 via-[#7a3106]/55 to-transparent',
+    accentBar: 'bg-orange-400',
+    subtitleColor: 'text-orange-100/95',
+    fallbackBg: 'from-[#9a3d0a] to-[#3b1502]',
+  },
+  english: {
+    image: coverEnglishImg,
+    title: 'English',
+    overlayGradient: 'from-[#071c4a]/92 via-[#0f347e]/55 to-transparent',
+    accentBar: 'bg-sky-400',
+    subtitleColor: 'text-sky-100/95',
+    fallbackBg: 'from-[#14439e] to-[#06163a]',
+  },
+  maths: {
+    image: coverMathsImg,
+    title: 'गणित',
+    overlayGradient: 'from-[#052e1d]/92 via-[#0a5233]/55 to-transparent',
+    accentBar: 'bg-emerald-400',
+    subtitleColor: 'text-emerald-100/95',
+    fallbackBg: 'from-[#0d6b42] to-[#042114]',
+  },
+  physics: {
+    image: coverPhysicsImg,
+    title: 'भौतिक विज्ञान',
+    overlayGradient: 'from-[#1a0b3b]/92 via-[#321770]/55 to-transparent',
+    accentBar: 'bg-violet-300',
+    subtitleColor: 'text-violet-100/95',
+    fallbackBg: 'from-[#3e1e8a] to-[#13072c]',
+  },
+  chemistry: {
+    image: coverChemistryImg,
+    title: 'रसायन विज्ञान',
+    overlayGradient: 'from-[#052b36]/92 via-[#0b5063]/55 to-transparent',
+    accentBar: 'bg-cyan-300',
+    subtitleColor: 'text-cyan-100/95',
+    fallbackBg: 'from-[#0e647c] to-[#041f27]',
+  },
+  biology: {
+    image: coverBiologyImg,
+    title: 'जीव विज्ञान',
+    overlayGradient: 'from-[#052f1f]/92 via-[#0d573a]/55 to-transparent',
+    accentBar: 'bg-emerald-300',
+    subtitleColor: 'text-emerald-100/95',
+    fallbackBg: 'from-[#12704b] to-[#042216]',
+  },
+};
+
+function SubjectCoverFrame({
+  cover,
+  subtitle,
+  alt,
+  className,
+}: {
+  cover: CoverSpec;
+  subtitle: string;
+  alt: string;
+  className: string;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  return (
+    <div
+      className={`relative overflow-hidden bg-gradient-to-br ${cover.fallbackBg} ${className}`}
+    >
+      {!imgFailed && (
+        <img
+          src={cover.image}
+          alt={alt}
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.03]"
+        />
+      )}
+
+      {/* Smooth directional color-matched overlay so title is razor-sharp */}
+      <div
+        className={`pointer-events-none absolute inset-0 bg-gradient-to-r ${cover.overlayGradient}`}
+      />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-black/10" />
+
+      {/* Clean, Exact-Spelling Subject Title + Subtitle */}
+      <div className="absolute inset-0 flex flex-col justify-center px-5 py-4 sm:px-6">
+        <span className={`mb-2 h-1 w-9 rounded-full ${cover.accentBar}`} />
+        <p className="max-w-[78%] text-2xl font-extrabold leading-tight tracking-normal text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)] sm:text-[26px]">
+          {cover.title}
+        </p>
+        <p
+          className={`mt-1 text-xs font-semibold tracking-wide drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)] ${cover.subtitleColor}`}
+        >
+          {subtitle}
+        </p>
+      </div>
+    </div>
+  );
+}
 
 interface Props {
   subject: SubjectMeta;
@@ -16,80 +177,31 @@ interface Props {
 }
 
 export function SubjectArtwork({ subject, className = 'h-40 w-full' }: Props) {
-  const [imgFailed, setImgFailed] = useState(false);
-  const resolvedSrc = BUNDLED_SUBJECT_IMAGES[subject.id] || subject.image_url;
-
-  if (resolvedSrc && !imgFailed) {
-    return (
-      <div className={`relative overflow-hidden bg-[#0B1830] ${className}`}>
-        <img
-          src={resolvedSrc}
-          alt={subject.name_en}
-          referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-        />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B1830] via-[#0B1830]/35 to-transparent" />
-      </div>
-    );
-  }
-
+  const cover = CLASS10_COVERS[subject.id] || CLASS10_COVERS.hindi;
   return (
-    <div
-      className={`relative flex items-center justify-center overflow-hidden bg-gradient-to-br from-[#0F2142] via-[#0A162D] to-[#071124] ${className}`}
-      aria-hidden="true"
-    >
-      {subject.svg_theme === 'english' && (
-        <svg viewBox="0 0 320 200" className="h-full w-full opacity-90">
-          <defs>
-            <linearGradient id="goldLineEng" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#F6DC8C" stopOpacity="0.85" />
-              <stop offset="100%" stopColor="#B88725" stopOpacity="0.25" />
-            </linearGradient>
-          </defs>
-          <rect x="28" y="24" width="264" height="152" rx="8" fill="none" stroke="url(#goldLineEng)" strokeWidth="1" />
-          <path d="M160 44 C132 44 102 52 84 64 L84 148 C104 136 132 130 160 132 C188 130 216 136 236 148 L236 64 C218 52 188 44 160 44 Z" fill="none" stroke="#E8BE59" strokeWidth="1.5" />
-          <line x1="160" y1="44" x2="160" y2="132" stroke="#E8BE59" strokeWidth="1.2" />
-          <line x1="100" y1="78" x2="144" y2="74" stroke="#F6DC8C" strokeOpacity="0.55" strokeWidth="1.2" />
-          <line x1="100" y1="94" x2="144" y2="90" stroke="#F6DC8C" strokeOpacity="0.4" strokeWidth="1.2" />
-          <line x1="100" y1="110" x2="138" y2="107" stroke="#F6DC8C" strokeOpacity="0.3" strokeWidth="1.2" />
-          <line x1="176" y1="74" x2="220" y2="78" stroke="#F6DC8C" strokeOpacity="0.55" strokeWidth="1.2" />
-          <line x1="176" y1="90" x2="220" y2="94" stroke="#F6DC8C" strokeOpacity="0.4" strokeWidth="1.2" />
-          <circle cx="248" cy="48" r="14" fill="none" stroke="#D9A93E" strokeOpacity="0.4" strokeWidth="1" />
-        </svg>
-      )}
+    <SubjectCoverFrame
+      cover={cover}
+      subtitle="UP Board Class 10"
+      alt={`${cover.title} — UP Board Class 10`}
+      className={className}
+    />
+  );
+}
 
-      {subject.svg_theme === 'social' && (
-        <svg viewBox="0 0 320 200" className="h-full w-full opacity-90">
-          <circle cx="160" cy="100" r="64" fill="none" stroke="#E8BE59" strokeWidth="1.4" strokeOpacity="0.8" />
-          <ellipse cx="160" cy="100" rx="34" ry="64" fill="none" stroke="#D9A93E" strokeWidth="1" strokeOpacity="0.55" />
-          <ellipse cx="160" cy="100" rx="64" ry="22" fill="none" stroke="#D9A93E" strokeWidth="1" strokeOpacity="0.55" />
-          <line x1="96" y1="100" x2="224" y2="100" stroke="#F6DC8C" strokeWidth="1" strokeOpacity="0.45" />
-          <line x1="160" y1="36" x2="160" y2="164" stroke="#F6DC8C" strokeWidth="1" strokeOpacity="0.45" />
-          <path d="M56 154 L104 154 M216 46 L264 46" stroke="#E8BE59" strokeWidth="1" strokeOpacity="0.35" />
-          <circle cx="160" cy="100" r="82" fill="none" stroke="#D9A93E" strokeDasharray="3 6" strokeWidth="1" strokeOpacity="0.35" />
-        </svg>
-      )}
-
-      {subject.svg_theme === 'drawing' && (
-        <svg viewBox="0 0 320 200" className="h-full w-full opacity-90">
-          <circle cx="160" cy="100" r="56" fill="none" stroke="#E8BE59" strokeWidth="1.4" strokeOpacity="0.8" />
-          <polygon points="160,44 208,128 112,128" fill="none" stroke="#F6DC8C" strokeWidth="1.2" strokeOpacity="0.7" />
-          <polygon points="160,156 208,72 112,72" fill="none" stroke="#D9A93E" strokeWidth="1" strokeOpacity="0.45" />
-          <circle cx="160" cy="100" r="18" fill="none" stroke="#F6DC8C" strokeWidth="1.2" strokeOpacity="0.85" />
-          <path d="M64 100 Q112 52 160 100 T256 100" fill="none" stroke="#D9A93E" strokeWidth="1" strokeOpacity="0.4" />
-        </svg>
-      )}
-
-      {(subject.svg_theme === 'literature' || subject.svg_theme === 'maths' || subject.svg_theme === 'science') && (
-        <svg viewBox="0 0 320 200" className="h-full w-full opacity-85">
-          <rect x="44" y="34" width="232" height="132" rx="10" fill="none" stroke="#D9A93E" strokeOpacity="0.45" strokeWidth="1.2" />
-          <circle cx="160" cy="100" r="44" fill="none" stroke="#E8BE59" strokeOpacity="0.7" strokeWidth="1.4" />
-          <line x1="90" y1="100" x2="230" y2="100" stroke="#F6DC8C" strokeOpacity="0.35" strokeWidth="1" />
-        </svg>
-      )}
-
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B1830] via-transparent to-transparent" />
-    </div>
+export function Class12SubjectCover({
+  subject,
+  className = 'h-40 w-full',
+}: {
+  subject: Class12SubjectMeta;
+  className?: string;
+}) {
+  const cover = CLASS12_COVERS[subject.id] || CLASS12_COVERS.hindi;
+  return (
+    <SubjectCoverFrame
+      cover={cover}
+      subtitle="UP Board Class 12"
+      alt={`${cover.title} — UP Board Class 12`}
+      className={className}
+    />
   );
 }

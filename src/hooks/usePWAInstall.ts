@@ -2,56 +2,592 @@ import { useCallback, useEffect, useState } from 'react';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform?: string }>;
+}
+
+interface RelatedApp {
+  id?: string;
+  platform?: string;
+  url?: string;
+}
+
+export type InstallPromptResult = 'accepted' | 'dismissed' | 'unavailable';
+export type InAppBrowserName =
+  | 'Instagram'
+  | 'Facebook'
+  | 'WhatsApp'
+  | 'Telegram'
+  | 'Snapchat'
+  | 'WebView'
+  | null;
+
+interface PWAInstallState {
+  isInstallable: boolean;
+  /** True ONLY when the browser truly confirms the PWA is installed (standalone mode, appinstalled event, or strict getInstalledRelatedApps match) and NOT inside an in-app browser. */
+  isInstalled: boolean;
+  /** True when currently running inside the installed standalone app window (never true inside in-app browsers). */
+  isStandalone: boolean;
+  isIOS: boolean;
+  isAndroid: boolean;
+  isInAppBrowser: boolean;
+  inAppName: InAppBrowserName;
+  isGuideOpen: boolean;
+  toastMessage: string | null;
+}
+
+let deferredPrompt: BeforeInstallPromptEvent | null = null;
+let toastTimer: number | null = null;
+let chromeFallbackTimer: number | null = null;
+let listenersInitialized = false;
+let sessionAppInstalled = false;
+let relatedAppConfirmed = false;
+let relatedAppCheckInFlight = false;
+
+let sharedState: PWAInstallState = {
+  isInstallable: false,
+  isInstalled: false,
+  isStandalone: false,
+  isIOS: false,
+  isAndroid: false,
+  isInAppBrowser: false,
+  inAppName: null,
+  isGuideOpen: false,
+  toastMessage: null,
+};
+
+const subscribers = new Set<(next: PWAInstallState) => void>();
+
+function notifySubscribers() {
+  for (const cb of subscribers) {
+    cb(sharedState);
+  }
+}
+
+export function detectInAppBrowserFromUA(ua: string): InAppBrowserName {
+  const uaLower = (ua || '').toLowerCase();
+  if (/instagram/.test(uaLower)) {
+    return 'Instagram';
+  }
+  if (/whatsapp|\bw4b\b/.test(uaLower)) {
+    return 'WhatsApp';
+  }
+  if (/fban|fbav|fb_iab|fb4a|fbios|fbsv|messenger/.test(uaLower)) {
+    return 'Facebook';
+  }
+  if (/telegram/.test(uaLower)) {
+    return 'Telegram';
+  }
+  if (/snapchat/.test(uaLower)) {
+    return 'Snapchat';
+  }
+  // Generic Android / social WebView (e.g., "; wv)" or Version/x.x Chrome/...)
+  if (/;\s*wv\)/.test(uaLower) || (/android/.test(uaLower) && /version\/\d+\.\d+/.test(uaLower) && /chrome\//.test(uaLower))) {
+    return 'WebView';
+  }
+  return null;
+}
+
+export function computeInstallFlags(params: {
+  isInAppBrowser: boolean;
+  rawStandalone: boolean;
+  sessionAppInstalled: boolean;
+  relatedAppConfirmed: boolean;
+  hasDeferredPrompt: boolean;
+}): {
+  isStandalone: boolean;
+  isInstalled: boolean;
+  isInstallable: boolean;
+} {
+  // Inside Instagram / Facebook / WhatsApp / WebView, NEVER report Installed or Standalone.
+  if (params.isInAppBrowser) {
+    return {
+      isStandalone: false,
+      isInstalled: false,
+      isInstallable: false,
+    };
+  }
+
+  // If the browser is currently offering beforeinstallprompt, it is definitively NOT installed.
+  if (params.hasDeferredPrompt) {
+    return {
+      isStandalone: false,
+      isInstalled: false,
+      isInstallable: true,
+    };
+  }
+
+  const isStandalone = Boolean(params.rawStandalone);
+  const isInstalled = isStandalone || Boolean(params.sessionAppInstalled) || Boolean(params.relatedAppConfirmed);
+
+  return {
+    isStandalone,
+    isInstalled,
+    isInstallable: false,
+  };
+}
+
+function detectEnvironment() {
+  if (typeof window === 'undefined') {
+    return {
+      isIOS: false,
+      isAndroid: false,
+      isInAppBrowser: false,
+      inAppName: null as InAppBrowserName,
+    };
+  }
+  const ua = window.navigator.userAgent || '';
+  const uaLower = ua.toLowerCase();
+  const isIOS =
+    /iphone|ipad|ipod/.test(uaLower) &&
+    !(window as unknown as { MSStream?: unknown }).MSStream;
+  const isAndroid = /android/.test(uaLower);
+  const inAppName = detectInAppBrowserFromUA(ua);
+
+  return {
+    isIOS,
+    isAndroid,
+    isInAppBrowser: inAppName !== null,
+    inAppName,
+  };
+}
+
+function detectRawStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isTopLevelWindow(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self === window.top;
+  } catch {
+    return false;
+  }
+}
+
+function detectStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (detectEnvironment().isInAppBrowser) return false;
+  return detectRawStandalone();
+}
+
+function matchesThisWebApp(app: RelatedApp, origin: string): boolean {
+  if (!app || !origin) return false;
+  const platform = String(app.platform || '').toLowerCase();
+  const url = String(app.url || '');
+  const id = String(app.id || '');
+
+  // Only accept an explicit webapp match belonging to this exact origin.
+  if (platform && platform !== 'webapp') return false;
+
+  const expectedPrefix = `${origin}/`;
+  if (id === expectedPrefix || id === origin) return true;
+  if (url.startsWith(expectedPrefix) && /manifest\.(json|webmanifest)(?:\?|$)/i.test(url)) {
+    return true;
+  }
+  return false;
+}
+
+function syncInstalledFlags() {
+  const env = detectEnvironment();
+  const rawStandalone = detectRawStandalone();
+  const flags = computeInstallFlags({
+    isInAppBrowser: env.isInAppBrowser,
+    rawStandalone,
+    sessionAppInstalled: env.isInAppBrowser ? false : sessionAppInstalled,
+    relatedAppConfirmed: env.isInAppBrowser ? false : relatedAppConfirmed,
+    hasDeferredPrompt: Boolean(deferredPrompt),
+  });
+
+  sharedState = {
+    ...sharedState,
+    isIOS: env.isIOS,
+    isAndroid: env.isAndroid,
+    isInAppBrowser: env.isInAppBrowser,
+    inAppName: env.inAppName,
+    isStandalone: flags.isStandalone,
+    isInstalled: flags.isInstalled,
+    isInstallable: flags.isInstallable,
+  };
+}
+
+function checkRelatedInstalledApps() {
+  if (typeof window === 'undefined' || relatedAppCheckInFlight) return;
+
+  const env = detectEnvironment();
+  const standalone = detectRawStandalone();
+
+  // Never trust or query related apps inside in-app browsers or embedded iframes.
+  if (env.isInAppBrowser || standalone || !isTopLevelWindow()) {
+    if (env.isInAppBrowser && relatedAppConfirmed) {
+      relatedAppConfirmed = false;
+      syncInstalledFlags();
+      notifySubscribers();
+    }
+    return;
+  }
+
+  const navWithRelated = window.navigator as Navigator & {
+    getInstalledRelatedApps?: () => Promise<RelatedApp[]>;
+  };
+  if (typeof navWithRelated.getInstalledRelatedApps !== 'function') return;
+
+  const origin = window.location.origin;
+  relatedAppCheckInFlight = true;
+  void navWithRelated
+    .getInstalledRelatedApps()
+    .then((apps) => {
+      const matched =
+        !deferredPrompt &&
+        Array.isArray(apps) &&
+        apps.some((app) => matchesThisWebApp(app, origin));
+
+      if (matched !== relatedAppConfirmed) {
+        relatedAppConfirmed = matched;
+        syncInstalledFlags();
+        notifySubscribers();
+      }
+    })
+    .catch(() => {
+      // Ignore unsupported / blocked errors; never guess installed state.
+    })
+    .finally(() => {
+      relatedAppCheckInFlight = false;
+    });
+}
+
+function recheckInstallStatus() {
+  const prev = sharedState;
+  syncInstalledFlags();
+  if (
+    prev.isInstalled !== sharedState.isInstalled ||
+    prev.isStandalone !== sharedState.isStandalone ||
+    prev.isInstallable !== sharedState.isInstallable ||
+    prev.isInAppBrowser !== sharedState.isInAppBrowser ||
+    prev.inAppName !== sharedState.inAppName
+  ) {
+    notifySubscribers();
+  }
+  checkRelatedInstalledApps();
+}
+
+export function showPWAToast(message: string, durationMs = 4500) {
+  if (typeof window === 'undefined') return;
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  sharedState = {
+    ...sharedState,
+    toastMessage: message,
+  };
+  notifySubscribers();
+
+  toastTimer = window.setTimeout(() => {
+    sharedState = {
+      ...sharedState,
+      toastMessage: null,
+    };
+    toastTimer = null;
+    notifySubscribers();
+  }, durationMs);
+}
+
+export function dismissPWAToast() {
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (sharedState.toastMessage !== null) {
+    sharedState = {
+      ...sharedState,
+      toastMessage: null,
+    };
+    notifySubscribers();
+  }
+}
+
+export function openInstallGuide() {
+  if (!sharedState.isGuideOpen) {
+    sharedState = { ...sharedState, isGuideOpen: true };
+    notifySubscribers();
+  }
+}
+
+export function closeInstallGuide() {
+  if (sharedState.isGuideOpen) {
+    sharedState = { ...sharedState, isGuideOpen: false };
+    notifySubscribers();
+  }
+}
+
+function clearChromeFallbackTimer() {
+  if (chromeFallbackTimer !== null) {
+    window.clearTimeout(chromeFallbackTimer);
+    chromeFallbackTimer = null;
+  }
+}
+
+export function openInChrome() {
+  if (typeof window === 'undefined') return;
+  const currentHref = window.location.href;
+  const env = detectEnvironment();
+
+  clearChromeFallbackTimer();
+
+  try {
+    const parsed = new URL(currentHref);
+    const scheme = parsed.protocol === 'http:' ? 'http' : parsed.protocol === 'https:' ? 'https' : '';
+    if (!scheme) {
+      openInstallGuide();
+      showPWAToast('Upar 3 dots dabao aur "Open in Chrome" chuno', 5000);
+      return;
+    }
+
+    if (env.isAndroid) {
+      const fallback = encodeURIComponent(parsed.toString());
+      const intentUrl = `intent://${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${fallback};end`;
+      window.location.href = intentUrl;
+
+      // If the in-app WebView blocked the intent and stayed on screen, show clear instructions.
+      chromeFallbackTimer = window.setTimeout(() => {
+        chromeFallbackTimer = null;
+        if (document.visibilityState === 'visible') {
+          openInstallGuide();
+          showPWAToast('Upar 3 dots dabao aur "Open in Chrome" chuno ya Link Copy karo', 5500);
+        }
+      }, 950);
+      return;
+    }
+
+    if (env.isIOS) {
+      const chromeScheme = scheme === 'https' ? 'googlechromes://' : 'googlechrome://';
+      window.location.href = `${chromeScheme}${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}`;
+      chromeFallbackTimer = window.setTimeout(() => {
+        chromeFallbackTimer = null;
+        if (document.visibilityState === 'visible') {
+          openInstallGuide();
+          showPWAToast('Agar Chrome na khule to upar 3 dots se "Open in Browser / Safari" dabao', 5500);
+        }
+      }, 950);
+      return;
+    }
+
+    openInstallGuide();
+    showPWAToast('Is link ko copy karke Chrome browser me kholo', 4500);
+  } catch {
+    openInstallGuide();
+    showPWAToast('Upar 3 dots dabao aur "Open in Chrome" chuno', 5000);
+  }
+}
+
+export async function copyCurrentAppLink(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const link = window.location.href;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(link);
+      showPWAToast('Link copy ho gaya! Ab Chrome me paste karke kholo');
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+
+  try {
+    const input = document.createElement('textarea');
+    input.value = link;
+    input.setAttribute('readonly', '');
+    input.style.position = 'fixed';
+    input.style.opacity = '0';
+    document.body.appendChild(input);
+    input.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(input);
+    if (ok) {
+      showPWAToast('Link copy ho gaya! Ab Chrome me paste karke kholo');
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  showPWAToast('Upar 3 dots dabao aur "Copy link" karke Chrome me kholo');
+  return false;
+}
+
+export function openInstalledApp() {
+  if (typeof window === 'undefined') return;
+  if (detectStandalone()) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showPWAToast('App pehle se khula hua hai');
+    return;
+  }
+  showPWAToast('Home Screen par "Topper Batch" icon se bhi app khol sakte ho', 4500);
+  window.location.href = '/';
+}
+
+function initPWAInstallListeners() {
+  if (listenersInitialized || typeof window === 'undefined') return;
+  listenersInitialized = true;
+
+  syncInstalledFlags();
+
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    const env = detectEnvironment();
+    if (env.isInAppBrowser) {
+      // Never treat in-app browser WebView as natively installable
+      return;
+    }
+    e.preventDefault();
+    deferredPrompt = e as BeforeInstallPromptEvent;
+    // The browser explicitly offered to install, so it is definitely NOT installed right now.
+    relatedAppConfirmed = false;
+    sessionAppInstalled = false;
+    syncInstalledFlags();
+    notifySubscribers();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    const env = detectEnvironment();
+    if (env.isInAppBrowser) return;
+    deferredPrompt = null;
+    sessionAppInstalled = true;
+    syncInstalledFlags();
+    sharedState = { ...sharedState, isGuideOpen: false };
+    notifySubscribers();
+    showPWAToast('App Install Ho Gaya! Ab "App Kholo" dabao ya Home Screen dekho');
+  });
+
+  try {
+    const mediaQuery = window.matchMedia('(display-mode: standalone)');
+    const onDisplayModeChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        deferredPrompt = null;
+      } else {
+        sessionAppInstalled = false;
+      }
+      recheckInstallStatus();
+    };
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', onDisplayModeChange);
+    }
+  } catch {
+    // ignore unsupported matchMedia
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      clearChromeFallbackTimer();
+    } else if (document.visibilityState === 'visible') {
+      recheckInstallStatus();
+    }
+  });
+
+  window.addEventListener('pagehide', () => {
+    clearChromeFallbackTimer();
+  });
+
+  window.addEventListener('pageshow', () => {
+    recheckInstallStatus();
+  });
+
+  window.addEventListener('focus', () => {
+    recheckInstallStatus();
+  });
+
+  // Strict initial check — never guesses based on localStorage or missing beforeinstallprompt.
+  checkRelatedInstalledApps();
+}
+
+// Capture beforeinstallprompt immediately before any React view mounts
+if (typeof window !== 'undefined') {
+  initPWAInstallListeners();
 }
 
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstallable, setIsInstallable] = useState(false);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
+  const [state, setState] = useState<PWAInstallState>(() => {
+    initPWAInstallListeners();
+    return sharedState;
+  });
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    const standalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
-    setIsInstalled(standalone);
-
-    const ua = window.navigator.userAgent.toLowerCase();
-    const ios = /iphone|ipad|ipod/.test(ua) && !(window as unknown as { MSStream?: unknown }).MSStream;
-    setIsIOS(ios);
-
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-      setIsInstallable(true);
-    };
-
-    const handleAppInstalled = () => {
-      setIsInstalled(true);
-      setIsInstallable(false);
-      setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
-
+    initPWAInstallListeners();
+    subscribers.add(setState);
+    recheckInstallStatus();
+    setState(sharedState);
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
+      subscribers.delete(setState);
     };
   }, []);
 
-  const promptInstall = useCallback(async (): Promise<boolean> => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    setDeferredPrompt(null);
-    setIsInstallable(false);
-    return outcome === 'accepted';
-  }, [deferredPrompt]);
+  const promptInstall = useCallback(async (): Promise<InstallPromptResult> => {
+    const env = detectEnvironment();
 
-  return { isInstallable, isInstalled, isIOS, promptInstall };
+    // Inside Instagram / Facebook / WhatsApp / WebView: ALWAYS guide to Chrome first.
+    if (env.isInAppBrowser) {
+      openInstallGuide();
+      return 'unavailable';
+    }
+
+    if (detectStandalone()) {
+      deferredPrompt = null;
+      syncInstalledFlags();
+      notifySubscribers();
+      showPWAToast('App khula hua hai');
+      return 'accepted';
+    }
+
+    if (!deferredPrompt) {
+      // Never claim "App Pehle Se Install Hai" — guide the user to real Chrome install!
+      openInstallGuide();
+      return 'unavailable';
+    }
+
+    const promptEvent = deferredPrompt;
+    deferredPrompt = null;
+    syncInstalledFlags();
+    notifySubscribers();
+
+    try {
+      await promptEvent.prompt();
+      const { outcome } = await promptEvent.userChoice;
+      if (outcome === 'accepted') {
+        // Do NOT mark sessionAppInstalled = true here!
+        // Only the genuine browser 'appinstalled' event confirms installation finished.
+        showPWAToast('Install shuru ho gaya — poora hone par Home Screen par icon aa jayega', 4500);
+        return 'accepted';
+      }
+      return 'dismissed';
+    } catch {
+      openInstallGuide();
+      return 'unavailable';
+    }
+  }, []);
+
+  return {
+    isInstallable: state.isInstallable,
+    isInstalled: state.isInstalled,
+    isStandalone: state.isStandalone,
+    isIOS: state.isIOS,
+    isAndroid: state.isAndroid,
+    isInAppBrowser: state.isInAppBrowser,
+    inAppName: state.inAppName,
+    isGuideOpen: state.isGuideOpen,
+    toastMessage: state.toastMessage,
+    promptInstall,
+    openInChrome,
+    copyLink: copyCurrentAppLink,
+    openInstalledApp,
+    openGuide: openInstallGuide,
+    closeGuide: closeInstallGuide,
+    showToast: showPWAToast,
+    dismissToast: dismissPWAToast,
+  };
 }

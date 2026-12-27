@@ -1881,7 +1881,7 @@
   "firestore": {
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Trusted admin accounts (owner M. RITESH BABU)."
+      "description": "Trusted admin accounts (owner MR, RITESH BABU)."
     },
     "/students/{uid}": {
       "schema": { "$ref": "#/entities/StudentProfile" },
@@ -1913,7 +1913,7 @@
     },
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/PaymentRecord" },
-      "description": "Verified ₹199 Razorpay UPI payment records."
+      "description": "Verified ₹49 Razorpay UPI payment records."
     },
     "/pyqQuestions/{pyqId}": {
       "schema": { "$ref": "#/entities/PyqQuestion" },
@@ -1985,7 +1985,7 @@
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/PaymentSettings" },
-      "description": "Admin-managed payment configuration document (/settings/payment) storing UPI ID, PhonePe number, QR URL, and ₹199 course price."
+      "description": "Admin-managed payment configuration document (/settings/payment) storing UPI ID, PhonePe number, QR URL, and ₹49 course price."
     },
     "/manualPayments/{submissionId}": {
       "schema": { "$ref": "#/entities/ManualUpiPayment" },

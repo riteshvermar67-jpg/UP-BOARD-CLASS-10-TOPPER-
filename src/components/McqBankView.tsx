@@ -23,6 +23,7 @@ import { apiRequest, t } from '../lib/api.ts';
 interface Props {
   lang: Language;
   subjects?: SubjectMeta[];
+  totalChapters?: number | null;
   user: UserProfile | null;
   onLaunchChapterTest: (subjectId: SubjectId, chapterId: number | null) => void;
   onOpenSubscription: () => void;
@@ -32,6 +33,7 @@ interface Props {
 export function McqBankView({
   lang,
   subjects = SUBJECTS,
+  totalChapters = null,
   user,
   onLaunchChapterTest,
   onOpenSubscription,
@@ -108,8 +110,8 @@ export function McqBankView({
           <p className="mt-2 max-w-3xl text-sm text-[#C7C4B8]">
             {t(
               lang,
-              'सभी 6 विषयों के सभी 121 अध्यायों से चार विकल्पों वाले MCQ प्रश्न, तुरंत सही उत्तर व सरल व्याख्या सहित।',
-              'Four-option MCQs covering all 121 chapters across all 6 subjects with instant answer verification and bilingual explanations.'
+              `सभी 6 विषयों के ${totalChapters ? `सभी ${totalChapters} अध्यायों` : 'सभी अध्यायों'} से चार विकल्पों वाले MCQ प्रश्न, तुरंत सही उत्तर व सरल व्याख्या सहित।`,
+              `Four-option MCQs covering ${totalChapters ? `all ${totalChapters} chapters` : 'all chapters'} across all 6 subjects with instant answer verification and bilingual explanations.`
             )}
           </p>
         </div>
@@ -265,7 +267,7 @@ export function McqBankView({
                       <span>
                         {!user
                           ? t(lang, 'लॉगिन / साइनअप करें', 'Login / Sign Up')
-                          : t(lang, '₹199 प्रीमियम से अनलॉक करें', 'Unlock with ₹199 Premium')}
+                          : t(lang, 'यह प्रीमियम है, ₹49 में खुलेगा', 'This is Premium — unlocks for ₹49')}
                       </span>
                     </button>
                   </div>

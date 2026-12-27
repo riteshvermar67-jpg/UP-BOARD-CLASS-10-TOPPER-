@@ -1,19 +1,17 @@
 import type { SubjectMeta, SubjectId } from '../types.ts';
 
-export const APP_BRAND = 'UP BOARD CLASS 10 TOPPER';
-export const APP_OWNER = 'MR. RITESH BABU';
-export const APP_BRAND_OWNER = 'M, RITESH BABU';
+export const APP_BRAND = 'UP BOARD CLASS 10 & 12 TOPPER';
+export const APP_OWNER = 'MR, RITESH BABU';
+export const APP_BRAND_OWNER = 'MR, RITESH BABU';
 export const APP_TAGLINE = 'YOUR SUCCESS, OUR MISSION';
-export const SUPPORT_PHONE = '7458901336';
-export const SUPPORT_PHONE_TEL = 'tel:+917458901336';
-export const SUPPORT_HOURS_HI = 'सुबह 10 बजे से शाम 6 बजे तक सहायता उपलब्ध';
-export const SUPPORT_HOURS_EN = 'Support available daily 10:00 AM to 6:00 PM';
-export const SUPPORT_HOURS_SHORT_HI = 'सुबह 10 बजे – शाम 6 बजे (रोज़ाना)';
-export const SUPPORT_HOURS_SHORT_EN = '10:00 AM to 6:00 PM Daily';
+export const SUPPORT_HOURS_HI = 'सुबह 7 बजे से 8 बजे तक और शाम 6 बजे से 8 बजे तक सहायता उपलब्ध (IST)';
+export const SUPPORT_HOURS_EN = 'Support available daily 7:00 AM to 8:00 AM and 6:00 PM to 8:00 PM (IST)';
+export const SUPPORT_HOURS_SHORT_HI = 'सुबह 7–8 बजे और शाम 6–8 बजे (IST)';
+export const SUPPORT_HOURS_SHORT_EN = '7:00 AM – 8:00 AM & 6:00 PM – 8:00 PM IST';
 export const ACADEMIC_SESSION = '2026-27';
-export const SUBSCRIPTION_PRICE_INR = 199;
+export const SUBSCRIPTION_PRICE_INR = 49;
 export const SUBSCRIPTION_VALIDITY_DAYS = 365;
-export const BOARD_PAPER_YEARS = [2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, 2016];
+export const BOARD_PAPER_YEARS = [2026, 2025, 2024, 2023, 2022];
 
 export const SUBJECTS: SubjectMeta[] = [
   {
@@ -25,7 +23,7 @@ export const SUBJECTS: SubjectMeta[] = [
     tagline_en: 'Prose, Poetry, Sanskrit Section, Khandkavya, Literary History & Grammar',
     theory_marks: 70,
     internal_marks: 30,
-    image_url: '/src/assets/images/subject_literature_visual_1797070857413.jpg',
+    image_url: null,
     svg_theme: 'literature',
     book_title_hi: 'हिन्दी कक्षा 10 (UPMSP आधिकारिक पाठ्यपुस्तक)',
     book_title_en: 'UPMSP Official Hindi Class 10 Textbook',
@@ -52,12 +50,12 @@ export const SUBJECTS: SubjectMeta[] = [
     id: 'maths',
     code: '928',
     name_hi: 'गणित',
-    name_en: 'Mathematics',
+    name_en: 'Maths',
     tagline_hi: 'संख्या पद्धति, बीजगणित, ज्यामिति, त्रिकोणमिति, मेन्सुरेशन एवं सांख्यिकी',
     tagline_en: 'Number Systems, Algebra, Geometry, Trigonometry, Mensuration & Statistics',
     theory_marks: 70,
     internal_marks: 30,
-    image_url: '/src/assets/images/subject_maths_visual_1797070859856.jpg',
+    image_url: null,
     svg_theme: 'maths',
     book_title_hi: 'NCERT गणित कक्षा 10 (संशोधित UPMSP पाठ्यक्रम)',
     book_title_en: 'NCERT Mathematics Class 10 (Rationalized UPMSP Syllabus)',
@@ -73,7 +71,7 @@ export const SUBJECTS: SubjectMeta[] = [
     tagline_en: 'Chemistry, Biology, Light, Electricity & Environment',
     theory_marks: 70,
     internal_marks: 30,
-    image_url: '/src/assets/images/subject_science_visual_1797070857335.jpg',
+    image_url: null,
     svg_theme: 'science',
     book_title_hi: 'NCERT विज्ञान कक्षा 10 (संशोधित UPMSP पाठ्यक्रम)',
     book_title_en: 'NCERT Science Class 10 (Rationalized UPMSP Syllabus)',
@@ -99,10 +97,10 @@ export const SUBJECTS: SubjectMeta[] = [
   {
     id: 'drawing',
     code: '936',
-    name_hi: 'चित्रकला',
-    name_en: 'Art & Drawing',
-    tagline_hi: 'आलेखन कला, प्राकृतिक दृश्य, प्राविधिक कला एवं स्मृति चित्रण',
-    tagline_en: 'Design Art, Nature Landscape, Technical Drawing & Memory Sketching',
+    name_hi: 'कला (Art / Drawing)',
+    name_en: 'Art',
+    tagline_hi: 'अलंकारिक कला, आकृति चित्रण, प्राकृतिक दृश्य, स्मृति चित्रण एवं भारतीय चित्रकला इतिहास',
+    tagline_en: 'Decorative Art, Figure Drawing, Landscape, Memory Drawing & Indian Art History',
     theory_marks: 70,
     internal_marks: 30,
     image_url: null,

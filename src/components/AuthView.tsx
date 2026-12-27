@@ -28,6 +28,11 @@ import { BrandLogo } from './BrandLogo.tsx';
 import { apiRequest, setAuthToken, setManualAuthInProgress, t } from '../lib/api.ts';
 import { auth, googleProvider } from '../firebase.ts';
 import { formatFirebaseAuthError } from '../lib/firebaseAuthErrors.ts';
+import {
+  SupportCallButton,
+  SupportClosedBanner,
+  useSupportAvailability,
+} from './SupportContactGate.tsx';
 import { ensureAdminDocInFirestore, ensureStudentDocInFirestore } from '../lib/firestoreSync.ts';
 
 interface Props {
@@ -458,8 +463,8 @@ export function AuthView({
           <span>
             {t(
               lang,
-              'प्रीमियम सामग्री एक्सेस करने के लिए कृपया Google या Email व Password से लॉगिन करें। लॉगिन के बाद आपका छात्र डैशबोर्ड खुलेगा जहाँ से आप ₹199 वार्षिक योजना (365 दिन) अनलॉक कर सकते हैं।',
-              'Please sign in with Google or Email & Password to access premium content. After login, your Student Dashboard opens where you can unlock the ₹199 Annual Plan (365 days).'
+              'प्रीमियम सामग्री एक्सेस करने के लिए कृपया Google या Email व Password से लॉगिन करें। लॉगिन के बाद आपका छात्र डैशबोर्ड खुलेगा जहाँ से आप ₹49 वार्षिक योजना (365 दिन) अनलॉक कर सकते हैं।',
+              'Please sign in with Google or Email & Password to access premium content. After login, your Student Dashboard opens where you can unlock the ₹49 Annual Plan (365 days).'
             )}
           </span>
         </div>
@@ -837,15 +842,32 @@ export function AuthView({
           className="inline-flex min-h-[40px] items-center gap-1.5 text-xs font-semibold text-[#E8BE59] hover:underline"
         >
           <ShieldCheck className="h-4 w-4" />
-          <span>{t(lang, 'एडमिन पैनल लॉगिन (MR. RITESH BABU)', 'Admin Portal Login (MR. RITESH BABU)')}</span>
+          <span>{t(lang, 'एडमिन पैनल लॉगिन (MR, RITESH BABU)', 'Admin Portal Login (MR, RITESH BABU)')}</span>
         </button>
+        <AuthSupportHelpline lang={lang} />
+      </div>
+    </div>
+  );
+}
+
+function AuthSupportHelpline({ lang }: { lang: Language }) {
+  const support = useSupportAvailability();
+  if (support.available && support.phone && support.telHref) {
+    return (
+      <div className="space-y-1.5 text-center">
         <p className="text-xs text-[#959BB0]">
-          {t(lang, 'सहायता संपर्क (सुबह 10 बजे से शाम 6 बजे तक):', 'Support Helpline (10:00 AM to 6:00 PM Daily):')}{' '}
-          <a href="tel:+917458901336" className="font-mono-tabular font-semibold text-[#F6DC8C] hover:underline">
-            7458901336
+          {t(lang, 'सहायता संपर्क (सुबह 7–8 बजे और शाम 6–8 बजे IST):', 'Support Helpline (7:00 AM–8:00 AM & 6:00 PM–8:00 PM IST):')}{' '}
+          <a href={support.telHref} className="font-mono-tabular font-semibold text-[#F6DC8C] hover:underline">
+            {support.phone}
           </a>
         </p>
+        <SupportCallButton size="sm" lang={lang} />
       </div>
+    );
+  }
+  return (
+    <div className="mx-auto max-w-md text-left">
+      <SupportClosedBanner sourcePage="auth" compact lang={lang} />
     </div>
   );
 }

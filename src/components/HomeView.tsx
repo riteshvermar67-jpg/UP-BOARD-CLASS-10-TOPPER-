@@ -3,11 +3,14 @@ import {
   ArrowRight,
   BookOpen,
   Bot,
+  CheckCircle2,
   ClipboardCheck,
   Crown,
+  Download,
   FileArchive,
+  FileText,
+  Lock,
   Megaphone,
-  Phone,
   Search,
   ShieldCheck,
 } from 'lucide-react';
@@ -20,24 +23,104 @@ import type {
   UserProfile,
 } from '../types.ts';
 import {
-  ACADEMIC_SESSION,
   APP_BRAND,
-  APP_BRAND_OWNER,
-  APP_TAGLINE,
-  OFFICIAL_SYLLABUS_2026_27,
   SUBJECTS,
   SUBSCRIPTION_PRICE_INR,
   SUBSCRIPTION_VALIDITY_DAYS,
-  SUPPORT_HOURS_EN,
-  SUPPORT_HOURS_HI,
-  SUPPORT_HOURS_SHORT_EN,
-  SUPPORT_PHONE,
-  SUPPORT_PHONE_TEL,
 } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
-import { BrandLogo } from './BrandLogo.tsx';
 import { SubjectArtwork } from './SubjectArtwork.tsx';
-import heroBannerImg from '../assets/images/hero_topper_banner_1797070856442.jpg';
+import { FrontPageQuickBox } from './FrontPageQuickBox.tsx';
+import { ReferralOfferCard } from './ReferralOfferCard.tsx';
+import { usePWAInstall } from '../hooks/usePWAInstall.ts';
+
+interface QuickFrontItem {
+  id: number;
+  title: string;
+  description: string;
+  section_label: string;
+  button_label: string;
+  target_url: string;
+  image_url: string;
+  pdf_url?: string;
+  pdf_name?: string;
+  media_type?: string;
+  is_premium?: number;
+  locked?: boolean;
+  created_at: string;
+}
+
+const LEGACY_QUICK_ITEMS_STORAGE_KEY = 'topper_quick_items_backup_v1';
+
+function sanitizeHttpsMediaUrl(raw: unknown): string {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === 'https:') return parsed.toString();
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function sanitizeProtectedPdfUrl(raw: unknown): string {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  if (/^\/api\/quick-items\/\d+\/pdf(?:\?.*)?$/.test(val)) return val;
+  return sanitizeHttpsMediaUrl(val);
+}
+
+function normalizeQuickItemAccess(
+  item: QuickFrontItem,
+  canAccessPremium: boolean
+): QuickFrontItem {
+  const isPrem = Number(item.is_premium ?? 1) === 1;
+  const locked = Boolean(item.locked) || (isPrem && !canAccessPremium);
+  const safeImageUrl = sanitizeHttpsMediaUrl(item.image_url);
+  const safePdfUrl = sanitizeProtectedPdfUrl(item.pdf_url);
+  if (locked) {
+    const desc = String(item.description || '');
+    return {
+      ...item,
+      image_url: safeImageUrl,
+      pdf_url: '',
+      target_url: '',
+      is_premium: 1,
+      locked: true,
+      description: desc.slice(0, 110) + (desc.length > 110 ? '…' : ''),
+    };
+  }
+  return {
+    ...item,
+    image_url: safeImageUrl,
+    pdf_url: safePdfUrl,
+    is_premium: isPrem ? 1 : 0,
+    locked: false,
+  };
+}
+
+function sortAndNormalizeQuickItems(
+  rows: QuickFrontItem[],
+  canAccessPremium: boolean
+): QuickFrontItem[] {
+  const byId = new Map<string, QuickFrontItem>();
+  for (const raw of rows) {
+    if (!raw || !raw.title) continue;
+    const key = raw.id
+      ? String(raw.id)
+      : `${raw.title.trim().toLowerCase()}|${raw.created_at || ''}`;
+    if (!byId.has(key)) {
+      byId.set(key, normalizeQuickItemAccess(raw, canAccessPremium));
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => {
+    const ta = new Date(a.created_at || 0).getTime() || 0;
+    const tb = new Date(b.created_at || 0).getTime() || 0;
+    if (tb !== ta) return tb - ta;
+    return Number(b.id || 0) - Number(a.id || 0);
+  });
+}
 
 interface OverviewStats {
   totalChapters: number;
@@ -69,6 +152,7 @@ interface Props {
       | 'search'
       | 'subscription'
       | 'contact'
+      | 'privacy_policy'
       | 'dashboard'
       | 'admin'
       | 'auth'
@@ -76,7 +160,6 @@ interface Props {
   onQuickSearch: (query: string) => void;
 }
 
-const HERO_IMAGE = heroBannerImg;
 
 export function HomeView({
   lang,
@@ -89,23 +172,76 @@ export function HomeView({
   onNavigate,
   onQuickSearch,
 }: Props) {
-  const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [searchText, setSearchText] = useState('');
+  const canAccessPremium =
+    user?.role === 'admin' || user?.subscription_status === 'active';
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [quickItems, setQuickItems] = useState<QuickFrontItem[]>([]);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    // Purge legacy localStorage quick-items cache so Home Page never shows stale local cards
+    try {
+      window.localStorage.removeItem(LEGACY_QUICK_ITEMS_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    const bumpRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        setRefreshTick((n) => n + 1);
+      }
+    };
+    window.addEventListener('focus', bumpRefresh);
+    window.addEventListener('online', bumpRefresh);
+    document.addEventListener('visibilitychange', bumpRefresh);
+    return () => {
+      window.removeEventListener('focus', bumpRefresh);
+      window.removeEventListener('online', bumpRefresh);
+      document.removeEventListener('visibilitychange', bumpRefresh);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
-    apiRequest<{ announcements: AnnouncementItem[] }>('/api/announcements')
-      .then((res) => {
-        if (active) setAnnouncements(res.announcements || []);
-      })
-      .catch(() => {
+
+    const loadAnnouncements = async () => {
+      try {
+        const res = await apiRequest<{ announcements: AnnouncementItem[] }>(
+          `/api/announcements?t=${Date.now()}`,
+          { cache: 'no-store' }
+        );
+        if (active) setAnnouncements(Array.isArray(res?.announcements) ? res.announcements : []);
+      } catch {
         if (active) setAnnouncements([]);
-      });
+      }
+    };
+
+    const loadQuickItems = async () => {
+      try {
+        // Always fetch through server API so Free users NEVER receive raw pdf_url or target_url
+        // in the browser Network tab / DevTools; Premium users get server-protected/signed URLs.
+        const res = await apiRequest<{ items: QuickFrontItem[] }>(
+          `/api/quick-items?t=${Date.now()}`,
+          { cache: 'no-store' }
+        );
+        if (!active) return;
+        const rows = Array.isArray(res?.items) ? res.items : [];
+        setQuickItems(sortAndNormalizeQuickItems(rows, canAccessPremium));
+      } catch {
+        if (active) setQuickItems([]);
+      }
+    };
+
+    void loadAnnouncements();
+    void loadQuickItems();
+
     return () => {
       active = false;
     };
-  }, [user?.id, user?.subscription_status]);
+  }, [user?.id, user?.subscription_status, canAccessPremium, refreshTick]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,9 +252,19 @@ export function HomeView({
     }
   };
 
-  const chapterCountFor = (subjectId: SubjectId) =>
-    stats?.bySubject.find((s) => s.subject_id === subjectId)?.chapter_count ??
-    OFFICIAL_SYLLABUS_2026_27.filter((c) => c.subject_id === subjectId).length;
+  const totalChaptersCount =
+    stats && typeof stats.totalChapters === 'number' && stats.totalChapters > 0
+      ? stats.totalChapters
+      : null;
+  const totalChaptersLabel =
+    totalChaptersCount !== null
+      ? t(lang, `${totalChaptersCount} अध्याय`, `${totalChaptersCount} Chapters`)
+      : t(lang, 'लोड हो रहा है...', 'Loading...');
+
+  const chapterCountFor = (subjectId: SubjectId): number | null => {
+    const found = stats?.bySubject.find((s) => s.subject_id === subjectId)?.chapter_count;
+    return typeof found === 'number' ? found : null;
+  };
 
   const completedCountFor = (subjectId: SubjectId) =>
     progress.filter((p) => p.subject_id === subjectId && p.completed_notes === 1).length;
@@ -126,65 +272,43 @@ export function HomeView({
   const mcqCountFor = (subjectId: SubjectId) =>
     stats?.mcqsBySubject.find((s) => s.subject_id === subjectId)?.count ?? 0;
 
+  const { isInstalled, isStandalone, isInAppBrowser, promptInstall, openInstalledApp } =
+    usePWAInstall();
+
+  const handleDownloadButtonClick = async () => {
+    await promptInstall();
+  };
+
   return (
     <div className="space-y-12 pb-12">
-      {/* Workspace Utility Strip: Session context + Language toggle + Quick Search */}
-      <div className="flex flex-col gap-4 border-b border-[#1E3766]/70 pb-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#C7C4B8]">
-          <span className="font-semibold text-[#E8BE59]">{t(lang, `आधिकारिक UPMSP सत्र ${ACADEMIC_SESSION}`, `Official UPMSP Session ${ACADEMIC_SESSION}`)}</span>
-          <span aria-hidden="true">·</span>
-          <span>{t(lang, `ब्रांड स्वामी: ${APP_BRAND_OWNER}`, `Brand Owner: ${APP_BRAND_OWNER}`)}</span>
-          <span aria-hidden="true">·</span>
-          <a
-            href={SUPPORT_PHONE_TEL}
-            className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-[#F6DC8C] hover:underline"
-          >
-            <Phone className="h-3.5 w-3.5 text-[#E8BE59]" />
-            <span>{SUPPORT_PHONE}</span>
-            <span className="font-sans font-normal text-[#C7C4B8]">
-              ({t(lang, SUPPORT_HOURS_HI, SUPPORT_HOURS_SHORT_EN)})
+      {/* Top Green App Download Button (Visible to All Students — Free & Premium) */}
+      <div>
+        {isInstalled && !isInAppBrowser ? (
+          <div className="flex min-h-[52px] w-full flex-wrap items-center justify-center gap-3 rounded-2xl border border-emerald-500/50 bg-emerald-950/40 px-5 py-3 text-center text-sm font-extrabold text-emerald-300 sm:text-base">
+            <span className="inline-flex items-center gap-2">
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
+              <span>App Install Hai</span>
             </span>
-          </a>
-          <span aria-hidden="true">·</span>
+            {!isStandalone && (
+              <button
+                type="button"
+                onClick={openInstalledApp}
+                className="inline-flex cursor-pointer items-center justify-center rounded-xl bg-emerald-600 px-4 py-1.5 text-sm font-extrabold text-white shadow transition-colors hover:bg-emerald-500"
+              >
+                App Kholo
+              </button>
+            )}
+          </div>
+        ) : (
           <button
             type="button"
-            onClick={() => onNavigate('contact')}
-            className="font-semibold text-[#E8BE59] hover:underline"
+            onClick={() => void handleDownloadButtonClick()}
+            className="relative z-10 flex min-h-[52px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-2xl bg-emerald-600 px-5 py-3.5 text-sm font-extrabold tracking-wide text-white shadow-lg transition-colors hover:bg-emerald-500 active:scale-[0.99] sm:text-base"
           >
-            {t(lang, 'संपर्क करें (Contact Us)', 'Contact Us')}
+            <Download className="h-5 w-5 shrink-0" />
+            <span>App Install Karo</span>
           </button>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div
-            className="inline-flex items-center rounded-lg border border-[#1E3766] bg-[#0B1830] p-1"
-            role="group"
-            aria-label={t(lang, 'भाषा चुनें', 'Select language')}
-          >
-            <button
-              type="button"
-              onClick={() => setLang('hi')}
-              className={`min-h-[34px] rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                lang === 'hi'
-                  ? 'bg-[#D9A93E] text-[#071124]'
-                  : 'text-[#C7C4B8] hover:text-white'
-              }`}
-            >
-              हिंदी
-            </button>
-            <button
-              type="button"
-              onClick={() => setLang('en')}
-              className={`min-h-[34px] rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                lang === 'en'
-                  ? 'bg-[#D9A93E] text-[#071124]'
-                  : 'text-[#C7C4B8] hover:text-white'
-              }`}
-            >
-              English
-            </button>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Live Official Announcements Strip (Only shown when Admin publishes real announcements) */}
@@ -197,20 +321,183 @@ export function HomeView({
                 <p className="text-xs font-bold text-[#E8BE59]">
                   {t(lang, 'आधिकारिक सूचना · UP BOARD CLASS 10 TOPPER', 'Official Announcement · UP BOARD CLASS 10 TOPPER')}
                 </p>
-                <h2 className="text-sm font-bold text-[#F4F1E8] sm:text-base">
-                  {t(lang, announcements[0].title_hi, announcements[0].title_en || announcements[0].title_hi)}
+                <h2 className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#F4F1E8] sm:text-base">
+                  <span>{t(lang, announcements[0].title_hi, announcements[0].title_en || announcements[0].title_hi)}</span>
+                  {announcements[0].locked && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-[#D9A93E]/20 px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C]">
+                      <Lock className="h-3 w-3" />
+                      <span>{t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49')}</span>
+                    </span>
+                  )}
                 </h2>
-                <p className="whitespace-pre-line text-xs leading-relaxed text-[#C7C4B8]">
+                <p
+                  className={`whitespace-pre-line text-xs leading-relaxed text-[#C7C4B8] ${
+                    announcements[0].locked ? 'line-clamp-2' : ''
+                  }`}
+                >
                   {t(lang, announcements[0].message_hi, announcements[0].message_en || announcements[0].message_hi)}
                 </p>
+                {announcements[0].locked && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('subscription')}
+                    className="mt-2 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>{t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49')}</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             </div>
             <span className="shrink-0 font-mono-tabular text-[11px] text-[#959BB0]">
-              {new Date(announcements[0].created_at).toLocaleDateString('hi-IN')}
+              {new Date(announcements[0].created_at).toLocaleDateString(lang === 'hi' ? 'hi-IN' : 'en-IN')}
             </span>
           </div>
         </section>
       )}
+
+      {/* Admin-Only All-in-One Quick Add / Delete Box on Front Page */}
+      {user?.role === 'admin' && (
+        <FrontPageQuickBox
+          isAdmin={user?.role === 'admin'}
+          lang={lang}
+          subjects={subjects}
+          onDataChanged={() => setRefreshTick((n) => n + 1)}
+          onQuickItemAdded={(savedItem) => {
+            if (!savedItem || !savedItem.id) return;
+            setQuickItems((prev) =>
+              sortAndNormalizeQuickItems([savedItem, ...prev], canAccessPremium)
+            );
+          }}
+          onQuickItemDeleted={(deletedId) => {
+            setQuickItems((prev) => prev.filter((x) => Number(x.id) !== Number(deletedId)));
+          }}
+        />
+      )}
+
+      {/* Custom Front Page Cards Added via Admin Quick Box (Only shown when items exist) */}
+      {quickItems.length > 0 && (
+        <section className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {quickItems.map((item) => (
+            <article
+              key={item.id}
+              className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#D9A93E]/40 bg-[#0B1830]"
+            >
+              {item.image_url && (
+                <div className="bg-[#071124] p-2">
+                  <img
+                    src={item.image_url}
+                    alt={item.title}
+                    loading="lazy"
+                    className="h-44 w-full rounded-xl object-contain"
+                  />
+                </div>
+              )}
+              {!item.image_url && item.pdf_url && (
+                <div className="flex items-center gap-3 border-b border-[#1E3766] bg-[#071124] px-4 py-3.5">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#D9A93E]/40 bg-[#D9A93E]/15 text-[#F6DC8C]">
+                    <FileText className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#E8BE59]">PDF Document</p>
+                    <p className="truncate text-xs font-semibold text-[#F4F1E8]" title={item.pdf_name || item.title}>
+                      {item.pdf_name || `${item.title}.pdf`}
+                    </p>
+                  </div>
+                </div>
+              )}
+              <div className="flex flex-1 flex-col justify-between gap-3 p-4 sm:p-5">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex rounded-md bg-[#D9A93E]/20 px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C]">
+                      {item.section_label}
+                    </span>
+                    {item.locked && (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-[#D9A93E]/50 bg-[#D9A93E]/15 px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C]">
+                        <Lock className="h-3 w-3" />
+                        <span>{t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49')}</span>
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-base font-bold text-[#F4F1E8]">{item.title}</h3>
+                  {item.description && (
+                    <p
+                      className={`whitespace-pre-line text-xs leading-relaxed text-[#C7C4B8] ${
+                        item.locked ? 'line-clamp-2' : ''
+                      }`}
+                    >
+                      {item.description}
+                    </p>
+                  )}
+                </div>
+                {item.locked ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('subscription')}
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>
+                      {item.button_label
+                        ? `${item.button_label} · ${t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49')}`
+                        : t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49')}
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                ) : item.pdf_url ? (
+                  <a
+                    href={item.pdf_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>{item.button_label || t(lang, 'PDF खोलें', 'Open PDF')}</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </a>
+                ) : item.target_url ? (
+                  <a
+                    href={item.target_url}
+                    target={item.target_url.startsWith('http') ? '_blank' : undefined}
+                    rel={item.target_url.startsWith('http') ? 'noopener noreferrer' : undefined}
+                    className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
+                  >
+                    <span>{item.button_label || t(lang, 'खोलें', 'Open')}</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </a>
+                ) : null}
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
+
+      {/* Quick 4-Button Shortcut Row (Top of Home — no scrolling needed) */}
+      <section
+        aria-label={t(lang, 'तुरंत पढ़ाई शुरू करें', 'Quick study shortcuts')}
+        className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3"
+      >
+        {[
+          { id: 'notes' as const, hi: 'नोट्स', en: 'Notes', icon: BookOpen },
+          { id: 'mcq_bank' as const, hi: 'MCQ अभ्यास', en: 'MCQ', icon: ClipboardCheck },
+          { id: 'pyq' as const, hi: '5 वर्ष PYQ', en: 'PYQ', icon: FileArchive },
+          { id: 'tests' as const, hi: 'मॉक टेस्ट', en: 'Mock Test', icon: ClipboardCheck },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onNavigate(item.id)}
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-[#D9A93E]/60 bg-[#0B1830] px-3 py-2.5 text-sm font-bold text-[#F6DC8C] transition-colors hover:bg-[#14284C] hover:text-white"
+            >
+              <Icon className="h-4 w-4 shrink-0 text-[#E8BE59]" />
+              <span className="truncate">{t(lang, item.hi, item.en)}</span>
+            </button>
+          );
+        })}
+      </section>
 
       {/* Hero Split Section (2-column balanced, single dominant visual anchor) */}
       <section className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
@@ -233,8 +520,8 @@ export function HomeView({
             <p className="max-w-2xl text-base leading-relaxed text-[#C7C4B8]">
               {t(
                 lang,
-                'सत्र 2026-27 के आधिकारिक पाठ्यक्रम के अनुसार सभी 6 विषयों के अध्यायवार नोट्स, महत्वपूर्ण प्रश्नोत्तर, OMR बहुविकल्पीय अभ्यास, पिछले 10 वर्षों के बोर्ड प्रश्न-पत्र और पूर्ण मॉक टेस्ट — सब एक सुरक्षित मंच पर।',
-                'Official 2026-27 syllabus chapters, structured notes, important Q&As, OMR MCQ practice, 10-year board paper archive, and full syllabus mock tests across all 6 subjects.'
+                'सत्र 2026-27 के आधिकारिक पाठ्यक्रम के अनुसार सभी 6 विषयों के अध्यायवार नोट्स, महत्वपूर्ण प्रश्नोत्तर, OMR बहुविकल्पीय अभ्यास, पिछले 5 वर्षों के बोर्ड प्रश्न-पत्र और पूर्ण मॉक टेस्ट — सब एक सुरक्षित मंच पर।',
+                'Official 2026-27 syllabus chapters, structured notes, important Q&As, OMR MCQ practice, 5-year board paper archive, and full syllabus mock tests across all 6 subjects.'
               )}
             </p>
           </div>
@@ -272,7 +559,15 @@ export function HomeView({
               className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#F4F1E8] px-6 py-2.5 text-sm font-semibold text-[#071124] transition-colors hover:bg-[#E8BE59] whitespace-nowrap shrink-0"
             >
               <BookOpen className="h-4 w-4" />
-              <span>{t(lang, 'निःशुल्क डेमो से अध्ययन शुरू करें', 'Start Free Demo Study')}</span>
+              <span>{t(lang, 'पहला अध्याय निःशुल्क पढ़ें', 'Read Chapter 1 FREE')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('pyq')}
+              className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-[#D9A93E]/60 bg-[#0B1830] px-5 py-2.5 text-sm font-semibold text-[#F6DC8C] transition-colors hover:bg-[#14284C] whitespace-nowrap shrink-0"
+            >
+              <FileArchive className="h-4 w-4 text-[#E8BE59]" />
+              <span>{t(lang, 'PYQ पेपर्स', 'PYQ Papers')}</span>
             </button>
             <button
               type="button"
@@ -291,58 +586,6 @@ export function HomeView({
           </div>
         </div>
 
-        {/* Hero Visual */}
-        <div className="relative overflow-hidden rounded-2xl border border-[#D9A93E]/25 bg-[#0B1830] lg:col-span-5">
-          {!heroImgFailed ? (
-            <img
-              src={HERO_IMAGE}
-              alt={APP_BRAND}
-              referrerPolicy="no-referrer"
-              onError={() => setHeroImgFailed(true)}
-              className="h-64 w-full object-cover lg:h-full"
-            />
-          ) : (
-            <div className="flex h-64 w-full items-center justify-center bg-gradient-to-br from-[#14284C] to-[#071124] lg:h-full">
-              <BookOpen className="h-14 w-14 text-[#D9A93E]/70" />
-            </div>
-          )}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#071124] via-[#071124]/45 to-transparent" />
-          <div className="absolute bottom-0 left-0 right-0 p-5 sm:p-6">
-            <div className="flex items-center gap-3">
-              <BrandLogo variant="icon" size="md" />
-              <div>
-                <p className="text-[11px] font-semibold tracking-wider text-[#E8BE59]">
-                  {APP_TAGLINE}
-                </p>
-                <p className="mt-0.5 font-display text-xl font-bold text-[#F4F1E8]">{APP_BRAND_OWNER}</p>
-              </div>
-            </div>
-            <p className="mt-2.5 text-xs text-[#C7C4B8]">
-              {t(
-                lang,
-                `सभी समस्याओं का समाधान · ${SUPPORT_HOURS_HI} · संपर्क: ${SUPPORT_PHONE}`,
-                `All problems solved · ${SUPPORT_HOURS_EN} · Call: ${SUPPORT_PHONE}`
-              )}
-            </p>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <a
-                href={SUPPORT_PHONE_TEL}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#D9A93E]/50 bg-[#0B1830]/90 px-3.5 py-1.5 font-mono-tabular text-xs font-semibold text-[#F6DC8C] hover:bg-[#14284C]"
-              >
-                <Phone className="h-3.5 w-3.5 text-[#E8BE59]" />
-                <span>{t(lang, `कॉल सहायता: ${SUPPORT_PHONE}`, `Helpline (10 AM–6 PM): ${SUPPORT_PHONE}`)}</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => onNavigate('contact')}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#1E3766] bg-[#0B1830]/90 px-3.5 py-1.5 text-xs font-semibold text-[#E8BE59] hover:border-[#D9A93E]/60 hover:bg-[#14284C]"
-              >
-                <span>{t(lang, 'संपर्क करें', 'Contact Us')}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
       </section>
 
       {/* Full-Width 4-Column Academic Overview Strip (Tabular Numerals) */}
@@ -359,7 +602,7 @@ export function HomeView({
 
         <div className="space-y-1 px-2">
           <p className="font-mono-tabular text-2xl font-semibold text-[#E8BE59] sm:text-3xl">
-            {stats ? stats.totalChapters : OFFICIAL_SYLLABUS_2026_27.length}
+            {totalChaptersLabel}
           </p>
           <p className="text-sm font-semibold text-[#F4F1E8]">
             {t(lang, 'आधिकारिक 2026-27 अध्याय', 'Official 2026-27 Chapters')}
@@ -370,7 +613,9 @@ export function HomeView({
         </div>
 
         <div className="space-y-1 px-2">
-          <p className="font-mono-tabular text-2xl font-semibold text-[#E8BE59] sm:text-3xl">10 वर्ष</p>
+          <p className="font-mono-tabular text-2xl font-semibold text-[#E8BE59] sm:text-3xl">
+            {t(lang, '5 वर्ष', '5 Years')}
+          </p>
           <p className="text-sm font-semibold text-[#F4F1E8]">
             {t(lang, 'बोर्ड प्रश्न-पत्र संग्रह', 'Board Papers Archive')}
           </p>
@@ -383,7 +628,11 @@ export function HomeView({
           </p>
         </div>
 
-        <div className="space-y-1 px-2">
+        <button
+          type="button"
+          onClick={() => onNavigate('subscription')}
+          className="space-y-1 rounded-xl px-2 text-left transition-colors hover:bg-[#0B1830]/70"
+        >
           <p className="font-mono-tabular text-2xl font-semibold text-[#E8BE59] sm:text-3xl">
             ₹{SUBSCRIPTION_PRICE_INR}
           </p>
@@ -393,7 +642,7 @@ export function HomeView({
           <p className="text-xs text-[#959BB0]">
             {t(lang, '365 दिन वैधता · सुरक्षित PhonePe UPI भुगतान', '365 days validity · PhonePe UPI')}
           </p>
-        </div>
+        </button>
       </section>
 
       {/* 6 Subject Cards Grid */}
@@ -419,9 +668,9 @@ export function HomeView({
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {subjects.map((subject, index) => {
             const chCount = chapterCountFor(subject.id);
-            const doneCount = Math.min(chCount, completedCountFor(subject.id));
-            const remainingCount = Math.max(0, chCount - doneCount);
-            const pct = chCount > 0 ? Math.round((doneCount / chCount) * 100) : 0;
+            const doneCount = chCount !== null ? Math.min(chCount, completedCountFor(subject.id)) : 0;
+            const remainingCount = chCount !== null ? Math.max(0, chCount - doneCount) : null;
+            const pct = chCount !== null && chCount > 0 ? Math.round((doneCount / chCount) * 100) : 0;
             const qCount = mcqCountFor(subject.id);
             return (
               <button
@@ -447,7 +696,7 @@ export function HomeView({
                     </div>
 
                     <h3 className="mt-2 text-xl font-bold text-[#F4F1E8] transition-colors group-hover:text-[#F6DC8C]">
-                      {lang === 'hi' ? `${subject.name_hi} (${subject.name_en})` : `${subject.name_en} (${subject.name_hi})`}
+                      {lang === 'hi' ? `${subject.name_hi} (${subject.name_en})` : subject.name_en}
                     </h3>
                     <p className="mt-1.5 text-sm leading-relaxed text-[#C7C4B8]">
                       {t(lang, subject.tagline_hi, subject.tagline_en)}
@@ -457,14 +706,18 @@ export function HomeView({
                   <div className="mt-4 space-y-2.5 border-t border-[#1E3766]/80 pt-3.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 font-mono-tabular">
                       <span className="font-semibold text-[#F4F1E8]">
-                        {t(lang, `कुल ${chCount} अध्याय`, `${chCount} Chapters`)}
+                        {chCount !== null
+                          ? t(lang, `कुल ${chCount} अध्याय`, `${chCount} Chapters`)
+                          : 'Loading...'}
                       </span>
                       <span className="text-[#959BB0]">
-                        {t(
-                          lang,
-                          `पूर्ण ${doneCount} · शेष ${remainingCount}`,
-                          `Done ${doneCount} · Left ${remainingCount}`
-                        )}
+                        {remainingCount !== null
+                          ? t(
+                              lang,
+                              `पूर्ण ${doneCount} · शेष ${remainingCount}`,
+                              `Done ${doneCount} · Left ${remainingCount}`
+                            )
+                          : 'Loading...'}
                       </span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#14284C]">
@@ -490,18 +743,27 @@ export function HomeView({
         </div>
       </section>
 
+      {/* Refer & Win Offer Card (Moved below all 6 Subjects, above Digital Library) */}
+      <ReferralOfferCard user={user} lang={lang} />
+
       {/* Complete Class 10 6-Subject Digital Book Library Banner */}
       <section className="flex flex-col gap-4 rounded-2xl border border-[#D9A93E]/55 bg-gradient-to-r from-[#0E1E3B] via-[#0B1830] to-[#0E1E3B] p-5 sm:p-6 md:flex-row md:items-center md:justify-between">
         <div className="space-y-1.5">
           <p className="inline-flex items-center gap-1.5 text-xs font-bold text-[#E8BE59]">
             <BookOpen className="h-4 w-4" />
-            <span>{t(lang, 'संपूर्ण कक्षा 10 डिजिटल लाइब्रेरी · सभी 6 विषय · 121 अध्याय', 'Complete Class 10 Digital Library · All 6 Subjects · 121 Chapters')}</span>
+            <span>
+              {t(
+                lang,
+                `संपूर्ण कक्षा 10 डिजिटल लाइब्रेरी · सभी 6 विषय · ${totalChaptersLabel}`,
+                `Complete Class 10 Digital Library · All 6 Subjects · ${totalChaptersLabel}`
+              )}
+            </span>
           </p>
           <h2 className="text-lg font-bold text-[#F4F1E8] sm:text-xl">
             {t(
               lang,
-              'यूपी बोर्ड कक्षा 10 संपूर्ण पुस्तक लाइब्रेरी (ऑनलाइन पढ़ें एवं PDF डाउनलोड)',
-              'UP Board Class 10 Complete Book Library (Read Online & Download PDF)'
+              'यूपी बोर्ड कक्षा 10 संपूर्ण पुस्तक लाइब्रेरी (ऑनलाइन पढ़ें)',
+              'UP Board Class 10 Complete Book Library (Read Online)'
             )}
           </h2>
           <p className="max-w-2xl text-xs leading-relaxed text-[#C7C4B8] sm:text-sm">
@@ -533,8 +795,8 @@ export function HomeView({
             <p className="mt-1 text-xs text-[#C7C4B8] sm:text-sm">
               {t(
                 lang,
-                'सभी 6 विषयों और 121 अध्यायों के नोट्स, 2M/3M/5M महत्वपूर्ण प्रश्न, MCQ अभ्यास एवं सत्यापित PYQ (2020–2026)।',
-                'Separate sections for Chapter Notes, Important Questions (2M/3M/5M), MCQ Practice, and Verified PYQ (2020–2026) across all 121 chapters.'
+                `सभी 6 विषयों और ${totalChaptersCount !== null ? `${totalChaptersCount} अध्यायों` : 'Loading...'} के नोट्स, 2M/3M/5M महत्वपूर्ण प्रश्न, MCQ अभ्यास एवं सत्यापित PYQ (2020–2026)।`,
+                `Separate sections for Chapter Notes, Important Questions (2M/3M/5M), MCQ Practice, and Verified PYQ (2020–2026) across all ${totalChaptersCount !== null ? `${totalChaptersCount} chapters` : 'Loading...'}.`
               )}
             </p>
           </div>
@@ -544,10 +806,14 @@ export function HomeView({
           <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[#D9A93E]/40 bg-[#0B1830] p-6">
             <div className="space-y-1.5">
               <p className="text-xs font-semibold text-[#E8BE59]">
-                {t(lang, 'सरल हिन्दी + अंग्रेजी · सभी 121 अध्याय · बुकमार्क सहित', 'Simple Hindi + English · All 121 Chapters · Bookmarks')}
+                {t(
+                  lang,
+                  `सरल हिन्दी + अंग्रेजी · सभी ${totalChaptersLabel} · बुकमार्क सहित`,
+                  `Simple Hindi + English · All ${totalChaptersLabel} · Bookmarks`
+                )}
               </p>
               <h3 className="text-xl font-bold text-[#F4F1E8]">
-                {t(lang, 'NOTES & STUDY MATERIAL (अध्याय नोट्स)', 'NOTES & STUDY MATERIAL')}
+                {t(lang, 'अध्याय नोट्स एवं अध्ययन सामग्री', 'NOTES & STUDY MATERIAL')}
               </h3>
               <p className="text-sm text-[#C7C4B8]">
                 {t(
@@ -575,7 +841,7 @@ export function HomeView({
                 {t(lang, '2 अंक लघु · 3 अंक मध्यम · 5 अंक दीर्घ · बोर्ड प्रश्न', '2M Short · 3M Medium · 5M Long · Board Questions')}
               </p>
               <h3 className="text-xl font-bold text-[#F4F1E8]">
-                {t(lang, 'IMPORTANT QUESTIONS (महत्वपूर्ण प्रश्न)', 'IMPORTANT QUESTIONS BANK')}
+                {t(lang, 'महत्वपूर्ण प्रश्न बैंक', 'IMPORTANT QUESTIONS BANK')}
               </h3>
               <p className="text-sm text-[#C7C4B8]">
                 {t(
@@ -603,7 +869,7 @@ export function HomeView({
                 {t(lang, '20 अंक OMR पैटर्न · 4 विकल्प व तुरंत व्याख्या', '20-Mark OMR Pattern · 4 Options & Explanations')}
               </p>
               <h3 className="text-xl font-bold text-[#F4F1E8]">
-                {t(lang, 'MCQ PRACTICE SECTION (बहुविकल्पीय बैंक)', 'MCQ PRACTICE SECTION')}
+                {t(lang, 'बहुविकल्पीय प्रश्न अभ्यास (MCQ)', 'MCQ PRACTICE SECTION')}
               </h3>
               <p className="text-sm text-[#C7C4B8]">
                 {t(
@@ -628,16 +894,16 @@ export function HomeView({
           <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[#D9A93E]/40 bg-[#0B1830] p-6">
             <div className="space-y-1.5">
               <p className="text-xs font-semibold text-[#E8BE59]">
-                {t(lang, '2020–2026 एवं 2016–2026 · केवल सत्यापित प्रश्न', '2020–2026 & 2016–2026 · Verified Questions Only')}
+                {t(lang, '2022–2026 · PYQ प्रश्न, उत्तर और 1-लाइन व्याख्या', '2022–2026 · PYQ Questions, Answers & 1-Line Explanations')}
               </p>
               <h3 className="text-xl font-bold text-[#F4F1E8]">
-                {t(lang, 'PREVIOUS YEAR QUESTIONS (PYQ अनुभाग)', 'PREVIOUS YEAR QUESTIONS (PYQ)')}
+                {t(lang, 'PYQ पेपर्स (2022–2026 संग्रह)', 'PYQ Papers (2022–2026 Archive)')}
               </h3>
               <p className="text-sm text-[#C7C4B8]">
                 {t(
                   lang,
-                  'सभी 6 विषयों के वर्षवार व अध्यायवार सत्यापित PYQ प्रश्न, बुकमार्क, समाधान और PYQ टेस्ट।',
-                  'Year-wise and chapter-wise verified PYQs across all 6 subjects with solutions, bookmarks, and practice tests.'
+                  'सभी 6 विषयों के 2022 से 2026 तक के 30 बोर्ड प्रश्न-पत्र, सही उत्तर और 1-लाइन व्याख्या सहित।',
+                  'Year-wise (2022–2026) 30 board question papers across all 6 subjects with solved answers and 1-line explanations.'
                 )}
               </p>
             </div>
@@ -647,7 +913,7 @@ export function HomeView({
                 onClick={() => onNavigate('pyq')}
                 className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-5 py-2 text-sm font-bold text-[#071124] transition-colors hover:bg-[#E8BE59] whitespace-nowrap"
               >
-                <span>{t(lang, 'PYQ अनुभाग खोलें', 'Open PYQ Section')}</span>
+                <span>{t(lang, 'PYQ पेपर्स खोलें', 'Open PYQ Papers')}</span>
                 <ArrowRight className="h-4 w-4" />
               </button>
             </div>
@@ -698,13 +964,13 @@ export function HomeView({
           <div>
             <FileArchive className="h-6 w-6 text-[#E8BE59]" />
             <h3 className="mt-4 text-lg font-bold text-[#F4F1E8]">
-              {t(lang, 'पिछले 10 वर्षों के बोर्ड पेपर', 'Previous 10 Years Papers')}
+              {t(lang, 'पिछले 5 वर्षों के बोर्ड पेपर', 'Previous 5 Years Papers')}
             </h3>
             <p className="mt-1.5 text-sm text-[#C7C4B8]">
               {t(
                 lang,
-                '2016 से 2025 तक वर्षवार एवं विषयवार सत्यापित बोर्ड प्रश्न-पत्र व हल।',
-                'Year-wise (2016–2025) verified board exam papers and solutions.'
+                '2022 से 2026 तक वर्षवार एवं विषयवार सत्यापित बोर्ड प्रश्न-पत्र व हल।',
+                'Year-wise (2022–2026) verified board exam papers and solutions.'
               )}
             </p>
           </div>
@@ -760,28 +1026,30 @@ export function HomeView({
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('admin')}
-          className="flex flex-col justify-between rounded-2xl border border-[#1E3766] bg-[#0B1830] p-5 text-left transition-colors hover:border-[#D9A93E]/60"
-        >
-          <div>
-            <ShieldCheck className="h-6 w-6 text-[#E8BE59]" />
-            <h3 className="mt-4 text-lg font-bold text-[#F4F1E8]">
-              {t(lang, 'एडमिन कंटेंट पोर्टल', 'Admin Content Portal')}
-            </h3>
-            <p className="mt-1.5 text-sm text-[#C7C4B8]">
-              {t(
-                lang,
-                'MR. RITESH BABU द्वारा पुस्तकें, नोट्स, प्रश्नोत्तर, MCQ व PDF अपलोड एवं प्रबंधन।',
-                'Upload & manage verified books, notes, Q&As, MCQs, and PDFs.'
-              )}
-            </p>
-          </div>
-          <span className="mt-5 inline-flex items-center gap-1 text-xs font-semibold text-[#E8BE59]">
-            {t(lang, 'एडमिन पैनल खोलें', 'Open Admin Panel')} <ArrowRight className="h-3.5 w-3.5" />
-          </span>
-        </button>
+        {user?.role === 'admin' && (
+          <button
+            type="button"
+            onClick={() => onNavigate('admin')}
+            className="flex flex-col justify-between rounded-2xl border border-[#1E3766] bg-[#0B1830] p-5 text-left transition-colors hover:border-[#D9A93E]/60"
+          >
+            <div>
+              <ShieldCheck className="h-6 w-6 text-[#E8BE59]" />
+              <h3 className="mt-4 text-lg font-bold text-[#F4F1E8]">
+                {t(lang, 'एडमिन कंटेंट पोर्टल', 'Admin Content Portal')}
+              </h3>
+              <p className="mt-1.5 text-sm text-[#C7C4B8]">
+                {t(
+                  lang,
+                  'MR, RITESH BABU द्वारा पुस्तकें, नोट्स, प्रश्नोत्तर, MCQ व PDF अपलोड एवं प्रबंधन।',
+                  'Upload & manage verified books, notes, Q&As, MCQs, and PDFs.'
+                )}
+              </p>
+            </div>
+            <span className="mt-5 inline-flex items-center gap-1 text-xs font-semibold text-[#E8BE59]">
+              {t(lang, 'एडमिन पैनल खोलें', 'Open Admin Panel')} <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </button>
+        )}
       </section>
     </div>
   );

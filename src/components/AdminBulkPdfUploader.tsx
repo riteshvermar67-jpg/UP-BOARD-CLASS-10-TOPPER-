@@ -33,6 +33,7 @@ import {
 } from '../lib/firebaseStorage.ts';
 import { syncCmsPdfToFirestore } from '../lib/firestoreSync.ts';
 import { inferPdfMetadataFromFilename } from '../lib/pdfBatchOrganizer.ts';
+import { uploadFileDirectToSupabase } from '../lib/supabaseDirectUpload.ts';
 
 export type BatchItemStatus = 'ready' | 'invalid' | 'uploading' | 'success' | 'failed';
 
@@ -351,7 +352,7 @@ export function AdminBulkPdfUploader({
             pdf_original_name: item.file.name,
             file_size_bytes: item.file.size,
             file_hash: item.fileHash || (await computeFileSha256(item.file)),
-            source: 'UPMSP Official / MR. RITESH BABU',
+            source: 'UPMSP Official / MR, RITESH BABU',
             verified: true,
             is_premium: item.isPremium,
             published: item.published,
@@ -360,33 +361,40 @@ export function AdminBulkPdfUploader({
         });
         savedPdf = res.pdf;
       } else {
-        const fd = new FormData();
-        fd.append('title', item.title.trim());
-        fd.append(
-          'description',
-          `${SUBJECT_MAP[item.subject]?.name_hi || item.subject}${chapterLabel ? ` — ${chapterLabel}` : ' (Complete Book)'}`
-        );
-        fd.append('subject', item.subject);
-        if (item.chapterId) fd.append('chapter_id', item.chapterId);
-        fd.append('chapter', chapterLabel);
-        fd.append('content_type', item.contentType);
-        fd.append('storage_provider', 'server');
-        fd.append('source', 'UPMSP Official / MR. RITESH BABU');
-        fd.append('verified', '1');
-        fd.append('is_premium', item.isPremium ? '1' : '0');
-        fd.append('published', item.published ? '1' : '0');
-        if (item.allowDuplicate) fd.append('allow_duplicate', '1');
-        fd.append('pdf', item.file);
-
-        const res = await uploadFormDataWithProgress<{ pdf: CmsPdfItem }>({
-          url: '/api/admin/pdfs',
-          method: 'POST',
-          formData: fd,
-          onProgress: (pct) =>
+        const up = await uploadFileDirectToSupabase({
+          file: item.file,
+          kind: 'pdf',
+          folder: `${item.subject}-${item.contentType}`,
+          onProgress: (st) =>
             updateItem(item.localId, {
-              progress: Math.min(92, pct),
-              stageText: t(lang, `अपलोड ${pct}%`, `Uploading ${pct}%`),
+              progress: Math.min(92, st.percent),
+              stageText: st.resuming
+                ? t(lang, `${st.percent}% से फिर चालू`, `Resuming ${st.percent}%`)
+                : t(lang, `अपलोड ${st.percent}%`, `Uploading ${st.percent}%`),
             }),
+        });
+        const res = await apiRequest<{ pdf: CmsPdfItem }>('/api/admin/pdfs', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: item.title.trim(),
+            description: `${SUBJECT_MAP[item.subject]?.name_hi || item.subject}${chapterLabel ? ` — ${chapterLabel}` : ' (Complete Book)'}`,
+            subject: item.subject,
+            chapter_id: item.chapterId ? Number(item.chapterId) : null,
+            chapter: chapterLabel,
+            content_type: item.contentType,
+            storage_provider: up.provider,
+            storage_path: up.provider === 'supabase' ? up.objectPath : undefined,
+            storage_url: up.provider === 'supabase' ? up.publicUrl : undefined,
+            uploaded_filename: up.provider === 'server' ? (up.filename || up.objectPath) : undefined,
+            pdf_original_name: up.originalName,
+            file_size_bytes: up.sizeBytes,
+            file_hash: up.fileHash || item.fileHash || undefined,
+            source: 'UPMSP Official / MR, RITESH BABU',
+            verified: true,
+            is_premium: item.isPremium,
+            published: item.published,
+            allow_duplicate: item.allowDuplicate,
+          }),
         });
         savedPdf = res.pdf;
       }
@@ -650,7 +658,7 @@ export function AdminBulkPdfUploader({
               className="h-4 w-4 accent-[#D9A93E]"
             />
             <span className="font-semibold text-[#F6DC8C]">
-              {t(lang, 'प्रीमीयम ₹199 लॉक', 'Premium ₹199 Only')}
+              {t(lang, 'प्रीमीयम ₹49 लॉक', 'Premium ₹49 Only')}
             </span>
           </label>
         </div>

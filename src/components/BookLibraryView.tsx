@@ -6,7 +6,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Crown,
-  Download,
+  ExternalLink,
   Eye,
   FileArchive,
   FileText,
@@ -28,11 +28,14 @@ import type {
 import { ACADEMIC_SESSION, SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import {
   getOfficialBooksForSubject,
+  isAuthorizedOfficialUrl,
   NCERT_CHAPTER_UNIT_TITLES_FIRST_FLIGHT_POEMS,
 } from '../data/textbookCatalog.ts';
-import { apiRequest, downloadPdfSecure, t } from '../lib/api.ts';
+import { apiRequest, buildPdfUrl, getSafeFirebaseStoragePdfUrl, t } from '../lib/api.ts';
+import { pickPdfForLang } from '../lib/langText.ts';
 import { SubjectArtwork } from './SubjectArtwork.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
+import { OfficialTextbookCatalogSection } from './OfficialTextbookCatalogSection.tsx';
 
 export interface SubjectBookSummary {
   subject_id: SubjectId;
@@ -49,6 +52,7 @@ export interface SubjectBookSummary {
   total_subject_pdfs: number;
   complete_book_pdf: CmsPdfItem | null;
   complete_book_pdfs?: CmsPdfItem[];
+  bookPdfUrl?: string | null;
 }
 
 interface Props {
@@ -107,7 +111,7 @@ export function BookLibraryView({
         }
       })
       .catch((err: any) => {
-        if (!cancelled) setError(err?.message || 'पुस्तक लाइब्रेरी लोड करने में त्रुटि आई।');
+        if (!cancelled) setError(err?.message || t(lang, 'पुस्तक लाइब्रेरी लोड करने में त्रुटि आई।', 'Failed to load book library.'));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -227,8 +231,8 @@ export function BookLibraryView({
             <p className="text-sm leading-relaxed text-[#C7C4B8]">
               {t(
                 lang,
-                'UPMSP व NCERT आधिकारिक पाठ्यपुस्तक सूची, अध्यायवार PDF पुस्तकें, नोट्स, प्रश्नोत्तर और 10 वर्षीय PYQ एक स्थान पर। केवल सत्यापित वास्तविक PDF ही दिखाए जाते हैं; अनुपलब्ध PDF पर स्पष्ट रूप से "PDF Not Available" दिखता है।',
-                'Browse official UPMSP & NCERT textbook catalogues across all 6 subjects, chapter PDFs, notes, Q&A, and 10-year PYQs. Only authentic PDFs are shown; unavailable files clearly display "PDF Not Available".'
+                'UPMSP व NCERT आधिकारिक पाठ्यपुस्तक सूची, अध्यायवार "Book PDF Kholo" लिंक, नोट्स और प्रश्नोत्तर एक स्थान पर।',
+                'Browse official UPMSP & NCERT textbooks, chapter-wise "Open Book PDF" links, notes, and Q&A in one place.'
               )}
             </p>
           </div>
@@ -256,7 +260,7 @@ export function BookLibraryView({
                 className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#D9A93E]/50 bg-[#071124] px-3.5 text-xs font-bold text-[#F6DC8C] hover:bg-[#14284C] whitespace-nowrap"
               >
                 <FileArchive className="h-4 w-4 text-[#E8BE59]" />
-                <span>{t(lang, '10 वर्ष PYQ (2016–2025)', '10-Yr PYQ (2016–2025)')}</span>
+                <span>{t(lang, '5 वर्ष PYQ (2022–2026)', '5-Yr PYQ (2022–2026)')}</span>
               </button>
             )}
 
@@ -368,7 +372,7 @@ export function BookLibraryView({
                         ) : (
                           <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
                             <AlertCircle className="h-3 w-3" />
-                            <span>{t(lang, 'PDF Not Available', 'PDF Not Available')}</span>
+                            <span>{t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}</span>
                           </span>
                         )}
                       </div>
@@ -381,38 +385,54 @@ export function BookLibraryView({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 border-t border-[#1E3766] pt-2.5">
-                      {chapterPdf && !chapterPdf.locked && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPdfModal({
-                                filename: chapterPdf.pdf_filename || '',
-                                externalUrl: chapterPdf.storage_provider === 'firebase' ? chapterPdf.storage_url : null,
-                                title: `${ch.chapter_number}. ${t(lang, ch.title_hi, ch.title_en)}`,
-                              })
-                            }
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                            <span>{t(lang, 'ऑनलाइन पढ़ें', 'Read Online')}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void downloadPdfSecure({
-                                filename: chapterPdf.pdf_filename,
-                                externalUrl: chapterPdf.storage_provider === 'firebase' ? chapterPdf.storage_url : null,
-                                downloadName: chapterPdf.pdf_original_name || `${ch.title_en}.pdf`,
-                              }).catch(() => {});
-                            }}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#1E3766] bg-[#0B1830] px-2.5 text-[11px] font-semibold text-[#F4F1E8]"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            <span>{t(lang, 'डाउनलोड', 'Download')}</span>
-                          </button>
-                        </>
-                      )}
+                      {chapterPdf && !chapterPdf.locked ? (() => {
+                        const pickedChapterPdf = pickPdfForLang(chapterPdf, lang);
+                        const openUrl =
+                          (pickedChapterPdf.externalUrl
+                            ? getSafeFirebaseStoragePdfUrl(pickedChapterPdf.externalUrl)
+                            : null) ||
+                          (pickedChapterPdf.filename ? buildPdfUrl(pickedChapterPdf.filename, 'view') : null);
+                        return (
+                          <>
+                            {openUrl ? (
+                              <a
+                                href={chapterPdf.bookPdfUrl || openUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"
+                              >
+                                <BookOpen className="h-3.5 w-3.5" />
+                                <span>{t(lang, 'Book PDF Kholo', 'Open Book PDF')}</span>
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPdfModal({
+                                    filename: pickedChapterPdf.filename || '',
+                                    externalUrl: chapterPdf.bookPdfUrl || pickedChapterPdf.externalUrl,
+                                    title: `${ch.chapter_number}. ${t(lang, ch.title_hi, ch.title_en)}`,
+                                  })
+                                }
+                                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"
+                              >
+                                <BookOpen className="h-3.5 w-3.5" />
+                                <span>{t(lang, 'Book PDF Kholo', 'Open Book PDF')}</span>
+                              </button>
+                            )}
+                          </>
+                        );
+                      })() : !chapterPdf ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="inline-flex min-h-[36px] cursor-not-allowed items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 text-[11px] font-semibold text-amber-200"
+                        >
+                          <BookOpen className="h-3.5 w-3.5 text-amber-300" />
+                          <span>{t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}</span>
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => onOpenSubjectTab(ch.subject_id, 'books', ch.id)}
@@ -451,7 +471,8 @@ export function BookLibraryView({
                 : sum?.complete_book_pdf
                   ? [sum.complete_book_pdf]
                   : [];
-            const completeBookUploaded = Boolean(sum?.complete_book_uploaded);
+            const unifiedBookPdfUrl = sum?.bookPdfUrl || null;
+            const completeBookUploaded = Boolean(unifiedBookPdfUrl || completeBookPdfs.length > 0 || sum?.complete_book_uploaded);
             const chapterBookCount = sum?.chapter_book_pdfs_count || 0;
             const notesCount = sum?.total_notes_count || 0;
             const qaCount = sum?.total_qa_count || 0;
@@ -478,33 +499,17 @@ export function BookLibraryView({
                       {completeBookUploaded ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-950/60 px-2.5 py-0.5 font-semibold text-emerald-300">
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          {t(lang, 'संपूर्ण पुस्तक उपलब्ध', 'Complete Book Ready')}
+                          {t(lang, 'Complete Book Ready', 'Complete Book Ready')}
                         </span>
                       ) : chapterBookCount > 0 ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-sky-950/60 px-2.5 py-0.5 font-semibold text-sky-300">
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          {t(lang, `${chapterBookCount} अध्याय PDF तैयार`, `${chapterBookCount} Chapter PDFs Ready`)}
+                          {t(lang, `${chapterBookCount} Chapter PDFs Uplabdh`, `${chapterBookCount} Chapter PDFs Ready`)}
                         </span>
-                      ) : user?.role === 'admin' && onOpenAdminUpload ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenAdminUpload({
-                              subject: subject.id,
-                              chapterId: '',
-                              contentType: 'book',
-                              mode: 'single',
-                            })
-                          }
-                          className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-amber-400/60 bg-amber-950/45 px-2.5 py-1 text-[11px] font-bold text-amber-200 transition-colors hover:border-[#E8BE59] hover:text-white"
-                        >
-                          <Upload className="h-3 w-3 text-[#E8BE59]" />
-                          <span>{t(lang, 'PDF Not Available · अपलोड', 'PDF Not Available · Upload')}</span>
-                        </button>
                       ) : (
                         <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
                           <AlertCircle className="h-3.5 w-3.5" />
-                          {t(lang, 'PDF Not Available', 'PDF Not Available')}
+                          {t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}
                         </span>
                       )}
                     </div>
@@ -520,7 +525,7 @@ export function BookLibraryView({
                     </p>
 
                     {/* Official Prescribed Books Catalogue List */}
-                    <div className="rounded-xl border border-[#1E3766]/90 bg-[#071124] p-2.5 space-y-1.5">
+                    <div className="rounded-xl border border-[#1E3766]/90 bg-[#071124] p-3 space-y-2">
                       <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#959BB0]">
                         <Library className="h-3 w-3 text-[#E8BE59]" />
                         <span>
@@ -531,23 +536,58 @@ export function BookLibraryView({
                           )}
                         </span>
                       </p>
-                      <div className="space-y-1">
-                        {officialCatalogBooks.map((book) => (
-                          <div key={book.id} className="flex items-start justify-between gap-2 text-[11px]">
-                            <span className="text-[#E6E2D6] leading-snug">
-                              • {t(lang, book.titleHi, book.titleEn)}
-                            </span>
-                            <span
-                              className={`shrink-0 font-semibold ${
-                                book.officialPdfAvailable ? 'text-emerald-300' : 'text-amber-300'
-                              }`}
+                      <div className="space-y-2">
+                        {officialCatalogBooks.map((book) => {
+                          const canOpenOfficial = isAuthorizedOfficialUrl(book.officialPortalUrl);
+                          return (
+                            <div
+                              key={book.id}
+                              className="space-y-1.5 rounded-lg border border-[#1E3766]/70 bg-[#0B1830] p-2.5 text-[11px]"
                             >
-                              {book.officialPdfAvailable
-                                ? t(lang, 'NCERT PDF', 'NCERT PDF')
-                                : t(lang, 'PDF Not Available', 'PDF Not Available')}
-                            </span>
-                          </div>
-                        ))}
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="font-semibold text-[#E6E2D6] leading-snug">
+                                  {t(lang, book.titleHi, book.titleEn)}
+                                </span>
+                                <span
+                                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                    book.officialPdfAvailable
+                                      ? 'bg-emerald-950/70 text-emerald-300'
+                                      : 'bg-amber-950/70 text-amber-300'
+                                  }`}
+                                >
+                                  {book.officialPdfAvailable
+                                    ? t(lang, 'उपलब्ध', 'Available')
+                                    : t(lang, 'अनुपलब्ध', 'Unavailable')}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {canOpenOfficial && (
+                                  <a
+                                    href={book.officialPortalUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-md px-2.5 text-[10px] font-bold transition-colors ${
+                                      book.officialPdfAvailable
+                                        ? 'bg-[#D9A93E]/90 text-[#071124] hover:bg-[#E8BE59]'
+                                        : 'border border-[#D9A93E]/45 bg-[#071124] text-[#F6DC8C] hover:bg-[#14284C]'
+                                    }`}
+                                  >
+                                    <span>
+                                      {book.officialPdfAvailable
+                                        ? t(lang, 'Open Official Book', 'Open Official Book')
+                                        : t(lang, 'UPMSP पोर्टल', 'UPMSP Official')}
+                                    </span>
+                                    <ExternalLink className="h-3 w-3" />
+                                  </a>
+                                )}
+                                <span className="font-mono-tabular text-[10px] text-[#959BB0]">
+                                  {book.chapters.filter((c) => c.available).length}/{book.chapters.length}{' '}
+                                  {t(lang, 'अध्याय', 'ch')}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   </div>
@@ -570,29 +610,43 @@ export function BookLibraryView({
                     </div>
                   </div>
 
-                  {/* Subject Library Coverage Grid */}
-                  <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#1E3766] bg-[#071124] p-3 text-[11px]">
-                    <div>
-                      <p className="text-[#959BB0]">{t(lang, 'कुल अध्याय', 'All Chapters')}</p>
-                      <p className="mt-0.5 font-mono-tabular font-bold text-[#F4F1E8]">{totalChapters}</p>
+                  {/* Subject Library Coverage Grid — Distinct taller cards with 2-line labels */}
+                  <div className="grid grid-cols-2 gap-2.5 text-[11px]">
+                    <div className="flex min-h-[68px] flex-col justify-between rounded-xl border border-[#1E3766] bg-[#071124] p-3">
+                      <p className="font-semibold leading-snug text-[#959BB0] break-words">
+                        {t(lang, 'कुल अध्याय', 'All Chapters')}
+                      </p>
+                      <p className="mt-1 font-mono-tabular text-base font-extrabold leading-none text-[#F4F1E8]">
+                        {totalChapters}
+                      </p>
                     </div>
-                    <div>
-                      <p className="text-[#959BB0]">{t(lang, 'अध्याय बुक PDFs', 'Chapter Book PDFs')}</p>
-                      <p className={`mt-0.5 font-mono-tabular font-bold ${chapterBookCount > 0 ? 'text-emerald-300' : 'text-amber-300'}`}>
+                    <div className="flex min-h-[68px] flex-col justify-between rounded-xl border border-[#1E3766] bg-[#071124] p-3">
+                      <p className="font-semibold leading-snug text-[#959BB0] break-words">
+                        {t(lang, 'अध्याय बुक PDFs', 'Chapter Book PDFs')}
+                      </p>
+                      <p className={`mt-1 font-mono-tabular text-base font-extrabold leading-none ${chapterBookCount > 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
                         {chapterBookCount}/{totalChapters}
                       </p>
                     </div>
-                    <div>
-                      <p className="text-[#959BB0]">{t(lang, 'अध्याय नोट्स', 'Chapter Notes')}</p>
-                      <p className="mt-0.5 font-mono-tabular font-bold text-[#E8BE59]">{notesCount}</p>
+                    <div className="flex min-h-[68px] flex-col justify-between rounded-xl border border-[#1E3766] bg-[#071124] p-3">
+                      <p className="font-semibold leading-snug text-[#959BB0] break-words">
+                        {t(lang, 'अध्याय नोट्स', 'Chapter Notes')}
+                      </p>
+                      <p className="mt-1 font-mono-tabular text-base font-extrabold leading-none text-[#E8BE59]">
+                        {notesCount}
+                      </p>
                     </div>
-                    <div>
-                      <p className="text-[#959BB0]">{t(lang, 'अभ्यास प्रश्नोत्तर', 'Q&A Bank')}</p>
-                      <p className="mt-0.5 font-mono-tabular font-bold text-sky-300">{qaCount}</p>
+                    <div className="flex min-h-[68px] flex-col justify-between rounded-xl border border-[#1E3766] bg-[#071124] p-3">
+                      <p className="font-semibold leading-snug text-[#959BB0] break-words">
+                        {t(lang, 'अभ्यास प्रश्नोत्तर', 'Q&A Bank')}
+                      </p>
+                      <p className="mt-1 font-mono-tabular text-base font-extrabold leading-none text-sky-400">
+                        {qaCount}
+                      </p>
                     </div>
                   </div>
 
-                  {/* Complete Book PDF Section (Supports 1 or Multiple Complete Books, or Honest Unavailable State with Working Navigation) */}
+                  {/* Exact 3-State Book PDF Section: Complete Book -> Chapter PDFs -> PDF Uplabdh Nahi */}
                   {completeBookPdfs.length > 0 ? (
                     <div className="space-y-2.5 rounded-xl border border-emerald-500/35 bg-emerald-950/20 p-3">
                       <p className="text-[11px] font-bold text-emerald-300">
@@ -602,10 +656,13 @@ export function BookLibraryView({
                           `Complete Book PDF (${completeBookPdfs.length})`
                         )}
                       </p>
-                      {completeBookPdfs.map((cb) => (
+                      {completeBookPdfs.map((cb) => {
+                        const pickedCb = pickPdfForLang(cb, lang);
+                        const resolvedExternalUrl = cb.bookPdfUrl || pickedCb.externalUrl;
+                        return (
                         <div key={`cb-${cb.id}`} className="space-y-1.5 border-t border-emerald-500/20 pt-2 first:border-t-0 first:pt-0">
-                          <p className="truncate text-xs font-bold text-emerald-100" title={cb.title}>
-                            {cb.title}
+                          <p className="truncate text-xs font-bold text-emerald-100" title={pickedCb.title}>
+                            {pickedCb.title}
                           </p>
                           <div className="flex flex-wrap items-center gap-2">
                             {cb.locked ? (
@@ -615,69 +672,97 @@ export function BookLibraryView({
                                 className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 text-xs font-bold text-[#071124]"
                               >
                                 <Lock className="h-3.5 w-3.5" />
-                                <span>{user ? t(lang, '₹199 अनलॉक पुस्तक', 'Unlock Book ₹199') : t(lang, 'लॉगिन करें', 'Login')}</span>
+                                <span>{user ? t(lang, '₹49 अनलॉक पुस्तक', 'Unlock Book ₹49') : t(lang, 'लॉगिन करें', 'Login')}</span>
                               </button>
                             ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setPdfModal({
-                                      filename: cb.pdf_filename || '',
-                                      externalUrl:
-                                        cb.storage_provider === 'firebase' ? cb.storage_url : null,
-                                      title: cb.title,
-                                    })
-                                  }
-                                  className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59] whitespace-nowrap"
-                                >
-                                  <BookOpen className="h-3.5 w-3.5" />
-                                  <span>{t(lang, 'OPEN BOOK', 'OPEN BOOK')}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setPdfModal({
-                                      filename: cb.pdf_filename || '',
-                                      externalUrl:
-                                        cb.storage_provider === 'firebase' ? cb.storage_url : null,
-                                      title: cb.title,
-                                    })
-                                  }
-                                  className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-[#D9A93E]/50 bg-[#071124] px-2.5 text-[11px] font-semibold text-[#F6DC8C] hover:bg-[#14284C] whitespace-nowrap"
-                                >
-                                  <Eye className="h-3.5 w-3.5" />
-                                  <span>{t(lang, 'ऑनलाइन पढ़ें', 'READ ONLINE')}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    void downloadPdfSecure({
-                                      filename: cb.pdf_filename,
-                                      externalUrl:
-                                        cb.storage_provider === 'firebase' ? cb.storage_url : null,
-                                      downloadName: cb.pdf_original_name || `${cb.title}.pdf`,
-                                    }).catch(() => {});
-                                  }}
-                                  className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-[#1E3766] bg-[#071124] px-2.5 text-[11px] font-semibold text-[#F4F1E8] hover:border-[#D9A93E] whitespace-nowrap"
-                                >
-                                  <Download className="h-3.5 w-3.5" />
-                                  <span>{t(lang, 'डाउनलोड PDF', 'DOWNLOAD PDF')}</span>
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPdfModal({
+                                    filename: pickedCb.filename || '',
+                                    externalUrl: resolvedExternalUrl,
+                                    title: pickedCb.title,
+                                  })
+                                }
+                                className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59] whitespace-nowrap"
+                              >
+                                <BookOpen className="h-3.5 w-3.5" />
+                                <span>{t(lang, 'Complete Book - PDF Kholo', 'Complete Book - Open PDF')}</span>
+                              </button>
                             )}
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
+                    </div>
+                  ) : unifiedBookPdfUrl ? (
+                    <div className="space-y-2 rounded-xl border border-emerald-500/35 bg-emerald-950/20 p-3">
+                      <p className="text-[11px] font-bold text-emerald-300">
+                        {t(lang, 'संपूर्ण पुस्तक PDF उपलब्ध', 'Complete Book PDF Ready')}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPdfModal({
+                              filename: '',
+                              externalUrl: unifiedBookPdfUrl,
+                              title: t(lang, subject.book_title_hi, subject.book_title_en),
+                            })
+                          }
+                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59] whitespace-nowrap"
+                        >
+                          <BookOpen className="h-3.5 w-3.5" />
+                          <span>{t(lang, 'Complete Book - PDF Kholo', 'Complete Book - Open PDF')}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : chapterBookCount > 0 ? (
+                    <div className="flex flex-col gap-2 rounded-xl border border-sky-500/35 bg-sky-950/20 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-sky-200">
+                          {t(lang, 'अध्याय पुस्तक PDFs उपलब्ध:', 'Chapter Book PDFs Ready:')}
+                        </span>
+                        <span className="font-mono-tabular font-bold text-emerald-300">
+                          {chapterBookCount}/{totalChapters}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onOpenSubjectTab(subject.id, 'books')}
+                          className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"
+                        >
+                          <BookOpen className="h-3.5 w-3.5" />
+                          <span>{t(lang, `Chapter PDF Kholo (${chapterBookCount})`, `Open Chapter PDFs (${chapterBookCount})`)}</span>
+                        </button>
+                        {user?.role === 'admin' && onOpenAdminUpload && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenAdminUpload({
+                                subject: subject.id,
+                                chapterId: '',
+                                contentType: 'book',
+                                mode: 'single',
+                              })
+                            }
+                            className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-[#D9A93E]/50 bg-[#0B1830] px-3 text-[11px] font-bold text-[#F6DC8C] hover:bg-[#14284C]"
+                          >
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>{t(lang, 'अपलोड', 'Upload')}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ) : (
                     <div className="flex flex-col gap-2 rounded-xl border border-[#1E3766] bg-[#071124] p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-[#C7C4B8]">
-                          {t(lang, 'संपूर्ण पुस्तक PDF:', 'Complete Book PDF:')}
+                          {t(lang, 'पुस्तक PDF:', 'Book PDF:')}
                         </span>
                         <span className="font-semibold text-amber-300">
-                          {t(lang, 'PDF Not Available', 'PDF Not Available')}
+                          {t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-2">
@@ -687,11 +772,7 @@ export function BookLibraryView({
                           className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#D9A93E]/45 bg-[#0B1830] px-3 text-[11px] font-bold text-[#F6DC8C] hover:bg-[#14284C]"
                         >
                           <BookOpen className="h-3.5 w-3.5 text-[#E8BE59]" />
-                          <span>
-                            {chapterBookCount > 0
-                              ? t(lang, `अध्यायवार PDF खोलें (${chapterBookCount})`, `Open Chapter PDFs (${chapterBookCount})`)
-                              : t(lang, 'संपूर्ण पुस्तक अनुभाग खोलें', 'Open Complete Book Section')}
-                          </span>
+                          <span>{t(lang, 'अध्याय नोट्स देखें', 'Open Chapter Notes')}</span>
                         </button>
                         {user?.role === 'admin' && onOpenAdminUpload && (
                           <button
@@ -770,19 +851,22 @@ export function BookLibraryView({
         </section>
       )}
 
-      {/* Dedicated Separate 10-Year Previous Year Questions (2016–2025) Quick Launcher */}
+      {/* Full Interactive Official Textbook Catalogue (UPMSP & NCERT Authorized Links) */}
+      <OfficialTextbookCatalogSection lang={lang} subjects={subjects} />
+
+      {/* Dedicated Separate 5-Year Previous Year Questions (2022–2026) Quick Launcher */}
       {onOpenPyq && (
         <section className="flex flex-col gap-4 rounded-2xl border border-[#1E3766] bg-[#0B1830] p-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#E8BE59]">
               <FileArchive className="h-4 w-4" />
-              {t(lang, 'अलग 10-वर्षीय PYQ अनुभाग (2016–2025)', 'Separate 10-Year Previous Year Questions (2016–2025)')}
+              {t(lang, 'अलग 5-वर्षीय PYQ अनुभाग (2022–2026)', 'Separate 5-Year Previous Year Questions (2022–2026)')}
             </span>
             <h2 className="text-lg font-bold text-[#F4F1E8]">
               {t(
                 lang,
-                'पिछले 10 वर्षों के UPMSP बोर्ड प्रश्न-पत्र एवं अध्यायवार PYQ बैंक',
-                'Official UPMSP 10-Year Question Papers & Verified PYQ Archive'
+                'पिछले 5 वर्षों के UPMSP बोर्ड प्रश्न-पत्र एवं अध्यायवार PYQ बैंक',
+                'Official UPMSP 5-Year Question Papers & Verified PYQ Archive'
               )}
             </h2>
             <p className="text-xs text-[#C7C4B8]">
@@ -805,7 +889,7 @@ export function BookLibraryView({
             className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59] whitespace-nowrap shrink-0"
           >
             <FileArchive className="h-4 w-4" />
-            <span>{t(lang, '10 Years PYQ खोलें →', 'Open 10-Year PYQ Section →')}</span>
+            <span>{t(lang, '5 Years PYQ खोलें →', 'Open 5-Year PYQ Section →')}</span>
           </button>
         </section>
       )}
@@ -816,7 +900,7 @@ export function BookLibraryView({
             <Crown className="mt-0.5 h-5 w-5 shrink-0 text-[#E8BE59]" />
             <div className="text-xs text-[#C7C4B8]">
               <p className="font-bold text-[#F4F1E8]">
-                {t(lang, '₹199 वार्षिक सदस्यता से सभी प्रीमियम पुस्तकें व PDF अनलॉक करें', 'Unlock All Premium Textbooks & Chapter PDFs with ₹199 Annual Plan')}
+                {t(lang, '₹49 वार्षिक सदस्यता से सभी प्रीमियम पुस्तकें व PDF अनलॉक करें', 'Unlock All Premium Textbooks & Chapter PDFs with ₹49 Annual Plan')}
               </p>
               <p className="mt-0.5">
                 {t(lang, 'आधिकारिक NCERT पुस्तकें, पाठ्यक्रम और निःशुल्क PDF बिना भुगतान के सीधे पढ़े जा सकते हैं।', 'Official NCERT textbooks, syllabus chapters, and free PDFs are accessible immediately.')}
@@ -828,7 +912,7 @@ export function BookLibraryView({
             onClick={handleLockedClick}
             className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[#D9A93E] px-4 text-xs font-bold text-[#071124] hover:bg-[#E8BE59] shrink-0"
           >
-            {!user ? t(lang, 'छात्र लॉगिन / साइनअप', 'Student Login') : t(lang, '₹199 अनलॉक करें', 'Unlock ₹199')}
+            {!user ? t(lang, 'छात्र लॉगिन / साइनअप', 'Student Login') : t(lang, '₹49 अनलॉक करें', 'Unlock ₹49')}
           </button>
         </div>
       )}

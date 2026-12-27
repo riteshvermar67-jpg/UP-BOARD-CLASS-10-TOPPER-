@@ -11,7 +11,6 @@ import {
   ChevronRight,
   ChevronUp,
   Crown,
-  Download,
   Eye,
   EyeOff,
   FileText,
@@ -42,7 +41,13 @@ import type {
   UserProfile,
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
-import { apiRequest, downloadPdfSecure, t } from '../lib/api.ts';
+import { apiRequest, t } from '../lib/api.ts';
+import {
+  extractNoteSectionForLang,
+  hasDevanagari,
+  pickBilingualTextForLang,
+  pickNotePdfFilename,
+} from '../lib/langText.ts';
 import { auth } from '../firebase.ts';
 import { isFirebaseStudentReady, syncNoteBookmarkToFirestore } from '../lib/firestoreSync.ts';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
@@ -160,9 +165,15 @@ export function NotesView({
   const [appliedSearch, setAppliedSearch] = useState('');
   const [mobileChapterDrawerOpen, setMobileChapterDrawerOpen] = useState(false);
 
-  // Reader UX preferences: Light/Dark mode + Adjustable Text Size
+  // Reader UX preferences: Light/Dark mode + Adjustable Text Size + Notes Language Switch
   const [readerTheme, setReaderTheme] = useState<ReaderTheme>(readStoredTheme);
   const [fontScale, setFontScale] = useState<FontScale>(readStoredFont);
+  const [noteLangMode, setNoteLangMode] = useState<'both' | 'hi' | 'en'>(() =>
+    lang === 'en' ? 'en' : 'hi'
+  );
+  useEffect(() => {
+    setNoteLangMode(lang === 'en' ? 'en' : 'hi');
+  }, [lang]);
 
   const [notes, setNotes] = useState<StudyNoteItem[]>([]);
   const [subjectCounts, setSubjectCounts] = useState<SubjectCountRow[]>([]);
@@ -455,8 +466,8 @@ export function NotesView({
           <p className="mt-2 max-w-3xl text-sm text-[#C7C4B8]">
             {t(
               lang,
-              'सभी 6 विषयों की संपूर्ण अध्याय सूची, सरल हिन्दी व अंग्रेज़ी व्याख्या, गणित चरणबद्ध हल, विज्ञान सूत्र व चित्र, लघु/दीर्घ/महत्वपूर्ण प्रश्नोत्तर, अध्याय MCQ टेस्ट और PDF डाउनलोड।',
-              'Complete chapter index for all 6 subjects with easy Hindi & English explanations, Maths step-by-step solutions, Science formulas & diagrams, short/long/important Q&As, chapter MCQ tests, and PDF downloads.'
+              'सभी 6 विषयों की संपूर्ण अध्याय सूची, सरल हिन्दी व अंग्रेज़ी व्याख्या, गणित चरणबद्ध हल, विज्ञान सूत्र व चित्र, लघु/दीर्घ/महत्वपूर्ण प्रश्नोत्तर और अध्याय MCQ टेस्ट।',
+              'Complete chapter index for all 6 subjects with easy Hindi & English explanations, Maths step-by-step solutions, Science formulas & diagrams, short/long/important Q&As, and chapter MCQ tests.'
             )}
           </p>
         </div>
@@ -535,6 +546,47 @@ export function NotesView({
               </button>
             </div>
 
+            {/* Compact Notes Hindi / English Switch */}
+            <div
+              className="flex items-center gap-0.5 rounded-xl border border-[#1E3766] bg-[#071124] p-1"
+              role="group"
+              aria-label={t(lang, 'नोट्स भाषा बदलें', 'Switch notes language')}
+            >
+              <button
+                type="button"
+                onClick={() => setNoteLangMode('hi')}
+                className={`min-h-[32px] rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                  noteLangMode === 'hi'
+                    ? 'bg-[#D9A93E] text-[#071124]'
+                    : 'text-[#C7C4B8] hover:text-white'
+                }`}
+              >
+                हिंदी
+              </button>
+              <button
+                type="button"
+                onClick={() => setNoteLangMode('en')}
+                className={`min-h-[32px] rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                  noteLangMode === 'en'
+                    ? 'bg-[#D9A93E] text-[#071124]'
+                    : 'text-[#C7C4B8] hover:text-white'
+                }`}
+              >
+                English
+              </button>
+              <button
+                type="button"
+                onClick={() => setNoteLangMode('both')}
+                className={`min-h-[32px] rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                  noteLangMode === 'both'
+                    ? 'bg-[#D9A93E] text-[#071124]'
+                    : 'text-[#C7C4B8] hover:text-white'
+                }`}
+              >
+                {t(lang, 'दोनों', 'Both')}
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setReaderTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
@@ -574,7 +626,9 @@ export function NotesView({
                 <p className={`text-[11px] font-semibold ${mutedText}`}>
                   {t(lang, 'कुल अध्याय (सभी 6 विषय)', 'Total Syllabus Chapters')}
                 </p>
-                <p className="mt-1 font-mono-tabular text-2xl font-bold">{chapters.length || 121}</p>
+                <p className="mt-1 font-mono-tabular text-2xl font-bold">
+                  {chapters.length > 0 ? chapters.length : 'Loading...'}
+                </p>
                 <p className={`mt-1 text-[11px] ${mutedText}`}>
                   {t(lang, '6 विषय · सत्र 2026-27', '6 Subjects · Session 2026-27')}
                 </p>
@@ -634,7 +688,7 @@ export function NotesView({
                 {t(
                   lang,
                   'प्रमाणिकता नीति: बिना सत्यापित संदर्भ के किसी भी नोट को आधिकारिक पाठ्यपुस्तक सामग्री नहीं बताया जाता। अभ्यास एवं नमूना सामग्री पर स्पष्ट रूप से "Sample Notes (नमूना नोट्स)" लिखा रहता है।',
-                  'Authenticity Policy: Unverified notes are never presented as official textbook content and are clearly marked "Sample Notes (नमूना नोट्स)".'
+                  'Authenticity Policy: Unverified notes are never presented as official textbook content and are clearly marked "Sample Notes".'
                 )}
               </span>
             </div>
@@ -947,14 +1001,29 @@ export function NotesView({
                     const sub = SUBJECT_MAP[note.subject];
                     const isExpanded = expandedNoteId === note.id;
                     const activeSection = getActiveSection(note.id);
-                    const hasPdf = Boolean(note.pdf_filename && !note.locked);
+                    const effectiveNotePdf = pickNotePdfFilename(note.pdf_filename, noteLangMode === 'en' ? 'en' : lang);
+                    const hasPdf = Boolean(effectiveNotePdf && !note.locked);
+                    const displayChapterTitle =
+                      noteLangMode === 'en'
+                        ? note.chapter_title_en || (!hasDevanagari(note.chapter) ? note.chapter : `Chapter ${note.chapter_number || ''}`)
+                        : note.chapter;
+                    const displayNoteTitle =
+                      noteLangMode === 'en'
+                        ? note.chapter_title_en
+                          ? `${note.chapter_number ? `Chapter ${note.chapter_number}: ` : ''}${note.chapter_title_en}`
+                          : !hasDevanagari(note.title)
+                            ? note.title
+                            : `${note.chapter_number ? `Chapter ${note.chapter_number}: ` : ''}${displayChapterTitle}`
+                        : note.title;
                     const sectionTabs = getSectionTabsForNote(note);
                     const quizState = chapterQuizByNote[note.id] || {
                       active: false,
                       submitted: false,
                       answers: {},
                     };
-                    const mathsSteps = note.mathsSolutions ? parseStepLines(note.mathsSolutions) : [];
+                    const mathsSteps = note.mathsSolutions
+                      ? parseStepLines(extractNoteSectionForLang(note.mathsSolutions, noteLangMode))
+                      : [];
 
                     // Compute prev/next chapter availability for smooth navigation
                     const subjChapters = chapters
@@ -993,11 +1062,13 @@ export function NotesView({
                                 <span aria-hidden="true">·</span>
                                 <span className="font-semibold">
                                   {note.chapter_number ? `Ch.${note.chapter_number}: ` : ''}
-                                  {note.chapter}
+                                  {displayChapterTitle}
                                 </span>
-                                {note.chapter_title_en && note.chapter_title_en !== note.chapter && (
-                                  <span className="text-[11px]">({note.chapter_title_en})</span>
-                                )}
+                                {noteLangMode !== 'en' &&
+                                  note.chapter_title_en &&
+                                  note.chapter_title_en !== note.chapter && (
+                                    <span className="text-[11px]">({note.chapter_title_en})</span>
+                                  )}
                                 <span aria-hidden="true">·</span>
                                 {note.verified ? (
                                   <span
@@ -1022,7 +1093,7 @@ export function NotesView({
                                 )}
                                 <span
                                   className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                                    note.is_premium
+                                    note.locked
                                       ? isLight
                                         ? 'bg-amber-100 text-amber-900'
                                         : 'bg-[#D9A93E]/15 text-[#F6DC8C]'
@@ -1031,11 +1102,11 @@ export function NotesView({
                                         : 'bg-emerald-500/15 text-emerald-300'
                                   }`}
                                 >
-                                  {note.is_premium ? t(lang, '₹199 प्रीमियम', '₹199 Premium') : t(lang, 'निःशुल्क', 'Free')}
+                                  {note.locked ? t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49') : t(lang, 'निःशुल्क', 'Free')}
                                 </span>
                               </div>
 
-                              <h2 className="text-lg font-bold sm:text-xl leading-snug">{note.title}</h2>
+                              <h2 className="text-lg font-bold sm:text-xl leading-snug">{displayNoteTitle}</h2>
                               {note.source && (
                                 <p className={`text-[11px] ${mutedText}`}>
                                   {t(lang, 'स्रोत / संदर्भ:', 'Source / Reference:')} {note.source}
@@ -1071,35 +1142,20 @@ export function NotesView({
                                 </button>
                               )}
 
-                              {hasPdf && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPdfModal({
-                                        filename: note.pdf_filename!,
-                                        title: `${note.title} (${note.chapter})`,
-                                      })
-                                    }
-                                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${subCardBg}`}
-                                  >
-                                    <FileText className={`h-4 w-4 ${accentHeading}`} />
-                                    <span>{t(lang, 'PDF पढ़ें', 'View PDF')}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      void downloadPdfSecure({
-                                        filename: note.pdf_filename!,
-                                        downloadName: note.pdf_original_name || `${note.title}.pdf`,
-                                      }).catch(() => {});
-                                    }}
-                                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#D9A93E] px-3 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
-                                  >
-                                    <Download className="h-4 w-4" />
-                                    <span>{t(lang, 'PDF डाउनलोड', 'Download PDF')}</span>
-                                  </button>
-                                </>
+                              {hasPdf && effectiveNotePdf && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPdfModal({
+                                      filename: effectiveNotePdf,
+                                      title: `${displayNoteTitle} (${displayChapterTitle})`,
+                                    })
+                                  }
+                                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${subCardBg}`}
+                                >
+                                  <FileText className={`h-4 w-4 ${accentHeading}`} />
+                                  <span>{t(lang, 'PDF पढ़ें', 'View PDF')}</span>
+                                </button>
                               )}
 
                               <button
@@ -1131,19 +1187,20 @@ export function NotesView({
                             {note.locked ? (
                               <div className={`flex flex-col items-center gap-4 rounded-2xl border p-6 text-center ${cardBg}`}>
                                 <Lock className={`h-8 w-8 ${accentHeading}`} />
-                                <div className="space-y-1">
+                                <div className="space-y-2">
                                   <h3 className="text-base font-bold">
-                                    {t(
-                                      lang,
-                                      'यह प्रीमियम अध्याय नोट ₹199 वार्षिक प्लान में उपलब्ध है',
-                                      'This Premium Chapter Note Requires the ₹199 Annual Plan'
-                                    )}
+                                    {t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49')}
                                   </h3>
+                                  {note.introduction && (
+                                    <p className={`max-w-lg text-xs leading-5 line-clamp-2 ${mutedText}`}>
+                                      {note.introduction}
+                                    </p>
+                                  )}
                                   <p className={`max-w-lg text-xs leading-5 ${mutedText}`}>
                                     {t(
                                       lang,
-                                      'सभी अध्याय नोट्स, गणित चरणबद्ध हल, विज्ञान सूत्र व चित्र, अध्याय MCQ टेस्ट एवं PDF डाउनलोड अनलॉक करने के लिए सत्यापित ₹199 वार्षिक सदस्यता (365 दिन) सक्रिय करें।',
-                                      'Unlock full chapter notes, Maths step-by-step solutions, Science formulas & diagrams, chapter MCQ tests, and PDF downloads with a verified ₹199 Annual membership (valid 365 days).'
+                                      'हर विषय का सिर्फ Chapter 1 FREE है। बाकी सभी Chapter के पूरे Notes और PDF ₹49 Premium में तुरंत खुलते हैं।',
+                                      'Only Chapter 1 is FREE per subject. Unlock full notes and PDFs for all remaining chapters in the ₹49 Premium plan.'
                                     )}
                                   </p>
                                 </div>
@@ -1163,7 +1220,7 @@ export function NotesView({
                                       className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#D9A93E] px-5 py-2 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
                                     >
                                       <Crown className="h-4 w-4" />
-                                      <span>{t(lang, '₹199 प्रीमियम अनलॉक करें', 'Unlock with ₹199 Premium')}</span>
+                                      <span>{t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49')}</span>
                                     </button>
                                   )}
                                 </div>
@@ -1201,25 +1258,68 @@ export function NotesView({
                                 {/* Section 1: Easy Hindi Explanation & English Explanation */}
                                 {(activeSection === 'all' || activeSection === 'introduction') && (
                                   <section className={`rounded-xl border p-4 sm:p-5 space-y-4 ${cardBg}`}>
-                                    <div>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E3766]/40 pb-2.5">
                                       <h3 className={`font-bold ${headingFontCls} ${accentHeading}`}>
                                         {t(
                                           lang,
-                                          '1. अध्याय परिचय एवं सरल हिन्दी व्याख्या (Easy Hindi Explanation)',
-                                          '1. Chapter Introduction & Easy Hindi Explanation'
+                                          '1. अध्याय परिचय एवं व्याख्या (Hindi + English)',
+                                          '1. Chapter Explanation (Hindi + English)'
                                         )}
                                       </h3>
-                                      <p className={`mt-2.5 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
-                                        {note.introduction ||
-                                          t(
-                                            lang,
-                                            'इस खंड की सामग्री अभी एडमिन द्वारा जोड़ी जानी शेष है।',
-                                            'This section has not been filled yet.'
-                                          )}
-                                      </p>
+                                      <div className="inline-flex items-center gap-0.5 rounded-lg border border-[#1E3766] bg-[#071124] p-0.5 text-[11px]">
+                                        <button
+                                          type="button"
+                                          onClick={() => setNoteLangMode('hi')}
+                                          className={`rounded-md px-2 py-1 font-bold ${
+                                            noteLangMode === 'hi'
+                                              ? 'bg-[#D9A93E] text-[#071124]'
+                                              : 'text-[#C7C4B8] hover:text-white'
+                                          }`}
+                                        >
+                                          हिंदी
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setNoteLangMode('en')}
+                                          className={`rounded-md px-2 py-1 font-bold ${
+                                            noteLangMode === 'en'
+                                              ? 'bg-[#D9A93E] text-[#071124]'
+                                              : 'text-[#C7C4B8] hover:text-white'
+                                          }`}
+                                        >
+                                          English
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setNoteLangMode('both')}
+                                          className={`rounded-md px-2 py-1 font-bold ${
+                                            noteLangMode === 'both'
+                                              ? 'bg-[#D9A93E] text-[#071124]'
+                                              : 'text-[#C7C4B8] hover:text-white'
+                                          }`}
+                                        >
+                                          {t(lang, 'दोनों', 'Both')}
+                                        </button>
+                                      </div>
                                     </div>
 
-                                    {note.englishExplanation && note.englishExplanation.trim().length > 0 && (
+                                    {noteLangMode !== 'en' && (
+                                      <div>
+                                        <h4 className={`text-xs font-bold ${accentHeading}`}>
+                                          {t(lang, 'सरल हिन्दी व्याख्या (Hindi Notes)', 'Easy Hindi Explanation')}
+                                        </h4>
+                                        <p className={`mt-1.5 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
+                                          {note.introduction ||
+                                            t(
+                                              lang,
+                                              'इस खंड की सामग्री अभी एडमिन द्वारा जोड़ी जानी शेष है।',
+                                              'This section has not been filled yet.'
+                                            )}
+                                        </p>
+                                      </div>
+                                    )}
+
+                                    {noteLangMode !== 'hi' && note.englishExplanation && note.englishExplanation.trim().length > 0 && (
                                       <div
                                         className={`rounded-xl border p-4 ${
                                           isLight
@@ -1250,7 +1350,7 @@ export function NotesView({
                                       {t(lang, '2. महत्वपूर्ण परिभाषाएँ (Important Definitions)', '2. Important Definitions')}
                                     </h3>
                                     <p className={`mt-2.5 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
-                                      {note.definitions ||
+                                      {extractNoteSectionForLang(note.definitions, noteLangMode, note.englishExplanation) ||
                                         t(
                                           lang,
                                           'इस खंड की सामग्री अभी एडमिन द्वारा जोड़ी जानी शेष है।',
@@ -1341,7 +1441,7 @@ export function NotesView({
                                             {t(lang, 'प्रमुख सूत्र व समीकरण (Key Formulas & Equations)', 'Key Formulas & Equations')}
                                           </p>
                                           <p className={`mt-2 whitespace-pre-line font-mono ${bodyFontCls} ${bodyText}`}>
-                                            {note.scienceFormulas}
+                                            {extractNoteSectionForLang(note.scienceFormulas, noteLangMode)}
                                           </p>
                                         </div>
                                       ) : null}
@@ -1353,7 +1453,7 @@ export function NotesView({
                                             <span>{t(lang, 'नामांकित चित्र गाइड (Diagram Guide)', 'Labelled Diagram Guide')}</span>
                                           </p>
                                           <p className={`mt-2 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
-                                            {note.scienceDiagrams}
+                                            {extractNoteSectionForLang(note.scienceDiagrams, noteLangMode)}
                                           </p>
                                         </div>
                                       ) : null}
@@ -1395,7 +1495,7 @@ export function NotesView({
                                       {t(lang, 'लघु उत्तरीय प्रश्न (Short Answer Questions)', 'Short Answer Questions')}
                                     </h3>
                                     <p className={`mt-2.5 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
-                                      {note.shortAnswers ||
+                                      {extractNoteSectionForLang(note.shortAnswers, noteLangMode, note.englishExplanation) ||
                                         t(
                                           lang,
                                           'इस खंड की सामग्री अभी एडमिन द्वारा जोड़ी जानी शेष है।',
@@ -1412,7 +1512,7 @@ export function NotesView({
                                       {t(lang, 'दीर्घ उत्तरीय प्रश्न (Long Answer Questions)', 'Long Answer Questions')}
                                     </h3>
                                     <p className={`mt-2.5 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
-                                      {note.longAnswers ||
+                                      {extractNoteSectionForLang(note.longAnswers, noteLangMode, note.englishExplanation) ||
                                         t(
                                           lang,
                                           'इस खंड की सामग्री अभी एडमिन द्वारा जोड़ी जानी शेष है।',
@@ -1436,7 +1536,7 @@ export function NotesView({
                                       </span>
                                     </h3>
                                     <p className={`mt-2.5 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
-                                      {note.importantQuestions ||
+                                      {extractNoteSectionForLang(note.importantQuestions, noteLangMode, note.englishExplanation) ||
                                         t(
                                           lang,
                                           'इस खंड की सामग्री अभी एडमिन द्वारा जोड़ी जानी शेष है।',
@@ -1536,61 +1636,63 @@ export function NotesView({
                                           const picked = quizState.answers[idx];
                                           return (
                                             <div key={idx} className={`rounded-xl border p-4 space-y-3 ${subCardBg}`}>
-                                              <p className={`font-semibold ${bodyFontCls}`}>
-                                                <span className={`font-mono-tabular mr-2 ${accentHeading}`}>
-                                                  Q{idx + 1}.
-                                                </span>
-                                                {mcq.question}
-                                              </p>
-                                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                                {mcq.options.map((opt, oi) => {
-                                                  const letter = OPTION_LETTERS[oi];
-                                                  const isPicked = picked === letter;
-                                                  const isCorrect = letter === mcq.correctAnswer;
-                                                  let optCls = isLight
-                                                    ? 'border-[#D6CEBC] bg-white text-[#1F2937] hover:border-[#B45309]'
-                                                    : 'border-[#1E3766] bg-[#0B1830] text-[#E6E2D6] hover:border-[#D9A93E]/60';
-                                                  if (!quizState.submitted && isPicked) {
-                                                    optCls = 'border-[#D9A93E] bg-[#D9A93E]/20 font-bold';
-                                                  } else if (quizState.submitted && isCorrect) {
-                                                    optCls = isLight
-                                                      ? 'border-emerald-600 bg-emerald-100 text-emerald-950 font-semibold'
-                                                      : 'border-emerald-500/70 bg-emerald-950/50 text-emerald-200 font-semibold';
-                                                  } else if (quizState.submitted && isPicked && !isCorrect) {
-                                                    optCls = isLight
-                                                      ? 'border-rose-500 bg-rose-100 text-rose-950'
-                                                      : 'border-rose-500/60 bg-rose-950/40 text-rose-200';
-                                                  }
-                                                  return (
-                                                    <button
-                                                      key={letter}
-                                                      type="button"
-                                                      disabled={quizState.submitted}
-                                                      onClick={() => pickQuizAnswer(note.id, idx, letter)}
-                                                      className={`flex min-h-[42px] items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${optCls}`}
-                                                    >
-                                                      <span className="font-mono-tabular font-bold shrink-0">
-                                                        {letter}.
-                                                      </span>
-                                                      <span className="flex-1">{opt}</span>
-                                                      {quizState.submitted && isCorrect && (
-                                                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
-                                                      )}
-                                                      {quizState.submitted && isPicked && !isCorrect && (
-                                                        <XCircle className="h-4 w-4 shrink-0 text-rose-500" />
-                                                      )}
-                                                    </button>
-                                                  );
-                                                })}
-                                              </div>
-                                              {quizState.submitted && mcq.explanation && (
-                                                <p className={`text-xs leading-5 ${mutedText}`}>
-                                                  <strong className={accentHeading}>
-                                                    {t(lang, 'व्याख्या:', 'Explanation:')}
-                                                  </strong>{' '}
-                                                  {mcq.explanation}
+                                                <p className={`font-semibold ${bodyFontCls}`}>
+                                                  <span className={`font-mono-tabular mr-2 ${accentHeading}`}>
+                                                    Q{idx + 1}.
+                                                  </span>
+                                                  {pickBilingualTextForLang(mcq.question, noteLangMode)}
                                                 </p>
-                                              )}
+                                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                                  {mcq.options.map((opt, oi) => {
+                                                    const letter = OPTION_LETTERS[oi];
+                                                    const isPicked = picked === letter;
+                                                    const isCorrect = letter === mcq.correctAnswer;
+                                                    let optCls = isLight
+                                                      ? 'border-[#D6CEBC] bg-white text-[#1F2937] hover:border-[#B45309]'
+                                                      : 'border-[#1E3766] bg-[#0B1830] text-[#E6E2D6] hover:border-[#D9A93E]/60';
+                                                    if (!quizState.submitted && isPicked) {
+                                                      optCls = 'border-[#D9A93E] bg-[#D9A93E]/20 font-bold';
+                                                    } else if (quizState.submitted && isCorrect) {
+                                                      optCls = isLight
+                                                        ? 'border-emerald-600 bg-emerald-100 text-emerald-950 font-semibold'
+                                                        : 'border-emerald-500/70 bg-emerald-950/50 text-emerald-200 font-semibold';
+                                                    } else if (quizState.submitted && isPicked && !isCorrect) {
+                                                      optCls = isLight
+                                                        ? 'border-rose-500 bg-rose-100 text-rose-950'
+                                                        : 'border-rose-500/60 bg-rose-950/40 text-rose-200';
+                                                    }
+                                                    return (
+                                                      <button
+                                                        key={letter}
+                                                        type="button"
+                                                        disabled={quizState.submitted}
+                                                        onClick={() => pickQuizAnswer(note.id, idx, letter)}
+                                                        className={`flex min-h-[42px] items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${optCls}`}
+                                                      >
+                                                        <span className="font-mono-tabular font-bold shrink-0">
+                                                          {letter}.
+                                                        </span>
+                                                        <span className="flex-1">
+                                                          {pickBilingualTextForLang(opt, noteLangMode)}
+                                                        </span>
+                                                        {quizState.submitted && isCorrect && (
+                                                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                                                        )}
+                                                        {quizState.submitted && isPicked && !isCorrect && (
+                                                          <XCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                                                        )}
+                                                      </button>
+                                                    );
+                                                  })}
+                                                </div>
+                                                {quizState.submitted && mcq.explanation && (
+                                                  <p className={`text-xs leading-5 ${mutedText}`}>
+                                                    <strong className={accentHeading}>
+                                                      {t(lang, 'व्याख्या:', 'Explanation:')}
+                                                    </strong>{' '}
+                                                    {pickBilingualTextForLang(mcq.explanation, noteLangMode)}
+                                                  </p>
+                                                )}
                                             </div>
                                           );
                                         })}
@@ -1625,7 +1727,7 @@ export function NotesView({
                                                 <span className={`font-mono-tabular mr-2 ${accentHeading}`}>
                                                   Q{idx + 1}.
                                                 </span>
-                                                {mcq.question}
+                                                {pickBilingualTextForLang(mcq.question, noteLangMode)}
                                               </p>
 
                                               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1659,7 +1761,7 @@ export function NotesView({
                                                       <span className="font-mono-tabular font-bold shrink-0">
                                                         {letter}.
                                                       </span>
-                                                      <span>{opt}</span>
+                                                      <span>{pickBilingualTextForLang(opt, noteLangMode)}</span>
                                                     </button>
                                                   );
                                                 })}
@@ -1706,7 +1808,7 @@ export function NotesView({
                                                   <strong className={accentHeading}>
                                                     {t(lang, 'व्याख्या:', 'Explanation:')}
                                                   </strong>{' '}
-                                                  {mcq.explanation}
+                                                  {pickBilingualTextForLang(mcq.explanation, noteLangMode)}
                                                 </p>
                                               )}
                                             </div>
@@ -1724,7 +1826,7 @@ export function NotesView({
                                       {t(lang, 'अध्याय सारांश (Chapter Summary)', 'Chapter Summary')}
                                     </h3>
                                     <p className={`mt-2.5 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
-                                      {note.summary ||
+                                      {extractNoteSectionForLang(note.summary, noteLangMode, note.englishExplanation) ||
                                         t(
                                           lang,
                                           'इस खंड की सामग्री अभी एडमिन द्वारा जोड़ी जानी शेष है।',

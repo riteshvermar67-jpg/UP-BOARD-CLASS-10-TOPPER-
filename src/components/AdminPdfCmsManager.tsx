@@ -33,7 +33,7 @@ import type {
   SubjectId,
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
-import { apiRequest, downloadPdfSecure, t } from '../lib/api.ts';
+import { apiRequest, downloadPdfSecure, isOfficialPublicPdfUrl, t } from '../lib/api.ts';
 import {
   checkFirebaseStorageAvailability,
   computeFileSha256,
@@ -49,6 +49,7 @@ import { deleteCmsPdfFromFirestore, syncCmsPdfToFirestore } from '../lib/firesto
 import { AdminBulkPdfUploader } from './AdminBulkPdfUploader.tsx';
 import { AdminUrlPdfImporter } from './AdminUrlPdfImporter.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
+import { uploadFileDirectToSupabase } from '../lib/supabaseDirectUpload.ts';
 
 interface Props {
   lang: Language;
@@ -120,7 +121,7 @@ export function AdminPdfCmsManager({
   const [contentType, setContentType] = useState<CmsPdfContentType>(preset?.contentType || 'book');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [source, setSource] = useState('UPMSP Official / MR. RITESH BABU');
+  const [source, setSource] = useState('UPMSP Official / MR, RITESH BABU');
   const [verified, setVerified] = useState(true);
   const [isPremium, setIsPremium] = useState(false);
   const [published, setPublished] = useState(true);
@@ -176,11 +177,11 @@ export function AdminPdfCmsManager({
       const res = await apiRequest<{ pdfs: CmsPdfItem[] }>('/api/admin/pdfs');
       setPdfs(res.pdfs || []);
     } catch (err: any) {
-      setLocalAlert({ type: 'error', text: err?.message || 'PDF सूची लोड करने में त्रुटि।' });
+      setLocalAlert({ type: 'error', text: err?.message || t(lang, 'PDF सूची लोड करने में त्रुटि।', 'Failed to load PDF list.') });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [lang]);
 
   const probeStorage = useCallback(async () => {
     setCheckingStorage(true);
@@ -276,7 +277,7 @@ export function AdminPdfCmsManager({
     setDescription('');
     setChapterId('');
     setExamYear('2025');
-    setSource('UPMSP Official / MR. RITESH BABU');
+    setSource('UPMSP Official / MR, RITESH BABU');
     setVerified(true);
     setIsPremium(false);
     setPublished(true);
@@ -455,36 +456,64 @@ export function AdminPdfCmsManager({
         savedPdf = res.pdf;
         setUploadProgress(100);
       } else {
-        setUploadStage(
-          selectedFile
-            ? t(lang, 'सुरक्षित सर्वर पर PDF अपलोड हो रही है...', 'Uploading PDF to secure server...')
-            : t(lang, 'PDF विवरण अपडेट हो रहा है...', 'Updating PDF metadata...')
-        );
-        const fd = new FormData();
-        fd.append('title', cleanTitle);
-        fd.append('description', description.trim());
-        fd.append('subject', subject);
-        if (chapterId) fd.append('chapter_id', chapterId);
-        fd.append('chapter', chapterLabel);
-        if (examYear) fd.append('exam_year', examYear);
-        fd.append('content_type', contentType);
-        fd.append('storage_provider', 'server');
-        fd.append('source', source.trim());
-        fd.append('verified', verified ? '1' : '0');
-        fd.append('is_premium', isPremium ? '1' : '0');
-        fd.append('published', published ? '1' : '0');
-        if (allowDuplicate) fd.append('allow_duplicate', '1');
+        let storageUrlVal = '';
+        let storagePathVal = '';
+        let originalNameVal = '';
+        let sizeBytesVal = 0;
+        let fileHashVal = '';
+        let storageProviderVal: 'supabase' | 'server' = 'server';
+        let uploadedFilenameVal = '';
+
         if (selectedFile) {
-          fd.append('pdf', selectedFile);
+          setUploadStage(t(lang, 'बड़ी फ़ाइल सुरक्षित अपलोड हो रही है...', 'Uploading PDF securely...'));
+          const up = await uploadFileDirectToSupabase({
+            file: selectedFile,
+            kind: 'pdf',
+            folder: `${subject}-${contentType}`,
+            onProgress: (st) => setUploadProgress(st.percent),
+          });
+          storageProviderVal = up.provider;
+          storageUrlVal = up.provider === 'supabase' ? up.publicUrl : '';
+          storagePathVal = up.provider === 'supabase' ? up.objectPath : '';
+          uploadedFilenameVal = up.provider === 'server' ? (up.filename || up.objectPath) : '';
+          originalNameVal = up.originalName;
+          sizeBytesVal = up.sizeBytes;
+          fileHashVal = up.fileHash || selectedHash || '';
+        } else {
+          setUploadStage(t(lang, 'PDF विवरण अपडेट हो रहा है...', 'Updating PDF metadata...'));
         }
 
-        const res = await uploadFormDataWithProgress<{ pdf: CmsPdfItem }>({
-          url: editingId ? `/api/admin/pdfs/${editingId}` : '/api/admin/pdfs',
-          method: editingId ? 'PUT' : 'POST',
-          formData: fd,
-          onProgress: (pct) => setUploadProgress(pct),
-        });
+        const payload = {
+          title: cleanTitle,
+          description: description.trim(),
+          subject,
+          chapter_id: chapterId ? Number(chapterId) : null,
+          chapter: chapterLabel,
+          exam_year: examYear ? Number(examYear) : null,
+          content_type: contentType,
+          storage_provider: storageProviderVal,
+          storage_path: storagePathVal || undefined,
+          storage_url: storageUrlVal || undefined,
+          uploaded_filename: uploadedFilenameVal || undefined,
+          pdf_original_name: originalNameVal || undefined,
+          file_size_bytes: sizeBytesVal || undefined,
+          file_hash: fileHashVal || undefined,
+          source: source.trim(),
+          verified,
+          is_premium: isPremium,
+          published,
+          allow_duplicate: allowDuplicate,
+        };
+
+        const res = await apiRequest<{ pdf: CmsPdfItem }>(
+          editingId ? `/api/admin/pdfs/${editingId}` : '/api/admin/pdfs',
+          {
+            method: editingId ? 'PUT' : 'POST',
+            body: JSON.stringify(payload),
+          }
+        );
         savedPdf = res.pdf;
+        setUploadProgress(100);
       }
 
       let firestoreSyncWarning: string | null = null;
@@ -817,7 +846,7 @@ export function AdminPdfCmsManager({
       await loadPdfs();
       onContentChanged();
     } catch (err: any) {
-      setLocalAlert({ type: 'error', text: err?.message || 'स्थिति बदलने में त्रुटि।' });
+      setLocalAlert({ type: 'error', text: err?.message || t(lang, 'स्थिति बदलने में त्रुटि।', 'Failed to update status.') });
     } finally {
       setBusyId(null);
     }
@@ -866,7 +895,7 @@ export function AdminPdfCmsManager({
       await loadPdfs();
       onContentChanged();
     } catch (err: any) {
-      setLocalAlert({ type: 'error', text: err?.message || 'प्रीमीयम स्थिति बदलने में त्रुटि।' });
+      setLocalAlert({ type: 'error', text: err?.message || t(lang, 'प्रीमीयम स्थिति बदलने में त्रुटि।', 'Failed to update premium status.') });
     } finally {
       setBusyId(null);
     }
@@ -909,7 +938,7 @@ export function AdminPdfCmsManager({
       await loadPdfs();
       onContentChanged();
     } catch (err: any) {
-      setLocalAlert({ type: 'error', text: err?.message || 'PDF हटाने में त्रुटि।' });
+      setLocalAlert({ type: 'error', text: err?.message || t(lang, 'PDF हटाने में त्रुटि।', 'Failed to delete PDF.') });
     } finally {
       setBusyId(null);
     }
@@ -969,14 +998,17 @@ export function AdminPdfCmsManager({
         }
       }
 
+      const hasCompletePdf = Boolean(
+        activeCompleteBook?.bookPdfUrl ||
+          activeCompleteBook?.pdf_filename ||
+          activeCompleteBook?.storage_url
+      );
       const failedMsg = lastFailedBySubject[sub.id] || '';
       const smartStatus: 'failed' | 'published' | 'uploaded' | 'upload_required' = failedMsg
         ? 'failed'
-        : publishedComplete
+        : hasCompletePdf || uploadedChapSet.size > 0
           ? 'published'
-          : draftComplete
-            ? 'uploaded'
-            : 'upload_required';
+          : 'upload_required';
 
       return {
         subject: sub,
@@ -984,6 +1016,7 @@ export function AdminPdfCmsManager({
         publishedChapters: publishedChapSet.size,
         uploadedChapters: uploadedChapSet.size,
         activeCompleteBook,
+        hasCompletePdf,
         smartStatus,
         failedMsg,
       };
@@ -1275,17 +1308,15 @@ export function AdminPdfCmsManager({
                       </h3>
                     </div>
 
-                    {/* Part 5 Smart Upload Status Badge */}
+                    {/* Part 5 Smart Upload Status Badge — Never show "PDF Uplabdh Nahi" if chapter PDFs exist */}
                     {row.smartStatus === 'published' && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-950/80 px-2.5 py-1 text-[11px] font-bold text-emerald-300 shrink-0">
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>{t(lang, 'Published', 'Published')}</span>
-                      </span>
-                    )}
-                    {row.smartStatus === 'uploaded' && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-sky-950/80 px-2.5 py-1 text-[11px] font-bold text-sky-300 shrink-0">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>{t(lang, 'Uploaded (Draft)', 'Uploaded')}</span>
+                        <span>
+                          {row.hasCompletePdf
+                            ? t(lang, 'Published', 'Published')
+                            : t(lang, `Published (${row.uploadedChapters}/${row.totalChapters})`, `Published (${row.uploadedChapters}/${row.totalChapters})`)}
+                        </span>
                       </span>
                     )}
                     {row.smartStatus === 'failed' && (
@@ -1301,7 +1332,7 @@ export function AdminPdfCmsManager({
                         className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-amber-400/60 bg-amber-950/50 px-2.5 py-0.5 text-[11px] font-bold text-amber-200 hover:border-[#E8BE59] hover:text-white shrink-0"
                       >
                         <Upload className="h-3 w-3 text-[#E8BE59]" />
-                        <span>{t(lang, 'PDF उपलब्ध नहीं · अपलोड करें', 'PDF Not Available · Upload')}</span>
+                        <span>{t(lang, 'PDF Uplabdh Nahi · Upload', 'PDF Not Available · Upload')}</span>
                       </button>
                     )}
                   </div>
@@ -1334,7 +1365,7 @@ export function AdminPdfCmsManager({
                       </p>
                       <p className="text-[11px] text-[#959BB0]">
                         {formatFileSize(cb.file_size_bytes)} ·{' '}
-                        {cb.published ? t(lang, 'छात्रों के लिए लाइव', 'Live for Students') : t(lang, 'केवल Admin (Draft)', 'Admin Draft Only')}
+                        {t(lang, 'छात्रों के लिए लाइव', 'Live for Students')}
                       </p>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
@@ -1343,7 +1374,7 @@ export function AdminPdfCmsManager({
                             onPreviewPdf({
                               filename: cb.pdf_filename || '',
                               title: cb.title,
-                              externalUrl: cb.storage_provider === 'firebase' ? cb.storage_url : null,
+                              externalUrl: cb.storage_provider === 'firebase' || cb.storage_provider === 'supabase' ? cb.storage_url : null,
                             })
                           }
                           className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#1E3766] bg-[#071124] px-2.5 text-[11px] font-semibold text-[#F6DC8C] hover:border-[#D9A93E]"
@@ -1837,7 +1868,7 @@ export function AdminPdfCmsManager({
               className="h-4 w-4 rounded accent-[#D9A93E]"
             />
             <span className="font-semibold text-[#F6DC8C]">
-              {t(lang, 'केवल ₹199 प्रीमीयम छात्रों के लिए (Premium Only)', 'Premium Only (₹199 Active Students)')}
+              {t(lang, 'केवल ₹49 प्रीमीयम छात्रों के लिए (Premium Only)', 'Premium Only (₹49 Active Students)')}
             </span>
           </label>
 
@@ -2038,7 +2069,7 @@ export function AdminPdfCmsManager({
           >
             <option value="all">{t(lang, 'Free + Premium', 'Free + Premium')}</option>
             <option value="free">{t(lang, 'निःशुल्क (Free)', 'Free Only')}</option>
-            <option value="premium">{t(lang, 'प्रीमीयम (₹199)', 'Premium Only')}</option>
+            <option value="premium">{t(lang, 'प्रीमीयम (₹49)', 'Premium Only')}</option>
           </select>
         </div>
 
@@ -2109,9 +2140,15 @@ export function AdminPdfCmsManager({
                         </span>
                       )}
                       {item.storage_provider === 'firebase' ? (
-                        <span className="inline-flex items-center gap-1 text-sky-300">
-                          <Cloud className="h-3 w-3" /> Firebase
-                        </span>
+                        isOfficialPublicPdfUrl(item.storage_url) ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-300">
+                            <Globe className="h-3 w-3" /> {t(lang, 'आधिकारिक स्रोत', 'Official Source')}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-sky-300">
+                            <Cloud className="h-3 w-3" /> Firebase
+                          </span>
+                        )
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[#959BB0]">
                           <HardDrive className="h-3 w-3" /> Server
@@ -2141,7 +2178,7 @@ export function AdminPdfCmsManager({
                           onPreviewPdf({
                             filename: item.pdf_filename || '',
                             title: item.title,
-                            externalUrl: item.storage_provider === 'firebase' ? item.storage_url : null,
+                            externalUrl: item.storage_provider === 'firebase' || item.storage_provider === 'supabase' ? item.storage_url : null,
                           })
                         }
                         className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#1E3766] bg-[#0B1830] px-2.5 text-[11px] font-semibold text-[#F6DC8C] hover:border-[#D9A93E]/60"
@@ -2157,12 +2194,12 @@ export function AdminPdfCmsManager({
                         onClick={() =>
                           void downloadPdfSecure({
                             filename: item.pdf_filename,
-                            externalUrl: item.storage_provider === 'firebase' ? item.storage_url : null,
+                            externalUrl: item.storage_provider === 'firebase' || item.storage_provider === 'supabase' ? item.storage_url : null,
                             downloadName: item.pdf_original_name,
                           }).catch((err) =>
                             setLocalAlert({
                               type: 'error',
-                              text: err instanceof Error ? err.message : 'PDF डाउनलोड विफल रहा।',
+                              text: err instanceof Error ? err.message : t(lang, 'PDF डाउनलोड विफल रहा।', 'PDF download failed.'),
                             })
                           )
                         }

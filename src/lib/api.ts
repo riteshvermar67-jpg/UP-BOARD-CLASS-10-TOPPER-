@@ -19,6 +19,52 @@ export function isManualAuthInProgress(): boolean {
   return manualAuthInProgress;
 }
 
+const API_TIMEOUT_MS = 20000;
+const BLOB_TIMEOUT_MS = 30000;
+
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const externalSignal = options.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+  } catch (err: any) {
+    if (timedOut) {
+      const timeoutErr = new Error(
+        'नेटवर्क बहुत धीमा है — कृपया दोबारा कोशिश करें। (Network is slow — please try again.)'
+      ) as Error & { code?: string };
+      timeoutErr.code = 'REQUEST_TIMEOUT';
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
 export async function apiRequest<T = any>(
   url: string,
   options: RequestInit = {}
@@ -31,15 +77,23 @@ export async function apiRequest<T = any>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(url, {
-    credentials: 'same-origin',
-    ...options,
-    headers,
-  });
+  const res = await fetchWithTimeout(
+    url,
+    {
+      credentials: 'same-origin',
+      ...options,
+      headers,
+    },
+    API_TIMEOUT_MS
+  );
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data?.error || `Request failed (${res.status})`) as Error & {
+    const fallbackError =
+      res.status === 413
+        ? 'फ़ाइल का आकार सीमा से बड़ा है — कृपया स्वचालित chunk upload से Retry करें (100 MB+ तक की फ़ाइल भी सुरक्षित अपलोड होगी)।'
+        : `Request failed (${res.status})`;
+    const err = new Error(data?.error || fallbackError) as Error & {
       status?: number;
       code?: string;
     };
@@ -55,14 +109,35 @@ export function buildPdfUrl(filename: string, mode: 'view' | 'download'): string
   return `/api/pdfs/${encodeURIComponent(filename)}?${params.toString()}`;
 }
 
+const TRUSTED_EXTERNAL_PDF_HOSTS = new Set([
+  'firebasestorage.googleapis.com',
+  'storage.googleapis.com',
+  'ncert.nic.in',
+  'www.upmsp.edu.in',
+]);
+
+export function isOfficialPublicPdfUrl(url?: string | null): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'ncert.nic.in' || parsed.hostname === 'www.upmsp.edu.in')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function getSafeFirebaseStoragePdfUrl(url?: string | null): string | null {
   if (!url) return null;
   try {
     const parsed = new URL(url);
-    if (
-      parsed.protocol === 'https:' &&
-      (parsed.hostname === 'firebasestorage.googleapis.com' || parsed.hostname === 'storage.googleapis.com')
-    ) {
+    const isTrustedHost =
+      TRUSTED_EXTERNAL_PDF_HOSTS.has(parsed.hostname) ||
+      parsed.hostname.endsWith('.supabase.co') ||
+      parsed.hostname.endsWith('.supabase.in');
+    if (parsed.protocol === 'https:' && isTrustedHost) {
       return parsed.toString();
     }
   } catch {
@@ -76,10 +151,14 @@ export async function fetchPdfBlob(filename: string, mode: 'view' | 'download' =
   if (authTokenInMemory) {
     headers.set('Authorization', `Bearer ${authTokenInMemory}`);
   }
-  const res = await fetch(buildPdfUrl(filename, mode), {
-    credentials: 'same-origin',
-    headers,
-  });
+  const res = await fetchWithTimeout(
+    buildPdfUrl(filename, mode),
+    {
+      credentials: 'same-origin',
+      headers,
+    },
+    BLOB_TIMEOUT_MS
+  );
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     const err = new Error(data?.error || `PDF load failed (${res.status})`) as Error & { status?: number };
@@ -108,7 +187,9 @@ export async function downloadPdfSecure(params: {
     anchor.href = safeExternal;
     anchor.target = '_blank';
     anchor.rel = 'noopener noreferrer';
-    if (params.downloadName) anchor.download = params.downloadName;
+    if (params.downloadName && !isOfficialPublicPdfUrl(safeExternal)) {
+      anchor.download = params.downloadName;
+    }
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -136,10 +217,14 @@ export async function fetchDoubtImageBlob(imageUrl: string): Promise<Blob> {
   if (authTokenInMemory) {
     headers.set('Authorization', `Bearer ${authTokenInMemory}`);
   }
-  const res = await fetch(imageUrl, {
-    credentials: 'same-origin',
-    headers,
-  });
+  const res = await fetchWithTimeout(
+    imageUrl,
+    {
+      credentials: 'same-origin',
+      headers,
+    },
+    BLOB_TIMEOUT_MS
+  );
   if (!res.ok) {
     throw new Error(`Doubt image load failed (${res.status})`);
   }

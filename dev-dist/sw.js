@@ -79,7 +79,7 @@ define(['./workbox-cc1d1889'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "0.sm5cs6frago"
+    "revision": "0.vlqejaspes8"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
@@ -99,6 +99,5 @@ define(['./workbox-cc1d1889'], (function (workbox) { 'use strict';
     url
   }) => url.pathname.startsWith("/api/") || /^\/(?:payment|subscription|checkout|auth|admin)(?:\/|$)/.test(url.pathname), new workbox.NetworkOnly(), 'GET');
   workbox.registerRoute(/^https:\/\/(?:identitytoolkit|securetoken|firestore|fcm|firebaseinstallations)\.googleapis\.com\/.*/i, new workbox.NetworkOnly(), 'GET');
-  workbox.registerRoute(/^https:\/\/(?:checkout|api|lumberjack)\.razorpay\.com\/.*/i, new workbox.NetworkOnly(), 'GET');
 
 }));

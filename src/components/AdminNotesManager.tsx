@@ -24,7 +24,13 @@ import type {
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
 import { deleteStudyNoteFromFirestore, syncStudyNoteToFirestore } from '../lib/firestoreSync.ts';
-import { formatFileSize, validatePdfFileClient } from '../lib/firebaseStorage.ts';
+import { formatFileSize } from '../lib/firebaseStorage.ts';
+import {
+  IDLE_UPLOAD_PROGRESS,
+  uploadFileDirectToSupabase,
+  type DirectUploadProgressState,
+} from '../lib/supabaseDirectUpload.ts';
+import { DirectUploadProgress } from './DirectUploadProgress.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
 
 interface Props {
@@ -84,6 +90,7 @@ export function AdminNotesManager({
   const [isPremium, setIsPremium] = useState(false);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [pdfFileError, setPdfFileError] = useState('');
+  const [pdfUploadProgress, setPdfUploadProgress] = useState<DirectUploadProgressState>(IDLE_UPLOAD_PROGRESS);
   const [localPreviewFile, setLocalPreviewFile] = useState<File | null>(null);
   const [existingPdf, setExistingPdf] = useState<{ filename: string; originalName: string } | null>(null);
 
@@ -93,11 +100,11 @@ export function AdminNotesManager({
       const res = await apiRequest<{ notes: StudyNoteItem[] }>('/api/admin/notes');
       setNotes(res.notes || []);
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'नोट्स सूची लोड नहीं हो सकी।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'नोट्स सूची लोड नहीं हो सकी।', 'Failed to load notes list.') });
     } finally {
       setLoading(false);
     }
-  }, [onFeedback]);
+  }, [onFeedback, lang]);
 
   useEffect(() => {
     void loadAdminNotes();
@@ -153,14 +160,9 @@ export function AdminNotesManager({
 
   const handlePdfPick = async (file: File | null) => {
     setPdfFileError('');
+    setPdfUploadProgress(IDLE_UPLOAD_PROGRESS);
     if (!file) {
       setPdfFile(null);
-      return;
-    }
-    const validation = await validatePdfFileClient(file);
-    if (!validation.valid) {
-      setPdfFile(null);
-      setPdfFileError(t(lang, validation.errorHi || 'अमान्य PDF फ़ाइल।', validation.errorEn || 'Invalid PDF file.'));
       return;
     }
     setPdfFile(file);
@@ -278,37 +280,52 @@ export function AdminNotesManager({
         }
       }
 
-      const formData = new FormData();
-      formData.append('subject', subject);
-      if (chapterId) formData.append('chapter_id', chapterId);
-      formData.append('chapter', resolvedChapter);
-      formData.append('title', title.trim());
-      formData.append('introduction', introduction.trim());
-      formData.append('englishExplanation', englishExplanation.trim());
-      formData.append('definitions', definitions.trim());
-      formData.append('mathsSolutions', mathsSolutions.trim());
-      formData.append('scienceFormulas', scienceFormulas.trim());
-      formData.append('scienceDiagrams', scienceDiagrams.trim());
-      formData.append('diagramImageUrl', diagramImageUrl.trim());
-      formData.append('shortAnswers', shortAnswers.trim());
-      formData.append('longAnswers', longAnswers.trim());
-      formData.append('importantQuestions', importantQuestions.trim());
-      formData.append('mcqs', JSON.stringify(cleanedMcqs));
-      formData.append('summary', summary.trim());
-      formData.append('source', source.trim());
-      formData.append('verified', verified ? '1' : '0');
-      formData.append('published', published ? '1' : '0');
-      formData.append('is_premium', isPremium ? '1' : '0');
+      let uploadedPdfUrl = '';
+      let uploadedPdfFilename = '';
+      let uploadedPdfName = '';
       if (pdfFile) {
-        formData.append('pdf', pdfFile);
+        const up = await uploadFileDirectToSupabase({
+          file: pdfFile,
+          kind: 'pdf',
+          folder: `notes-${subject}`,
+          onProgress: setPdfUploadProgress,
+        });
+        uploadedPdfUrl = up.provider === 'supabase' ? up.publicUrl : '';
+        uploadedPdfFilename = up.provider === 'server' ? (up.filename || up.objectPath) : '';
+        uploadedPdfName = up.originalName;
       }
 
       const endpoint = editingId ? `/api/admin/notes/${editingId}` : '/api/admin/notes';
       const method = editingId ? 'PUT' : 'POST';
       const res = await apiRequest<{ id?: number; note: StudyNoteItem }>(endpoint, {
         method,
-        body: formData,
+        body: JSON.stringify({
+          subject,
+          chapter_id: chapterId || undefined,
+          chapter: resolvedChapter,
+          title: title.trim(),
+          introduction: introduction.trim(),
+          englishExplanation: englishExplanation.trim(),
+          definitions: definitions.trim(),
+          mathsSolutions: mathsSolutions.trim(),
+          scienceFormulas: scienceFormulas.trim(),
+          scienceDiagrams: scienceDiagrams.trim(),
+          diagramImageUrl: diagramImageUrl.trim(),
+          shortAnswers: shortAnswers.trim(),
+          longAnswers: longAnswers.trim(),
+          importantQuestions: importantQuestions.trim(),
+          mcqs: cleanedMcqs,
+          summary: summary.trim(),
+          source: source.trim(),
+          verified: verified ? '1' : '0',
+          published: published ? '1' : '0',
+          is_premium: isPremium ? '1' : '0',
+          storage_url: uploadedPdfUrl || undefined,
+          uploaded_filename: uploadedPdfFilename || undefined,
+          pdf_original_name: uploadedPdfName || undefined,
+        }),
       });
+      setPdfUploadProgress(IDLE_UPLOAD_PROGRESS);
 
       const saved = res.note;
       if (firebaseAdminLinked && saved) {
@@ -352,7 +369,7 @@ export function AdminNotesManager({
       await loadAdminNotes();
       onContentChanged();
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'नोट्स सेव करने में त्रुटि आई।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'नोट्स सेव करने में त्रुटि आई।', 'Failed to save notes.') });
     } finally {
       setSaving(false);
     }
@@ -400,7 +417,7 @@ export function AdminNotesManager({
           : t(lang, 'नोट्स अप्रकाशित (Unpublished Draft) कर दिए गए।', 'Notes unpublished (hidden from students).'),
       });
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'प्रकाशन स्थिति बदलने में त्रुटि।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'प्रकाशन स्थिति बदलने में त्रुटि।', 'Failed to update publish status.') });
     }
   };
 
@@ -416,7 +433,7 @@ export function AdminNotesManager({
       onFeedback({ type: 'success', text: t(lang, 'अध्याय नोट्स सफलतापूर्वक हटा दिए गए।', 'Chapter notes deleted permanently.') });
       onContentChanged();
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'नोट्स हटाने में त्रुटि।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'नोट्स हटाने में त्रुटि।', 'Failed to delete notes.') });
     }
   };
 
@@ -489,7 +506,7 @@ export function AdminNotesManager({
                 if (found) {
                   setChapterName(found.title_hi);
                   if (!title.trim()) {
-                    setTitle(`${found.title_hi} — संपूर्ण अध्याय नोट्स`);
+                    setTitle(t(lang, `${found.title_hi} — संपूर्ण अध्याय नोट्स`, `${found.title_en} — Complete Chapter Notes`));
                   }
                 }
               }}
@@ -821,7 +838,7 @@ export function AdminNotesManager({
 
           <div className="space-y-1.5">
             <span className="text-xs font-semibold text-[#C7C4B8]">
-              {t(lang, 'नोट्स PDF अपलोड करें (वैकल्पिक · अधिकतम 25 MB)', 'Upload Notes PDF (Optional · max 25 MB)')}
+              {t(lang, 'नोट्स PDF अपलोड करें (वैकल्पिक · कोई MB लिमिट नहीं)', 'Upload Notes PDF (Optional · no MB limit)')}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex min-h-[44px] flex-1 min-w-[200px] cursor-pointer items-center gap-2 rounded-xl border border-dashed border-[#D9A93E]/50 bg-[#071124] px-3.5 text-xs text-[#F6DC8C] hover:border-[#E8BE59]">
@@ -863,6 +880,7 @@ export function AdminNotesManager({
                 </>
               )}
             </div>
+            <DirectUploadProgress state={pdfUploadProgress} />
             {pdfFileError && <p className="text-[11px] font-semibold text-rose-300">{pdfFileError}</p>}
           </div>
         </div>
@@ -942,7 +960,7 @@ export function AdminNotesManager({
                   isPremium ? 'bg-[#D9A93E] text-[#071124]' : 'text-[#959BB0]'
                 }`}
               >
-                {t(lang, '₹199 प्रीमियम', '₹199 Premium')}
+                {t(lang, '₹49 प्रीमियम', '₹49 Premium')}
               </button>
             </div>
           </div>

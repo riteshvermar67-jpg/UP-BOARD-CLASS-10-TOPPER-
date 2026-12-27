@@ -14,7 +14,6 @@ import {
   Clock,
   CloudCheck,
   Crown,
-  Download,
   Eye,
   FileText,
   GraduationCap,
@@ -58,7 +57,8 @@ import type {
 } from '../types.ts';
 import { onAuthStateChanged } from 'firebase/auth';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
-import { apiRequest, downloadPdfSecure, t } from '../lib/api.ts';
+import { apiRequest, t } from '../lib/api.ts';
+import { maskPhoneNumber } from '../lib/privacy.ts';
 import { auth } from '../firebase.ts';
 import {
   ensureStudentDocInFirestore,
@@ -68,7 +68,12 @@ import {
   type FirestoreStudentDashboardCloudData,
   type FirestoreStudentDoc,
 } from '../lib/firestoreSync.ts';
-import { getOnlineTestCategoryLabel } from './OnlineTestSeriesSection.tsx';
+import {
+  formatBilingualExplanation,
+  formatBilingualOption,
+  formatBilingualQuestion,
+  getOnlineTestCategoryLabel,
+} from './OnlineTestSeriesSection.tsx';
 import { StudentPerformanceGraphs } from './StudentPerformanceGraphs.tsx';
 import { StudentPerformanceAnalyticsView } from './StudentPerformanceAnalyticsView.tsx';
 import { StudentStudyPlannerView } from './StudentStudyPlannerView.tsx';
@@ -76,6 +81,15 @@ import { AiDoubtSolverView } from './AiDoubtSolverView.tsx';
 import { StudentProfileSection, isSafeAvatarUrl } from './StudentProfileSection.tsx';
 import { StudentNotificationBell } from './StudentNotificationBell.tsx';
 import { TestHistoryView, type RetakeTestConfig } from './TestHistoryView.tsx';
+import { ClassSwitchButtons } from './ClassSwitchButtons.tsx';
+import { DashboardLibraryCountsCard } from './DashboardLibraryCountsCard.tsx';
+import {
+  DashboardAdminActionButtons,
+  DashboardAdminBottomSection,
+  DashboardAdminInlinePanels,
+  DashboardAdminTopButtons,
+  useDashboardAdminSystem,
+} from './DashboardAdminSystem.tsx';
 
 type DashboardTab = 'overview' | 'planner' | 'doubt_solver' | 'performance' | 'test_history' | 'learning' | 'graphs' | 'profile';
 type LearningSubTab = 'notes' | 'bookmarks' | 'tests' | 'pyq' | 'results' | 'history';
@@ -101,6 +115,8 @@ interface Props {
   onOpenSubscription: () => void;
   onOpenAuth: () => void;
   onLogout: () => void;
+  onChangeClass?: () => void;
+  onSwitchClass?: (level: '10' | '12') => void;
   onUserUpdated?: (updated: UserProfile) => void;
 }
 
@@ -121,11 +137,25 @@ export function StudentDashboardView({
   onOpenSubscription,
   onOpenAuth,
   onLogout,
+  onChangeClass,
+  onSwitchClass,
   onUserUpdated,
 }: Props) {
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
   const [learningTab, setLearningTab] = useState<LearningSubTab>('notes');
   const [notesSubject, setNotesSubject] = useState<SubjectId | 'all'>('all');
+
+  const isAdminUser = user?.role === 'admin';
+  const fallbackChaptersTotal = useMemo(
+    () => Object.values(chapterTotalsBySubject).reduce((a, b) => a + b, 0),
+    [chapterTotalsBySubject]
+  );
+  const adminSystem = useDashboardAdminSystem({
+    enabled: isAdminUser,
+    classLevel: '10',
+    lang,
+    fallbackChapterCount: fallbackChaptersTotal,
+  });
 
   // Full Student Dashboard Analytics & My Learning state
   const [dashboardFull, setDashboardFull] = useState<StudentDashboardFullResponse | null>(null);
@@ -818,6 +848,9 @@ export function StudentDashboardView({
 
   return (
     <div className="space-y-6 pb-12">
+      {/* Admin Top 2 Buttons (Copied from Admin Panel — Class 10th) */}
+      <DashboardAdminTopButtons system={adminSystem} />
+
       {/* Professional Student Hero Header */}
       <div className="rounded-2xl border border-[#1E3766] bg-[#0B1830] p-4 sm:p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -860,17 +893,40 @@ export function StudentDashboardView({
                 </span>
               </div>
               <h1 className="mt-1 truncate text-xl font-bold text-[#F4F1E8] sm:text-2xl">
-                {resolvedName}
+                {resolvedName || (user.role === 'admin' ? resolvedPhone : maskPhoneNumber(resolvedPhone)) || 'Student'}
               </h1>
               <p className="mt-0.5 truncate text-xs text-[#959BB0]">
-                {displayEmail}
-                {displayEmail && resolvedPhone ? ' · ' : ''}
-                {resolvedPhone}
+                {resolvedPhone ? `📞 ${user.role === 'admin' ? resolvedPhone : maskPhoneNumber(resolvedPhone)}` : displayEmail}
+                {resolvedPhone && displayEmail ? ` · ${displayEmail}` : ''}
+                {' · '}
+                <strong className={user.subscription_status === 'active' || user.role === 'admin' ? 'text-emerald-400' : 'text-[#F6DC8C]'}>
+                  {user.subscription_status === 'active' || user.role === 'admin' ? 'Premium Active' : 'Free Plan'}
+                </strong>
               </p>
+              {onSwitchClass && (
+                <ClassSwitchButtons
+                  activeClass="10"
+                  onSwitch={onSwitchClass}
+                  className="mt-3 max-w-sm"
+                />
+              )}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {onChangeClass && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onChangeClass();
+                }}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#D9A93E]/55 bg-[#071124] px-3.5 py-1.5 text-xs font-bold text-[#F6DC8C] hover:border-[#E8BE59] hover:bg-[#14284C]"
+              >
+                <GraduationCap className="h-4 w-4 text-[#E8BE59]" />
+                <span>Class Badlo</span>
+              </button>
+            )}
             {user.role !== 'admin' && (
               <StudentNotificationBell
                 lang={lang}
@@ -886,29 +942,6 @@ export function StudentDashboardView({
                   else setActiveTab('overview');
                 }}
               />
-            )}
-
-            {setLang && (
-              <div className="inline-flex rounded-xl border border-[#1E3766] bg-[#071124] p-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setLang('hi')}
-                  className={`min-h-[34px] rounded-lg px-2.5 font-semibold ${
-                    lang === 'hi' ? 'bg-[#D9A93E] text-[#071124]' : 'text-[#C7C4B8] hover:text-white'
-                  }`}
-                >
-                  हिन्दी
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLang('en')}
-                  className={`min-h-[34px] rounded-lg px-2.5 font-semibold ${
-                    lang === 'en' ? 'bg-[#D9A93E] text-[#071124]' : 'text-[#C7C4B8] hover:text-white'
-                  }`}
-                >
-                  English
-                </button>
-              </div>
             )}
 
             {user.subscription_status === 'active' || user.role === 'admin' ? (
@@ -941,7 +974,7 @@ export function StudentDashboardView({
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-500/50 bg-rose-950/45 px-3.5 py-1.5 text-xs font-bold text-rose-200 hover:bg-rose-950/70"
               >
                 <CalendarClock className="h-4 w-4 text-rose-300" />
-                <span>{t(lang, 'समाप्त · ₹199 नवीनीकरण', 'Expired · Renew ₹199')}</span>
+                <span>{t(lang, 'समाप्त · ₹49 नवीनीकरण', 'Expired · Renew ₹49')}</span>
               </button>
             ) : (
               <button
@@ -950,7 +983,7 @@ export function StudentDashboardView({
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#D9A93E] px-3.5 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
               >
                 <Crown className="h-4 w-4" />
-                <span>{t(lang, '₹199 प्रीमियम लें', 'Upgrade ₹199')}</span>
+                <span>{t(lang, '₹49 प्रीमियम लें', 'Upgrade ₹49')}</span>
               </button>
             )}
 
@@ -964,6 +997,13 @@ export function StudentDashboardView({
             </button>
           </div>
         </div>
+
+        {/* Admin 4 Action Buttons Below Class Badlo (Class 10th Only) */}
+        {isAdminUser && (
+          <div className="mt-4 border-t border-[#1E3766] pt-4">
+            <DashboardAdminActionButtons system={adminSystem} />
+          </div>
+        )}
 
         {/* Simple Primary Dashboard Navigation Bar */}
         <div className="mt-5 flex items-center gap-2 overflow-x-auto border-t border-[#1E3766] pt-4">
@@ -1030,6 +1070,9 @@ export function StudentDashboardView({
         </div>
       </div>
 
+      {/* Inline Admin Panels & Modals (Add/Delete, Doubt Messages, PDF Upload, Add Question, Bulk Upload) */}
+      <DashboardAdminInlinePanels system={adminSystem} lang={lang} />
+
       {/* Subscription Expiry / Pending Verification Notification Banner */}
       {user.role !== 'admin' && subscriptionInfo?.expiry_notification && !expiryAlertDismissed && (
         <div
@@ -1076,7 +1119,7 @@ export function StudentDashboardView({
               <span>
                 {subscriptionInfo.expiry_notification.severity === 'pending'
                   ? t(lang, 'भुगतान स्थिति देखें', 'Check Payment Status')
-                  : t(lang, '₹199 में नवीनीकरण करें', 'Renew ₹199 / Year')}
+                  : t(lang, '₹49 में नवीनीकरण करें', 'Renew ₹49 / Year')}
               </span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
@@ -1146,18 +1189,61 @@ export function StudentDashboardView({
                         <h3 className="text-sm font-bold text-[#F4F1E8]">
                           {t(lang, ann.title_hi, ann.title_en || ann.title_hi)}
                         </h3>
+                        {ann.locked && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-[#D9A93E]/20 px-2 py-0.5 text-[10px] font-bold text-[#F6DC8C]">
+                            <Lock className="h-3 w-3" />
+                            <span>{t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49')}</span>
+                          </span>
+                        )}
                       </div>
                       <span className="font-mono-tabular text-[10px] text-[#959BB0]">
                         {new Date(ann.created_at).toLocaleDateString('hi-IN')}
                       </span>
                     </div>
-                    <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-[#C7C4B8]">
+                    <p
+                      className={`mt-1 whitespace-pre-line text-xs leading-relaxed text-[#C7C4B8] ${
+                        ann.locked ? 'line-clamp-2' : ''
+                      }`}
+                    >
                       {t(lang, ann.message_hi, ann.message_en || ann.message_hi)}
                     </p>
+                    {ann.locked && (
+                      <button
+                        type="button"
+                        onClick={onOpenSubscription}
+                        className="mt-2 inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 py-1.5 text-[11px] font-extrabold text-[#071124] hover:bg-[#E8BE59]"
+                      >
+                        <Lock className="h-3 w-3" />
+                        <span>{t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49')}</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
             </section>
+          )}
+
+          {/* Empty-start guidance when student hasn't completed any chapter or test yet */}
+          {overview.completed_chapters === 0 && overview.total_tests_attempted === 0 && (
+            <button
+              type="button"
+              onClick={() => onSelectSubject('hindi', 'all', 'syllabus')}
+              className="flex w-full flex-col items-start justify-between gap-3 rounded-2xl border-2 border-emerald-500/60 bg-emerald-950/40 p-5 text-left transition-colors hover:border-emerald-400 sm:flex-row sm:items-center"
+            >
+              <div className="space-y-1">
+                <p className="text-sm font-extrabold text-emerald-300">
+                  Abhi aapne padhai shuru nahi ki hai, Pehla Chapter FREE hai - Yaha se Shuru Karo
+                </p>
+                <p className="text-xs text-[#C7C4B8]">
+                  Click karke Class 10th Hindi ka Pehla Chapter bilkul FREE padhna shuru karein.
+                </p>
+              </div>
+              <span className="inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-xl bg-emerald-600 px-5 text-xs font-extrabold text-white">
+                <span>Pehla Chapter Kholo</span>
+                <ArrowRight className="h-4 w-4" />
+              </span>
+            </button>
           )}
 
           {/* Smart Continue Learning Banner Card */}
@@ -1377,6 +1463,14 @@ export function StudentDashboardView({
               </p>
             </button>
           </div>
+
+          <DashboardLibraryCountsCard
+            classLevel="10"
+            lang={lang}
+            subjects={subjects}
+            user={user}
+            onOpenPremium={onOpenSubscription}
+          />
 
           {/* Subject-Wise Performance Chart + Recent Test Results Row */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -2084,8 +2178,8 @@ export function StudentDashboardView({
                 <div className="rounded-xl border border-[#1E3766] bg-[#071124] p-6 text-center text-xs leading-6 text-[#C7C4B8]">
                   {t(
                     lang,
-                    'इस विषय के लिए अभी कोई प्रकाशित अध्याय नोट्स उपलब्ध नहीं हैं। जैसे ही एडमिन नोट्स प्रकाशित करेंगे, वे यहाँ अध्यायवार और PDF डाउनलोड के साथ दिखाई देंगे।',
-                    'No published chapter notes for this subject yet. Once Admin publishes notes, they will appear here organized by chapter with PDF downloads.'
+                    'इस विषय के लिए अभी कोई प्रकाशित अध्याय नोट्स उपलब्ध नहीं हैं। जैसे ही एडमिन नोट्स प्रकाशित करेंगे, वे यहाँ अध्यायवार पढ़ने के लिए दिखाई देंगे।',
+                    'No published chapter notes for this subject yet. Once Admin publishes notes, they will appear here organized by chapter for reading.'
                   )}
                 </div>
               ) : (
@@ -2127,22 +2221,6 @@ export function StudentDashboardView({
                             {note.locked ? <Lock className="h-3.5 w-3.5" /> : <BookOpen className="h-3.5 w-3.5" />}
                             <span>{t(lang, 'नोट्स पढ़ें', 'Read Notes')}</span>
                           </button>
-
-                          {note.pdf_filename && !note.locked && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void downloadPdfSecure({
-                                  filename: note.pdf_filename!,
-                                  downloadName: note.pdf_original_name || `${note.title}.pdf`,
-                                }).catch(() => {});
-                              }}
-                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 py-1 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                              <span>PDF</span>
-                            </button>
-                          )}
                         </div>
                       </div>
                     );
@@ -2235,8 +2313,8 @@ export function StudentDashboardView({
                   <div className="rounded-xl border border-[#1E3766] bg-[#071124] p-5 text-center text-xs text-[#C7C4B8]">
                     {t(
                       lang,
-                      'अभी कोई PYQ प्रश्न बुकमार्क नहीं किया गया है। 10-Year PYQ सेक्शन में महत्वपूर्ण प्रश्नों को बुकमार्क करें।',
-                      'No bookmarked PYQ questions yet. Bookmark important board questions in the 10-Year PYQ Bank.'
+                      'अभी कोई PYQ प्रश्न बुकमार्क नहीं किया गया है। 5-Year PYQ सेक्शन में महत्वपूर्ण प्रश्नों को बुकमार्क करें।',
+                      'No bookmarked PYQ questions yet. Bookmark important board questions in the 5-Year PYQ Bank.'
                     )}
                   </div>
                 ) : (
@@ -2336,7 +2414,7 @@ export function StudentDashboardView({
                       </div>
                       <div className="flex items-center justify-between pt-1">
                         <span className="text-[11px] text-[#959BB0]">
-                          {test.is_premium ? t(lang, '₹199 प्रीमियम टेस्ट', 'Premium Test') : t(lang, 'फ्री डेमो टेस्ट', 'Free Test')}
+                          {test.is_premium ? t(lang, '₹49 प्रीमियम टेस्ट', 'Premium Test') : t(lang, 'फ्री डेमो टेस्ट', 'Free Test')}
                         </span>
                         <button
                           type="button"
@@ -2361,7 +2439,7 @@ export function StudentDashboardView({
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="text-xs font-semibold text-[#E8BE59]">
-                      {t(lang, '10 वर्षों के बोर्ड प्रश्नों का अभ्यास', '10-Year UP Board PYQ Practice')}
+                      {t(lang, '5 वर्षों के बोर्ड प्रश्नों का अभ्यास', '5-Year UP Board PYQ Practice')}
                     </p>
                     <h2 className="mt-0.5 text-xl font-bold text-[#F4F1E8]">
                       {t(lang, 'मेरा PYQ अभ्यास (My PYQ Practice)', 'My PYQ Practice')}
@@ -2374,7 +2452,7 @@ export function StudentDashboardView({
                       className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
                     >
                       <ScrollText className="h-4 w-4" />
-                      <span>{t(lang, '10-Year PYQ बैंक खोलें', 'Open 10-Year PYQ Bank')}</span>
+                      <span>{t(lang, '5-Year PYQ बैंक खोलें', 'Open 5-Year PYQ Bank')}</span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                   )}
@@ -2384,8 +2462,8 @@ export function StudentDashboardView({
                   <div className="rounded-xl border border-[#1E3766] bg-[#071124] p-6 text-center text-xs leading-6 text-[#C7C4B8]">
                     {t(
                       lang,
-                      'अभी तक कोई PYQ प्रश्न हल या चिह्नित नहीं किया गया है। 10-Year PYQ सेक्शन में प्रश्न हल करते ही आपका अभ्यास रिकॉर्ड यहाँ जुड़ जाएगा।',
-                      'No PYQ practice recorded yet. Practice questions or take a PYQ test in the 10-Year PYQ Bank to track your progress here.'
+                      'अभी तक कोई PYQ प्रश्न हल या चिह्नित नहीं किया गया है। 5-Year PYQ सेक्शन में प्रश्न हल करते ही आपका अभ्यास रिकॉर्ड यहाँ जुड़ जाएगा।',
+                      'No PYQ practice recorded yet. Practice questions or take a PYQ test in the 5-Year PYQ Bank to track your progress here.'
                     )}
                   </div>
                 ) : (
@@ -2837,7 +2915,13 @@ export function StudentDashboardView({
               </button>
             </div>
 
-            <div className="grid grid-cols-4 gap-2 border-b border-[#1E3766] bg-[#071124] px-5 py-3 text-center text-xs">
+            <div className="grid grid-cols-2 gap-2 border-b border-[#1E3766] bg-[#071124] px-5 py-3 text-center text-xs sm:grid-cols-5">
+              <div>
+                <p className="font-mono-tabular font-bold text-[#E8BE59]">
+                  {selectedReviewResult.obtained_marks} / {selectedReviewResult.total_marks}
+                </p>
+                <p className="text-[11px] text-[#959BB0]">{t(lang, 'कुल अंक', 'Total Marks')}</p>
+              </div>
               <div>
                 <p className="font-mono-tabular font-bold text-emerald-300">{selectedReviewResult.correct_count}</p>
                 <p className="text-[11px] text-[#959BB0]">{t(lang, 'सही', 'Correct')}</p>
@@ -2850,50 +2934,101 @@ export function StudentDashboardView({
                 <p className="font-mono-tabular font-bold text-[#C7C4B8]">{selectedReviewResult.unattempted_count}</p>
                 <p className="text-[11px] text-[#959BB0]">{t(lang, 'अनुत्तरित', 'Skipped')}</p>
               </div>
-              <div>
+              <div className="col-span-2 sm:col-span-1">
                 <p className="font-mono-tabular font-bold text-[#E8BE59]">{selectedReviewResult.percentage}%</p>
                 <p className="text-[11px] text-[#959BB0]">{t(lang, 'प्रतिशत', 'Score')}</p>
               </div>
             </div>
 
             <div className="flex-1 space-y-3 overflow-y-auto p-5">
-              {selectedReviewResult.review.map((item, idx) => (
-                <div key={item.question_id} className="rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono-tabular font-bold text-[#E8BE59]">Q{item.question_order || idx + 1}</span>
-                    {item.status === 'correct' && (
-                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
-                        <CheckCircle2 className="h-3.5 w-3.5" /> {t(lang, 'सही', 'Correct')} (+{item.marks_awarded})
+              {selectedReviewResult.review.map((item, idx) => {
+                const optionKeys: ('A' | 'B' | 'C' | 'D')[] = ['A', 'B', 'C', 'D'];
+                const selIdx = optionKeys.indexOf(item.selected_option as 'A' | 'B' | 'C' | 'D');
+                const corIdx = optionKeys.indexOf(item.correct_option as 'A' | 'B' | 'C' | 'D');
+                const selText =
+                  selIdx >= 0 && Array.isArray(item.options)
+                    ? formatBilingualOption(item.options[selIdx] || '', lang)
+                    : '';
+                const corText =
+                  corIdx >= 0 && Array.isArray(item.options)
+                    ? formatBilingualOption(item.options[corIdx] || '', lang)
+                    : '';
+                return (
+                  <div key={item.question_id} className="rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono-tabular font-bold text-[#E8BE59]">Q{item.question_order || idx + 1}</span>
+                      {item.status === 'correct' && (
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> {t(lang, 'सही', 'Correct')} (+{item.marks_awarded})
+                        </span>
+                      )}
+                      {item.status === 'wrong' && (
+                        <span className="inline-flex items-center gap-1 font-semibold text-rose-300">
+                          <XCircle className="h-3.5 w-3.5" /> {t(lang, 'गलत', 'Wrong')} ({item.marks_awarded})
+                        </span>
+                      )}
+                      {item.status === 'unattempted' && (
+                        <span className="inline-flex items-center gap-1 font-semibold text-[#C7C4B8]">
+                          <HelpCircle className="h-3.5 w-3.5" /> {t(lang, 'अनुत्तरित', 'Skipped')}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-line text-sm font-semibold text-[#F4F1E8]">
+                      {formatBilingualQuestion(item.question, lang)}
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2 font-semibold">
+                      <span
+                        className={`rounded-lg border px-2 py-0.5 ${
+                          item.status === 'correct'
+                            ? 'border-emerald-500/60 bg-emerald-950/45 text-emerald-200'
+                            : item.status === 'wrong'
+                              ? 'border-rose-500/60 bg-rose-950/45 text-rose-200'
+                              : 'border-[#1E3766] bg-[#0B1830] text-[#C7C4B8]'
+                        }`}
+                      >
+                        {t(lang, 'आपका उत्तर:', 'Your Answer:')}{' '}
+                        {item.selected_option
+                          ? selText
+                            ? `${item.selected_option}. ${selText}`
+                            : item.selected_option
+                          : t(lang, 'छोड़ा गया', 'Skipped')}
                       </span>
-                    )}
-                    {item.status === 'wrong' && (
-                      <span className="inline-flex items-center gap-1 font-semibold text-rose-300">
-                        <XCircle className="h-3.5 w-3.5" /> {t(lang, 'गलत', 'Wrong')} ({item.marks_awarded})
+                      <span className="rounded-lg border border-emerald-500/60 bg-emerald-950/45 px-2 py-0.5 text-emerald-200">
+                        {t(lang, 'सही उत्तर:', 'Correct Answer:')}{' '}
+                        {corText ? `${item.correct_option}. ${corText}` : item.correct_option}
                       </span>
-                    )}
-                    {item.status === 'unattempted' && (
-                      <span className="inline-flex items-center gap-1 font-semibold text-[#C7C4B8]">
-                        <HelpCircle className="h-3.5 w-3.5" /> {t(lang, 'अनुत्तरित', 'Skipped')}
-                      </span>
+                    </div>
+                    {item.explanation && (
+                      <p className="mt-2 whitespace-pre-line rounded-lg border border-[#1E3766] bg-[#0B1830] p-2.5 leading-5 text-[#D9D6CA]">
+                        <strong className="text-[#E8BE59]">{t(lang, 'व्याख्या:', 'Explanation:')}</strong>{' '}
+                        {formatBilingualExplanation(item.explanation, lang)}
+                      </p>
                     )}
                   </div>
-                  <p className="mt-1.5 text-sm font-semibold text-[#F4F1E8]">{item.question}</p>
-                  <p className="mt-1.5 font-mono-tabular text-[#C7C4B8]">
-                    {t(
-                      lang,
-                      `आपका उत्तर: ${item.selected_option || '—'} · सही उत्तर: ${item.correct_option}`,
-                      `Your Answer: ${item.selected_option || '—'} · Correct: ${item.correct_option}`
-                    )}
-                  </p>
-                  {item.explanation && (
-                    <p className="mt-2 rounded-lg border border-[#1E3766] bg-[#0B1830] p-2.5 leading-5 text-[#D9D6CA]">
-                      <strong className="text-[#E8BE59]">{t(lang, 'व्याख्या:', 'Explanation:')}</strong> {item.explanation}
-                    </p>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Bottom Student Activation List + Admin Logout (or Student Logout) */}
+      {isAdminUser ? (
+        <DashboardAdminBottomSection
+          system={adminSystem}
+          lang={lang}
+          onLogout={onLogout}
+        />
+      ) : (
+        <div className="rounded-2xl border border-[#1E3766] bg-[#0B1830] p-4 sm:p-5">
+          <button
+            type="button"
+            onClick={onLogout}
+            className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-6 py-3 text-sm font-extrabold text-white transition-colors hover:bg-rose-500"
+          >
+            <LogOut className="h-5 w-5 shrink-0" />
+            <span>Logout</span>
+          </button>
         </div>
       )}
     </div>

@@ -8,6 +8,7 @@ import {
   Phone,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   ShieldCheck,
@@ -15,6 +16,8 @@ import {
   Upload,
   X,
   XCircle,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type { Language, ManualUpiPaymentRecord, PaymentSettings } from '../types.ts';
 import { auth } from '../firebase.ts';
@@ -51,10 +54,10 @@ export function AdminPaymentSettingsManager({
   const [loadingSettings, setLoadingSettings] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
 
-  const [payeeName, setPayeeName] = useState('MR. RITESH BABU');
+  const [payeeName, setPayeeName] = useState('MR, RITESH BABU');
   const [upiId, setUpiId] = useState('');
   const [phonePeNumber, setPhonePeNumber] = useState('');
-  const [coursePriceInr, setCoursePriceInr] = useState('199');
+  const [coursePriceInr, setCoursePriceInr] = useState('49');
   const [manualUpiEnabled, setManualUpiEnabled] = useState(true);
   const [currentQrUrl, setCurrentQrUrl] = useState('');
   const [currentQrName, setCurrentQrName] = useState('');
@@ -83,6 +86,9 @@ export function AdminPaymentSettingsManager({
     utr: string;
     studentName: string;
   } | null>(null);
+  const [screenshotZoom, setScreenshotZoom] = useState(1);
+  const [confirmRejectId, setConfirmRejectId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -97,10 +103,10 @@ export function AdminPaymentSettingsManager({
   }, [selectedQrFile]);
 
   const applySettings = (s: PaymentSettings) => {
-    setPayeeName(s.payee_name || 'MR. RITESH BABU');
+    setPayeeName(s.payee_name || 'MR, RITESH BABU');
     setUpiId(s.upi_id || '');
     setPhonePeNumber(s.phonepe_number || '');
-    setCoursePriceInr(String(s.course_price_inr || 199));
+    setCoursePriceInr(String(s.course_price_inr || 49));
     setManualUpiEnabled(s.manual_upi_enabled !== false);
     setCurrentQrUrl(s.qr_image_url || '');
     setCurrentQrName(s.qr_original_name || '');
@@ -152,13 +158,13 @@ export function AdminPaymentSettingsManager({
     }
   };
 
-  const loadManualQueue = async () => {
-    setLoadingQueue(true);
+  const loadManualQueue = async (silent = false) => {
+    if (!silent) setLoadingQueue(true);
     try {
       const res = await apiRequest<{
         submissions: ManualUpiPaymentRecord[];
         counts: { pending: number; approved: number; rejected: number };
-      }>('/api/admin/payments/upi-manual');
+      }>(`/api/admin/payments/upi-manual?t=${Date.now()}`, { cache: 'no-store' });
       setSubmissions(res.submissions || []);
       setQueueCounts(
         res.counts || {
@@ -170,13 +176,19 @@ export function AdminPaymentSettingsManager({
     } catch {
       // handled by parent auth
     } finally {
-      setLoadingQueue(false);
+      if (!silent) setLoadingQueue(false);
     }
   };
 
   useEffect(() => {
     void loadPaymentSettings();
     void loadManualQueue();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadManualQueue(true);
+      }
+    }, 5000);
+    return () => window.clearInterval(interval);
   }, []);
 
   const persistPaymentSettings = async () => {
@@ -214,8 +226,8 @@ export function AdminPaymentSettingsManager({
         type: 'error',
         text: t(
           lang,
-          'कोर्स शुल्क ₹1 से ₹1,00,000 के बीच होना चाहिए (डिफ़ॉल्ट ₹199)।',
-          'Course price must be between ₹1 and ₹1,00,000 (default ₹199).'
+          'कोर्स शुल्क ₹1 से ₹1,00,000 के बीच होना चाहिए (डिफ़ॉल्ट ₹49)।',
+          'Course price must be between ₹1 and ₹1,00,000 (default ₹49).'
         ),
       });
       return;
@@ -260,7 +272,7 @@ export function AdminPaymentSettingsManager({
       }
 
       const formData = new FormData();
-      formData.append('payee_name', payeeName.trim() || 'MR. RITESH BABU');
+      formData.append('payee_name', payeeName.trim() || 'MR, RITESH BABU');
       formData.append('upi_id', trimmedUpi);
       formData.append('phonepe_number', cleanedPhone);
       formData.append('course_price_inr', String(parsedPrice));
@@ -408,7 +420,7 @@ export function AdminPaymentSettingsManager({
           submission: res.submission,
           action,
           adminNote: note,
-          verifiedBy: res.submission.verified_by || 'MR. RITESH BABU',
+          verifiedBy: res.submission.verified_by || 'MR, RITESH BABU',
           expiryDate: res.subscription_expires_at || res.submission.expiry_date,
           studentFirebaseUid: resolvedFbUid,
         }).catch(() => {});
@@ -423,12 +435,35 @@ export function AdminPaymentSettingsManager({
             : t(lang, 'UTR भुगतान अस्वीकृत (Rejected) किया गया।', 'UTR payment rejected.')),
       });
 
+      setConfirmRejectId(null);
       await loadManualQueue();
       onVerificationCompleted();
     } catch (err: any) {
       setFeedback({
         type: 'error',
         text: err.message || t(lang, 'भुगतान सत्यापन कार्रवाई विफल रही।', 'Verification action failed.'),
+      });
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
+  const handleDeleteSubmission = async (id: number) => {
+    setFeedback(null);
+    setVerifyingId(id);
+    try {
+      await apiRequest(`/api/admin/payments/upi-manual/${id}`, { method: 'DELETE' });
+      setConfirmDeleteId(null);
+      setFeedback({
+        type: 'success',
+        text: t(lang, 'Payment entry delete kar di gayi.', 'Payment entry deleted.'),
+      });
+      await loadManualQueue();
+      onVerificationCompleted();
+    } catch (err: any) {
+      setFeedback({
+        type: 'error',
+        text: err.message || t(lang, 'Entry delete nahi ho saki.', 'Failed to delete payment entry.'),
       });
     } finally {
       setVerifyingId(null);
@@ -455,11 +490,11 @@ export function AdminPaymentSettingsManager({
   const effectiveQrPreview = previewQrObjectUrl || (!removeExistingQr ? currentQrUrl : '');
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
       {feedback && (
         <div
           role="alert"
-          className={`flex items-start gap-2.5 rounded-xl border p-4 text-xs font-medium ${
+          className={`order-0 flex items-start gap-2.5 rounded-xl border p-4 text-xs font-medium ${
             feedback.type === 'success'
               ? 'border-emerald-500/45 bg-emerald-950/40 text-emerald-100'
               : 'border-rose-500/45 bg-rose-950/40 text-rose-100'
@@ -474,8 +509,8 @@ export function AdminPaymentSettingsManager({
         </div>
       )}
 
-      {/* Section 1: Admin Payment Settings (QR Code, UPI ID, PhonePe Number, ₹199 Price) */}
-      <section className="rounded-2xl border border-[#D9A93E]/50 bg-[#0B1830] p-5 sm:p-6">
+      {/* Section 1: Admin Payment Settings (QR Code, UPI ID, PhonePe Number, ₹49 Price) */}
+      <section className="order-2 rounded-2xl border border-[#D9A93E]/50 bg-[#0B1830] p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E3766] pb-4">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D9A93E]/40 bg-[#14284C] text-[#E8BE59]">
@@ -485,15 +520,15 @@ export function AdminPaymentSettingsManager({
               <h2 className="text-base font-bold text-[#F4F1E8] sm:text-lg">
                 {t(
                   lang,
-                  'एडमिन भुगतान सेटिंग्स (UPI QR कोड · UPI ID · PhonePe · ₹199)',
-                  'Admin Payment Settings (UPI QR Code · UPI ID · PhonePe · ₹199)'
+                  'एडमिन भुगतान सेटिंग्स (UPI QR कोड · UPI ID · PhonePe · ₹49)',
+                  'Admin Payment Settings (UPI QR Code · UPI ID · PhonePe · ₹49)'
                 )}
               </h2>
               <p className="mt-0.5 text-xs text-[#959BB0]">
                 {t(
                   lang,
-                  'केवल अधिकृत एडमिन ही इन PhonePe भुगतान सेटिंग्स को बदल सकते हैं। छात्र QR कोड, UPI ID और PhonePe से ₹199 भुगतान करके UTR व स्क्रीनशॉट भेजेंगे।',
-                  'Only an authenticated Admin can modify these PhonePe payment settings. Students pay ₹199 via QR, UPI ID, or PhonePe and submit UTR & screenshot.'
+                  'केवल अधिकृत एडमिन ही इन PhonePe भुगतान सेटिंग्स को बदल सकते हैं। छात्र QR कोड, UPI ID और PhonePe से ₹49 भुगतान करके UTR व स्क्रीनशॉट भेजेंगे।',
+                  'Only an authenticated Admin can modify these PhonePe payment settings. Students pay ₹49 via QR, UPI ID, or PhonePe and submit UTR & screenshot.'
                 )}
               </p>
             </div>
@@ -552,7 +587,7 @@ export function AdminPaymentSettingsManager({
                     type="text"
                     value={payeeName}
                     onChange={(e) => setPayeeName(e.target.value)}
-                    placeholder="MR. RITESH BABU"
+                    placeholder="MR, RITESH BABU"
                     className="min-h-[44px] w-full rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 text-sm text-[#F4F1E8]"
                   />
                 </div>
@@ -577,10 +612,10 @@ export function AdminPaymentSettingsManager({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setCoursePriceInr('199')}
+                      onClick={() => setCoursePriceInr('49')}
                       className="min-h-[44px] shrink-0 rounded-xl border border-[#D9A93E]/60 bg-[#14284C] px-3 font-mono-tabular text-xs font-bold text-[#F6DC8C] hover:bg-[#1E3766]"
                     >
-                      ₹199
+                      ₹49
                     </button>
                   </div>
                 </div>
@@ -793,21 +828,21 @@ export function AdminPaymentSettingsManager({
       </section>
 
       {/* Section 2: Manual UPI / UTR Payment Verification Queue */}
-      <section className="space-y-4 rounded-2xl border border-[#1E3766] bg-[#0B1830] p-5 sm:p-6">
+      <section className="order-1 space-y-4 rounded-2xl border border-[#D9A93E]/50 bg-[#0B1830] p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E3766] pb-4">
           <div>
             <h3 className="text-base font-bold text-[#E8BE59] sm:text-lg">
               {t(
                 lang,
-                `छात्र UTR / UPI भुगतान सत्यापन कतार (Pending: ${queueCounts.pending})`,
-                `Student UTR / UPI Payment Verification Queue (Pending: ${queueCounts.pending})`
+                `Payment Requests · छात्र भुगतान अनुरोध (Pending: ${queueCounts.pending})`,
+                `Payment Requests (Pending: ${queueCounts.pending})`
               )}
             </h3>
             <p className="mt-0.5 text-xs text-[#959BB0]">
               {t(
                 lang,
-                'छात्र द्वारा भेजा गया Transaction ID / UTR अपने बैंक या PhonePe में जाँचने के बाद ही स्वीकृत (Approve) करें। स्वीकृति के बिना पेड एक्सेस नहीं मिलता।',
-                'Verify the submitted Transaction ID / UTR in your bank or PhonePe app before approving. Paid access unlocks only upon Admin approval.'
+                'हर छात्र का नाम, मोबाइल नंबर, UTR नंबर, स्क्रीनशॉट और तारीख जाँचकर ही Approve दबाएँ। Approve दबाने पर केवल उसी छात्र का प्लान 365 दिनों के लिए Active होगा।',
+                'Check each student’s Name, Mobile No., UTR No., Screenshot, and Date before approving. Approving activates ONLY that student’s plan for 365 days.'
               )}
             </p>
           </div>
@@ -884,10 +919,10 @@ export function AdminPaymentSettingsManager({
                   className="space-y-3 rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-xs"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono-tabular text-sm font-bold text-[#E8BE59]">
-                          UTR: {item.utr_number}
+                          {t(lang, 'UTR No.:', 'UTR No.:')} {item.utr_number}
                         </span>
                         <span className="rounded-md border border-[#1E3766] bg-[#0B1830] px-2 py-0.5 font-mono-tabular font-bold text-[#F4F1E8]">
                           ₹{item.amount_inr}
@@ -895,15 +930,36 @@ export function AdminPaymentSettingsManager({
                         <span className="rounded-md border border-[#1E3766] bg-[#0B1830] px-2 py-0.5 text-[11px] uppercase text-[#C7C4B8]">
                           {item.upi_app}
                         </span>
+                        <span className="rounded-md border border-[#D9A93E]/45 bg-[#14284C] px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C]">
+                          {item.class_level === '12' ? 'Class 12' : 'Class 10'}
+                        </span>
                       </div>
-                      <p className="text-[#F4F1E8]">
-                        <strong>{item.student_name}</strong>{' '}
-                        <span className="font-mono-tabular text-[#959BB0]">(#{item.student_id})</span>
-                        {item.student_phone ? ` · ${item.student_phone}` : ''}
-                        {item.student_email && !item.student_email.endsWith('.upboardtopper.local')
-                          ? ` · ${item.student_email}`
-                          : ''}
-                      </p>
+
+                      <div className="grid grid-cols-1 gap-1.5 text-[12px] text-[#F4F1E8] sm:grid-cols-3">
+                        <p className="rounded-lg border border-[#1E3766]/80 bg-[#0B1830] px-2.5 py-1.5">
+                          <span className="text-[#959BB0]">{t(lang, 'नाम:', 'Name:')} </span>
+                          <strong>{item.student_name}</strong>{' '}
+                          <span className="font-mono-tabular text-[11px] text-[#959BB0]">(#{item.student_id})</span>
+                        </p>
+                        <p className="rounded-lg border border-[#1E3766]/80 bg-[#0B1830] px-2.5 py-1.5">
+                          <span className="text-[#959BB0]">{t(lang, 'मोबाइल नं.:', 'Mobile No.:')} </span>
+                          <strong className="font-mono-tabular">
+                            {item.student_phone || t(lang, 'उपलब्ध नहीं', '—')}
+                          </strong>
+                        </p>
+                        <p className="rounded-lg border border-[#1E3766]/80 bg-[#0B1830] px-2.5 py-1.5">
+                          <span className="text-[#959BB0]">{t(lang, 'तारीख:', 'Date:')} </span>
+                          <strong className="font-mono-tabular">
+                            {new Date(item.created_at).toLocaleString(lang === 'en' ? 'en-IN' : 'hi-IN')}
+                          </strong>
+                        </p>
+                      </div>
+
+                      {item.student_email && !item.student_email.endsWith('.upboardtopper.local') && (
+                        <p className="text-[11px] text-[#959BB0]">
+                          {t(lang, 'ईमेल:', 'Email:')} {item.student_email}
+                        </p>
+                      )}
                       {item.payer_note && (
                         <p className="text-[11px] text-[#C7C4B8]">
                           {t(lang, 'छात्र टिप्पणी:', 'Student Note:')} {item.payer_note}
@@ -911,7 +967,7 @@ export function AdminPaymentSettingsManager({
                       )}
                     </div>
 
-                    <div className="text-right space-y-1">
+                    <div className="shrink-0 space-y-1 text-right">
                       <span
                         className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5 text-[11px] font-bold ${
                           item.status === 'approved'
@@ -934,13 +990,10 @@ export function AdminPaymentSettingsManager({
                             ? t(lang, 'अस्वीकृत (Rejected)', 'Rejected')
                             : t(lang, 'प्रतीक्षारत (Pending)', 'Pending')}
                       </span>
-                      <p className="font-mono-tabular text-[11px] text-[#959BB0]">
-                        {new Date(item.created_at).toLocaleString('hi-IN')}
-                      </p>
                     </div>
                   </div>
 
-                  {item.screenshot_url && (
+                  {item.screenshot_url ? (
                     <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#1E3766] bg-[#0B1830] p-2.5">
                       <button
                         type="button"
@@ -961,7 +1014,7 @@ export function AdminPaymentSettingsManager({
                       </button>
                       <div className="min-w-0 flex-1 space-y-1">
                         <p className="text-[11px] font-semibold text-[#F4F1E8]">
-                          {t(lang, 'भुगतान स्क्रीनशॉट संलग्न', 'Payment Screenshot Attached')}
+                          {t(lang, 'Screenshot संलग्न', 'Screenshot Attached')}
                           {item.screenshot_original_name ? ` · ${item.screenshot_original_name}` : ''}
                         </p>
                         <button
@@ -975,65 +1028,145 @@ export function AdminPaymentSettingsManager({
                           }
                           className="text-[11px] font-bold text-[#E8BE59] hover:underline"
                         >
-                          {t(lang, 'पूरा स्क्रीनशॉट जाँचें →', 'Inspect Full Screenshot →')}
+                          {t(lang, 'पूरा Screenshot जाँचें →', 'View Full Screenshot →')}
                         </button>
                       </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-[#1E3766]/70 bg-[#0B1830] px-3 py-2 text-[11px] text-[#959BB0]">
+                      {t(lang, 'Screenshot: अपलोड नहीं किया गया', 'Screenshot: Not uploaded')}
                     </div>
                   )}
 
                   {item.status === 'pending' ? (
-                    <div className="flex flex-col gap-2.5 border-t border-[#1E3766]/80 pt-3 sm:flex-row sm:items-center">
-                      <input
-                        type="text"
-                        value={adminNotesById[item.id] ?? ''}
-                        onChange={(e) =>
-                          setAdminNotesById((prev) => ({ ...prev, [item.id]: e.target.value }))
-                        }
-                        placeholder={t(
-                          lang,
-                          'वैकल्पिक एडमिन नोट (जैसे: PhonePe पर प्राप्त / UTR मेल नहीं खाया)...',
-                          'Optional Admin note (e.g. Received on PhonePe / UTR mismatch)...'
-                        )}
-                        className="min-h-[40px] flex-1 rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]"
-                      />
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleVerifySubmission(item, 'approve')}
-                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-[#051410] hover:bg-emerald-400 disabled:opacity-50 sm:flex-none"
-                        >
-                          <CheckCircle2 className="h-4 w-4" />
-                          <span>
-                            {busy
-                              ? t(lang, 'प्रक्रिया...', 'Processing...')
-                              : t(lang, 'सत्यापित व स्वीकृत करें (365 दिन)', 'Verify & Approve (365d)')}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleVerifySubmission(item, 'reject')}
-                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-500/50 bg-rose-950/40 px-4 py-2 text-xs font-bold text-rose-200 hover:bg-rose-950/70 disabled:opacity-50 sm:flex-none"
-                        >
-                          <XCircle className="h-4 w-4" />
-                          <span>{t(lang, 'अस्वीकृत करें', 'Reject')}</span>
-                        </button>
+                    <div className="space-y-2.5 border-t border-[#1E3766]/80 pt-3">
+                      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                        <input
+                          type="text"
+                          value={adminNotesById[item.id] ?? ''}
+                          onChange={(e) =>
+                            setAdminNotesById((prev) => ({ ...prev, [item.id]: e.target.value }))
+                          }
+                          placeholder={t(
+                            lang,
+                            'वैकल्पिक एडमिन नोट (जैसे: PhonePe पर प्राप्त / UTR मेल नहीं खाया)...',
+                            'Optional Admin note (e.g. Received on PhonePe / UTR mismatch)...'
+                          )}
+                          className="min-h-[40px] flex-1 rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8]"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleVerifySubmission(item, 'approve')}
+                            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-[#051410] hover:bg-emerald-400 disabled:opacity-50 sm:flex-none"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                            <span>
+                              {busy
+                                ? t(lang, 'प्रक्रिया...', 'Processing...')
+                                : t(lang, 'Approve (365 Days)', 'Approve (365 Days)')}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              setConfirmRejectId(item.id);
+                            }}
+                            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-950/40 px-4 py-2 text-xs font-bold text-amber-200 hover:bg-amber-950/70 disabled:opacity-50 sm:flex-none"
+                          >
+                            <XCircle className="h-4 w-4" />
+                            <span>{t(lang, 'Reject', 'Reject')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setConfirmRejectId(null);
+                              setConfirmDeleteId(item.id);
+                            }}
+                            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-950/70 disabled:opacity-50"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
                       </div>
+                      {confirmRejectId === item.id && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/60 bg-amber-950/35 p-2.5 text-xs">
+                          <span className="font-bold text-amber-200">
+                            Kya aap pakke hai? Reject kare?
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleVerifySubmission(item, 'reject')}
+                              className="rounded-lg bg-amber-500 px-3 py-1 font-bold text-[#071124]"
+                            >
+                              Haan, Reject
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRejectId(null)}
+                              className="rounded-lg border border-[#1E3766] bg-[#0B1830] px-3 py-1 text-[#C7C4B8]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1E3766]/80 pt-2.5 text-[11px] text-[#959BB0]">
                       <span>
                         {t(lang, 'सत्यापनकर्ता:', 'Verified By:')}{' '}
-                        <strong className="text-[#C7C4B8]">{item.verified_by || 'MR. RITESH BABU'}</strong>
+                        <strong className="text-[#C7C4B8]">{item.verified_by || 'MR, RITESH BABU'}</strong>
                         {item.admin_note ? ` · ${item.admin_note}` : ''}
                       </span>
-                      {item.expiry_date && (
-                        <span className="font-mono-tabular text-emerald-300">
-                          {t(lang, 'वैधता:', 'Valid Until:')}{' '}
-                          {new Date(item.expiry_date).toLocaleDateString('hi-IN')}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {item.expiry_date && (
+                          <span className="font-mono-tabular text-emerald-300">
+                            {t(lang, 'वैधता:', 'Valid Until:')}{' '}
+                            {new Date(item.expiry_date).toLocaleDateString('hi-IN')}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmDeleteId(item.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/45 bg-rose-950/35 px-2 py-1 text-[10px] font-bold text-rose-200 hover:bg-rose-950/65"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {confirmDeleteId === item.id && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/60 bg-rose-950/40 p-2.5 text-xs">
+                      <span className="font-bold text-rose-200">
+                        Kya aap pakke hai? Ye entry Delete kare?
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleDeleteSubmission(item.id)}
+                          className="rounded-lg bg-rose-600 px-3 py-1 font-bold text-white"
+                        >
+                          Haan, Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="rounded-lg border border-[#1E3766] bg-[#0B1830] px-3 py-1 text-[#C7C4B8]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1045,14 +1178,17 @@ export function AdminPaymentSettingsManager({
 
       {previewScreenshot && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-          onClick={() => setPreviewScreenshot(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+          onClick={() => {
+            setPreviewScreenshot(null);
+            setScreenshotZoom(1);
+          }}
         >
           <div
-            className="relative max-h-[90vh] max-w-2xl overflow-hidden rounded-2xl border border-[#D9A93E]/50 bg-[#0B1830] p-4"
+            className="relative flex max-h-[92vh] w-full max-w-3xl flex-col gap-3 rounded-2xl border border-[#D9A93E]/50 bg-[#0B1830] p-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mb-3 flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="truncate text-xs font-bold text-[#E8BE59]">
                   {previewScreenshot.studentName} · UTR: {previewScreenshot.utr}
@@ -1061,19 +1197,55 @@ export function AdminPaymentSettingsManager({
                   {t(lang, 'स्वीकृत करने से पहले UTR और राशि की पुष्टि करें।', 'Verify UTR number & paid amount before approving.')}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setPreviewScreenshot(null)}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#1E3766] bg-[#071124] text-[#C7C4B8] hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setScreenshotZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#1E3766] bg-[#071124] text-[#F4F1E8]"
+                  aria-label="Zoom out"
+                >
+                  <ZoomOut className="h-4 w-4" />
+                </button>
+                <span className="min-w-[44px] text-center font-mono text-xs text-[#E8BE59]">
+                  {Math.round(screenshotZoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setScreenshotZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#1E3766] bg-[#071124] text-[#F4F1E8]"
+                  aria-label="Zoom in"
+                >
+                  <ZoomIn className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreenshotZoom(1)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#1E3766] bg-[#071124] text-[#F4F1E8]"
+                  aria-label="Reset zoom"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewScreenshot(null);
+                    setScreenshotZoom(1);
+                  }}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#1E3766] bg-[#071124] text-[#C7C4B8] hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-            <AuthProtectedImage
-              src={previewScreenshot.url}
-              alt={t(lang, 'छात्र भुगतान स्क्रीनशॉट', 'Student payment screenshot')}
-              className="max-h-[75vh] w-auto max-w-full rounded-xl object-contain"
-            />
+            <div className="flex max-h-[75vh] flex-1 items-center justify-center overflow-auto rounded-xl border border-[#1E3766] bg-[#071124] p-2">
+              <div style={{ transform: `scale(${screenshotZoom})`, transformOrigin: 'center center' }} className="transition-transform">
+                <AuthProtectedImage
+                  src={previewScreenshot.url}
+                  alt={t(lang, 'छात्र भुगतान स्क्रीनशॉट', 'Student payment screenshot')}
+                  className="max-h-[70vh] w-auto max-w-full rounded-xl object-contain"
+                />
+              </div>
+            </div>
           </div>
         </div>
       )}

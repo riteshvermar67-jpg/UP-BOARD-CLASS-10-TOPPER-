@@ -1,4 +1,5 @@
-import { ArrowLeft, BookOpen, Clock, Crown, HelpCircle, Phone, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowLeft, BookOpen, Clock, Crown, FileText, HelpCircle, Mail, MessageCircle, Send, ShieldCheck, User } from 'lucide-react';
 import type { Language } from '../types.ts';
 import {
   ACADEMIC_SESSION,
@@ -9,19 +10,46 @@ import {
   SUBSCRIPTION_VALIDITY_DAYS,
   SUPPORT_HOURS_EN,
   SUPPORT_HOURS_HI,
-  SUPPORT_PHONE,
-  SUPPORT_PHONE_TEL,
 } from '../data/syllabus.ts';
 import { t } from '../lib/api.ts';
 import { BrandLogo } from './BrandLogo.tsx';
+import {
+  SUPPORT_EMAIL,
+  SUPPORT_MAILTO,
+  SupportCallButton,
+} from './SupportContactGate.tsx';
 
 interface Props {
   lang: Language;
   onBackHome: () => void;
   onOpenSubscription: () => void;
+  onOpenPrivacy?: () => void;
+  onOpenTerms?: () => void;
 }
 
-export function ContactUsView({ lang, onBackHome, onOpenSubscription }: Props) {
+const WHATSAPP_NUMBER = '917458901336';
+
+export function ContactUsView({
+  lang,
+  onBackHome,
+  onOpenSubscription,
+  onOpenPrivacy,
+  onOpenTerms,
+}: Props) {
+  const [senderName, setSenderName] = useState('');
+  const [mailMessage, setMailMessage] = useState('');
+
+  const whatsappHref = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+    lang === 'en'
+      ? 'Hello Ritesh Verma, I need help with MR, RITESH BABU KA TOPPER BATCH.'
+      : 'नमस्ते रितेश वर्मा जी, मुझे MR, RITESH BABU KA TOPPER BATCH ऐप में सहायता चाहिए।'
+  )}`;
+
+  const gmailComposeHref = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
+    `UP Board Class 10 Topper Help - ${senderName.trim() || 'Student'}`
+  )}&body=${encodeURIComponent(
+    `Naam: ${senderName.trim() || 'Student'}\n\nMessage:\n${mailMessage.trim() || 'Mujhe app me sahayata chahiye.'}`
+  )}`;
   return (
     <div className="mx-auto max-w-4xl space-y-6 pb-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -82,42 +110,153 @@ export function ContactUsView({ lang, onBackHome, onOpenSubscription }: Props) {
               <p className="text-sm text-[#C7C4B8]">
                 {t(
                   lang,
-                  'प्रतिदिन (सोमवार से रविवार): सुबह 10:00 बजे से शाम 6:00 बजे तक कॉल सहायता उपलब्ध है।',
-                  'Daily (Monday to Sunday): Phone support is available from 10:00 AM to 6:00 PM.'
+                  'प्रतिदिन (सोमवार से रविवार): सुबह 7:00 बजे से 8:00 बजे तक और शाम 6:00 बजे से 8:00 बजे तक कॉल सहायता उपलब्ध है।',
+                  'Daily (Monday to Sunday): Phone support is available from 7:00 AM to 8:00 AM and 6:00 PM to 8:00 PM.'
                 )}
               </p>
             </div>
           </div>
         </div>
 
-        {/* Official Helpline Number Card */}
+        {/* Official Helpline Gmail Card */}
         <div className="rounded-2xl border border-[#D9A93E]/40 bg-[#0B1830] p-6">
           <div className="flex items-start gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#D9A93E]/40 bg-[#13264B]">
-              <Phone className="h-5 w-5 text-[#E8BE59]" />
+              <Mail className="h-5 w-5 text-[#E8BE59]" />
             </div>
-            <div className="flex-1 space-y-2">
+            <div className="flex-1 space-y-2 min-w-0">
               <p className="text-xs font-semibold text-[#E8BE59]">
-                {t(lang, 'आधिकारिक हेल्पलाइन नंबर', 'Official Support Helpline')}
+                {t(lang, 'आधिकारिक सहायता ईमेल (Gmail)', 'Official Support Gmail')}
               </p>
-              <p className="font-mono-tabular text-2xl font-bold text-[#F6DC8C]">{SUPPORT_PHONE}</p>
+              <a
+                href={SUPPORT_MAILTO}
+                className="block break-all text-base font-bold text-[#F6DC8C] hover:underline sm:text-lg"
+              >
+                {SUPPORT_EMAIL}
+              </a>
               <p className="text-xs text-[#959BB0]">
                 {t(
                   lang,
-                  `संचालन एवं सत्यापन: ${APP_BRAND_OWNER}`,
-                  `Managed & Verified by: ${APP_BRAND_OWNER}`
+                  `संचालन एवं सत्यापन: Ritesh Verma (${APP_BRAND_OWNER})`,
+                  `Managed & Verified by: Ritesh Verma (${APP_BRAND_OWNER})`
                 )}
               </p>
-              <div className="pt-1">
+              <div className="flex flex-wrap gap-2 pt-1">
+                <SupportCallButton size="md" lang={lang} />
                 <a
-                  href={SUPPORT_PHONE_TEL}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-5 py-2.5 text-sm font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
+                  href={whatsappHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-emerald-500"
                 >
-                  <Phone className="h-4 w-4" />
-                  <span>{t(lang, `कॉल करें: ${SUPPORT_PHONE}`, `Call Support: ${SUPPORT_PHONE}`)}</span>
+                  <MessageCircle className="h-4 w-4 shrink-0" />
+                  <span>{t(lang, 'WhatsApp सहायता', 'WhatsApp Help')}</span>
                 </a>
               </div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Send Message via Gmail Form */}
+      <section className="rounded-2xl border border-[#D9A93E]/40 bg-[#0B1830] p-6 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D9A93E]/40 bg-[#13264B]">
+            <Mail className="h-5 w-5 text-[#E8BE59]" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-[#F4F1E8] sm:text-lg">
+              {t(lang, 'Gmail पर अपना संदेश भेजें', 'Send a Message on Gmail')}
+            </h2>
+            <p className="text-xs text-[#959BB0]">{SUPPORT_EMAIL}</p>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#C7C4B8]">
+              {t(lang, 'आपका नाम (Naam)', 'Your Name')}
+            </label>
+            <input
+              type="text"
+              value={senderName}
+              onChange={(e) => setSenderName(e.target.value)}
+              placeholder={t(lang, 'अपना नाम लिखें...', 'Enter your name...')}
+              className="min-h-[44px] w-full rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 text-sm text-[#F4F1E8] placeholder-[#959BB0] focus:border-[#D9A93E] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#C7C4B8]">
+              {t(lang, 'आपका संदेश (Message)', 'Your Message')}
+            </label>
+            <textarea
+              rows={3}
+              value={mailMessage}
+              onChange={(e) => setMailMessage(e.target.value)}
+              placeholder={t(lang, 'अपनी समस्या या सवाल यहाँ लिखें...', 'Write your question or message here...')}
+              className="w-full rounded-xl border border-[#1E3766] bg-[#071124] p-3 text-sm text-[#F4F1E8] placeholder-[#959BB0] focus:border-[#D9A93E] focus:outline-none"
+            />
+          </div>
+
+          <a
+            href={gmailComposeHref}
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-5 py-2.5 text-sm font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
+          >
+            <Send className="h-4 w-4 shrink-0" />
+            <span>{t(lang, 'Gmail पर भेजें', 'Send on Gmail')}</span>
+          </a>
+        </div>
+      </section>
+
+      {/* About & App Owner Card */}
+      <section className="rounded-2xl border border-[#D9A93E]/40 bg-[#0B1830] p-6">
+        <div className="flex items-start gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#D9A93E]/40 bg-[#13264B]">
+            <User className="h-5 w-5 text-[#E8BE59]" />
+          </div>
+          <div className="flex-1 space-y-2">
+            <p className="text-xs font-semibold text-[#E8BE59]">
+              {t(lang, 'ऐप के बारे में (About Us)', 'About Us & App Owner')}
+            </p>
+            <h2 className="text-lg font-bold text-[#F4F1E8]">
+              MR, RITESH BABU KA TOPPER BATCH
+            </h2>
+            <p className="text-sm text-[#F4F1E8]">
+              <strong>{t(lang, 'स्वामी (Owner Name):', 'Owner Name:')}</strong>{' '}
+              <span className="font-bold text-[#F6DC8C]">Ritesh Verma</span> ({APP_BRAND_OWNER})
+            </p>
+            <p className="text-xs leading-relaxed text-[#C7C4B8]">
+              {t(
+                lang,
+                'यह ऐप UP Board Class 10 के छात्रों की आसान, सटीक और सम्पूर्ण तैयारी के लिए बनाया गया है — सभी 6 विषयों के अध्यायवार नोट्स, MCQ, पिछले 5 वर्षों के PYQ और मॉक टेस्ट एक ही जगह।',
+                'Built for UP Board Class 10 students with complete chapter-wise notes, MCQs, 5-year PYQs, and mock tests across all 6 subjects in one place.'
+              )}
+            </p>
+            {(onOpenPrivacy || onOpenTerms) && (
+              <div className="flex flex-wrap gap-2 pt-2">
+                {onOpenPrivacy && (
+                  <button
+                    type="button"
+                    onClick={onOpenPrivacy}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 py-1.5 text-xs font-semibold text-[#E8BE59] hover:border-[#D9A93E]/60"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>{t(lang, 'Privacy Policy / गोपनीयता नीति', 'Privacy Policy')}</span>
+                  </button>
+                )}
+                {onOpenTerms && (
+                  <button
+                    type="button"
+                    onClick={onOpenTerms}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 py-1.5 text-xs font-semibold text-[#E8BE59] hover:border-[#D9A93E]/60"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>{t(lang, 'Terms & Conditions / नियम व शर्तें', 'Terms & Conditions')}</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -160,8 +299,8 @@ export function ContactUsView({ lang, onBackHome, onOpenSubscription }: Props) {
             <p className="text-xs leading-relaxed text-[#C7C4B8]">
               {t(
                 lang,
-                'सभी 6 विषयों की पुस्तकें, नोट्स, PYQ (2016–2025) या छात्र खाते में किसी भी तकनीकी सहायता के लिए सुबह 10 बजे से शाम 6 बजे तक संपर्क करें।',
-                'For technical assistance with your student account, 6-subject books, notes, or 10-year PYQs, call between 10:00 AM and 6:00 PM daily.'
+                'सभी 6 विषयों की पुस्तकें, नोट्स, PYQ (2022–2026) या छात्र खाते में किसी भी तकनीकी सहायता के लिए सुबह 7 बजे से 8 बजे तक और शाम 6 बजे से 8 बजे तक संपर्क करें।',
+                'For technical assistance with your student account, 6-subject books, notes, or 5-year PYQs, call between 7:00 AM–8:00 AM and 6:00 PM–8:00 PM daily.'
               )}
             </p>
           </div>

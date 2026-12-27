@@ -187,8 +187,8 @@ export function AdminAiDoubtLimitsManager({ lang, firebaseAdminLinked, onFeedbac
           <p className="mt-1 text-xs text-[#C7C4B8]">
             {t(
               lang,
-              'निःशुल्क व ₹199 प्रीमियम छात्रों की दैनिक प्रश्न सीमा निर्धारित करें और प्रत्येक छात्र का उपयोग देखें।',
-              'Configure daily question limits for Free & Premium ₹199 students and manage per-student overrides.'
+              'निःशुल्क व ₹49 प्रीमियम छात्रों की दैनिक प्रश्न सीमा निर्धारित करें और प्रत्येक छात्र का उपयोग देखें।',
+              'Configure daily question limits for Free & Premium ₹49 students and manage per-student overrides.'
             )}
           </p>
         </div>
@@ -277,8 +277,8 @@ export function AdminAiDoubtLimitsManager({ lang, firebaseAdminLinked, onFeedbac
             <label className="mb-1.5 block text-xs font-semibold text-[#C7C4B8]">
               {t(
                 lang,
-                'प्रीमियम ₹199 छात्र दैनिक सीमा (Premium Limit / Day)',
-                'Premium ₹199 Student Daily Limit (1–500)'
+                'प्रीमियम ₹49 छात्र दैनिक सीमा (Premium Limit / Day)',
+                'Premium ₹49 Student Daily Limit (1–500)'
               )}
             </label>
             <input

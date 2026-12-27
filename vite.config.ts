@@ -3,65 +3,12 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
-import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
-        registerType: 'autoUpdate',
-        manifest: false,
-        includeAssets: [],
-        workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/firebase-messaging-sw.js', '**/sw-offline-fallback.js'],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          importScripts: ['/sw-offline-fallback.js'],
-          navigateFallbackDenylist: [
-            /^\/api\//,
-            /firebase-messaging-sw\.js/,
-            /^\/offline\.html$/,
-            /^\/(?:payment|subscription|checkout|auth|admin)(?:\/|$)/,
-          ],
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 12,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: ({url}) =>
-                url.pathname.startsWith('/api/') ||
-                /^\/(?:payment|subscription|checkout|auth|admin)(?:\/|$)/.test(url.pathname),
-              handler: 'NetworkOnly',
-            },
-            {
-              urlPattern:
-                /^https:\/\/(?:identitytoolkit|securetoken|firestore|fcm|firebaseinstallations)\.googleapis\.com\/.*/i,
-              handler: 'NetworkOnly',
-            },
-            {
-              urlPattern: /^https:\/\/(?:checkout|api|lumberjack)\.razorpay\.com\/.*/i,
-              handler: 'NetworkOnly',
-            },
-          ],
-        },
-        devOptions: {
-          enabled: true,
-          type: 'module',
-        },
-      }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

@@ -61,6 +61,7 @@ export interface ChapterItem {
   verified_pyq_count?: number;
   verified_count?: number;
   study_note_id?: number | null;
+  is_premium?: number;
 }
 
 export interface ChapterStudyExtrasResponse {
@@ -153,8 +154,14 @@ export interface UserProfile {
   class_name?: string;
   role: 'student' | 'admin';
   subscription_status: 'free' | 'active';
+  payment_request_status?: 'free' | 'pending' | 'active' | 'rejected';
+  rejection_reason?: string;
   subscription_started_at?: string | null;
   subscription_expires_at: string | null;
+  subscription_status_12?: 'free' | 'active';
+  payment_request_status_12?: 'free' | 'pending' | 'active' | 'rejected';
+  rejection_reason_12?: string;
+  subscription_expires_at_12?: string | null;
   created_at: string;
   firebase_uid?: string | null;
   auth_provider?: 'email' | 'google' | 'phone';
@@ -217,9 +224,6 @@ export interface AdminPaymentsSummary {
   expired_subscriptions_count?: number;
   pending_orders_count: number;
   pending_manual_upi_count?: number;
-  razorpay_configured: boolean;
-  webhook_configured: boolean;
-  razorpay_mode?: 'test' | 'live' | 'not_configured';
 }
 
 export interface ProgressEntry {
@@ -264,6 +268,8 @@ export interface ManualUpiPaymentRecord {
   student_name: string;
   student_email: string;
   student_phone: string;
+  student_class_name?: string;
+  class_level?: '10' | '12';
   utr_number: string;
   amount_inr: number;
   upi_app: UpiAppId;
@@ -283,10 +289,6 @@ export interface SubscriptionConfig {
   plan_name: string;
   price_inr: number;
   validity_days: number;
-  razorpay_configured: boolean;
-  webhook_configured: boolean;
-  razorpay_key_id: string | null;
-  razorpay_mode?: 'test' | 'live' | 'not_configured';
   payment_settings?: PaymentSettings;
 }
 
@@ -337,9 +339,6 @@ export interface StudentSubscriptionStatusResponse {
   manual_payments?: ManualUpiPaymentRecord[];
   payment_settings?: PaymentSettings;
   expiry_notification: SubscriptionExpiryNotification | null;
-  razorpay_configured: boolean;
-  webhook_configured: boolean;
-  razorpay_mode: 'test' | 'live' | 'not_configured';
   payments: PaymentRecord[];
 }
 
@@ -374,7 +373,8 @@ export interface PyqQuestionItem {
   is_premium: number;
   pdf_filename: string | null;
   pdf_original_name: string | null;
-  storage_provider?: 'server' | 'firebase';
+  photo_url?: string | null;
+  storage_provider?: 'server' | 'firebase' | 'supabase';
   storage_path?: string | null;
   storage_url?: string | null;
   repeatedYears: number[];
@@ -398,6 +398,43 @@ export interface PyqStudentProgressSummary {
   avg_pyq_score: number;
   bookmarked_ids: number[];
   practiced_ids: number[];
+}
+
+export interface UpmspPaperItem {
+  id: number;
+  year: number;
+  subject: SubjectId;
+  paper_code: string;
+  set_label: string;
+  title_hi: string;
+  title_en: string;
+  total_marks: number;
+  time_minutes: number;
+  time_label_hi: string;
+  time_label_en: string;
+  pdf_filename_hi: string | null;
+  pdf_filename_en: string | null;
+  photo_urls: string[];
+  answer_key: string;
+  question_count: number;
+  is_premium: number;
+  locked: boolean;
+}
+
+export interface UpmspPaperQuestionItem {
+  id: number;
+  q_number: number;
+  section_type: 'mcq' | 'short' | 'long' | string;
+  marks: number;
+  question_hi: string;
+  question_en: string;
+  options_hi: string[];
+  options_en: string[];
+  correct_answer_hi: string;
+  correct_answer_en: string;
+  explanation_hi: string;
+  explanation_en: string;
+  locked?: boolean;
 }
 
 export interface NoteMcqItem {
@@ -828,17 +865,22 @@ export type CmsPdfContentType =
 export interface CmsPdfItem {
   id: number;
   title: string;
+  title_en?: string;
   description: string;
   subject: SubjectId;
   chapter_id: number | null;
   chapter: string;
+  chapter_title_en?: string;
   exam_year: number | null;
   content_type: CmsPdfContentType;
-  storage_provider: 'server' | 'firebase';
+  storage_provider: 'server' | 'firebase' | 'supabase';
   pdf_filename: string | null;
+  pdf_filename_en?: string | null;
   pdf_original_name: string;
   storage_path: string | null;
   storage_url: string | null;
+  storage_url_en?: string | null;
+  bookPdfUrl?: string | null;
   file_size_bytes: number;
   file_hash: string;
   is_premium: number;
@@ -1018,6 +1060,8 @@ export interface AnnouncementItem {
   created_by: string;
   created_at: string;
   updated_at: string;
+  is_premium?: number;
+  locked?: boolean;
 }
 
 export interface StudentNotificationItem {
@@ -1278,7 +1322,6 @@ export interface SuperAdminOverviewResponse {
     totalVerifiedCount: number;
     totalVerifiedAmountPaise: number;
     uniquePaidStudents: number;
-    razorpayMode: 'test' | 'live' | 'not_configured';
   };
   content: {
     subjectsCount: number;

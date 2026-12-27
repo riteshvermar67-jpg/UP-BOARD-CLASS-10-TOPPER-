@@ -92,6 +92,63 @@ export function getOnlineTestDifficultyBadge(
   }
 }
 
+const DEVANAGARI_RE = /[\u0900-\u097F]/;
+
+export function formatBilingualQuestion(raw: string, lang: Language): string {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  const lines = str
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return str;
+  const hiLines: string[] = [];
+  const enLines: string[] = [];
+  for (const line of lines) {
+    if (DEVANAGARI_RE.test(line)) {
+      hiLines.push(line);
+    } else {
+      enLines.push(line);
+    }
+  }
+  if (lang === 'en') {
+    const joined = (enLines.length > 0 ? enLines : lines.slice(1)).join('\n').trim();
+    if (joined.startsWith('(') && joined.endsWith(')')) {
+      return joined.slice(1, -1).trim();
+    }
+    return joined;
+  }
+  return (hiLines.length > 0 ? hiLines : [lines[0]]).join('\n').trim();
+}
+
+export function formatBilingualExplanation(raw: string, lang: Language): string {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  if (!str.includes(' | ')) return str;
+  const parts = str.split(' | ');
+  const hiPart = (parts[0] || '').trim();
+  const enPart = parts.slice(1).join(' | ').trim();
+  if (lang === 'en') {
+    return enPart || hiPart;
+  }
+  return hiPart || enPart;
+}
+
+export function formatBilingualOption(raw: string, lang: Language): string {
+  const str = String(raw || '').trim();
+  if (!str || lang !== 'en' || !DEVANAGARI_RE.test(str)) return str;
+  const match = str.match(/^(.*?)\s*\(([^()]+)\)\s*$/);
+  if (match) {
+    const outside = match[1].trim();
+    const inside = match[2].trim();
+    const outsideHasDev = DEVANAGARI_RE.test(outside);
+    const insideHasDev = DEVANAGARI_RE.test(inside);
+    if (outsideHasDev && !insideHasDev && inside) return inside;
+    if (!outsideHasDev && insideHasDev && outside) return outside;
+  }
+  return str;
+}
+
 export function OnlineTestSeriesSection({
   lang,
   subjects = SUBJECTS,
@@ -267,11 +324,16 @@ export function OnlineTestSeriesSection({
 
       onTestCompleted();
     } catch (err: any) {
+      if (err?.status === 401) {
+        onOpenAuth();
+      } else if (err?.status === 403) {
+        onOpenSubscription();
+      }
       setErrorMsg(err.message || t(lang, 'टेस्ट सबमिट करने में त्रुटि आई।', 'Failed to submit test.'));
     } finally {
       setBusy(false);
     }
-  }, [activeTest, answers, busy, lang, onTestCompleted, questions, startedAtMs, user]);
+  }, [activeTest, answers, busy, lang, onOpenAuth, onOpenSubscription, onTestCompleted, questions, startedAtMs, user]);
 
   // Auto-submit on timeout
   useEffect(() => {
@@ -331,6 +393,11 @@ export function OnlineTestSeriesSection({
       setPhase('exam');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
+      if (err?.status === 401) {
+        onOpenAuth();
+      } else if (err?.status === 403) {
+        onOpenSubscription();
+      }
       setErrorMsg(err.message || t(lang, 'टेस्ट शुरू करने में समस्या आई।', 'Unable to start test.'));
     } finally {
       setBusy(false);
@@ -588,14 +655,14 @@ export function OnlineTestSeriesSection({
                 )}
               </div>
               <h3 className="whitespace-pre-line text-base font-semibold leading-7 text-[#F4F1E8] sm:text-lg">
-                {activeQ.question}
+                {formatBilingualQuestion(activeQ.question, lang)}
               </h3>
             </div>
 
             <div className="grid grid-cols-1 gap-3">
               {optionKeys.map((optKey, idx) => {
                 const selected = answers[activeQ.id] === optKey;
-                const optionText = activeQ.options[idx] || '';
+                const optionText = formatBilingualOption(activeQ.options[idx] || '', lang);
                 return (
                   <button
                     key={optKey}
@@ -1005,7 +1072,7 @@ export function OnlineTestSeriesSection({
                   </div>
 
                   <p className="mt-2.5 whitespace-pre-line text-sm font-semibold leading-6 text-[#F4F1E8]">
-                    {item.question}
+                    {formatBilingualQuestion(item.question, lang)}
                   </p>
 
                   <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1021,7 +1088,7 @@ export function OnlineTestSeriesSection({
                       return (
                         <div key={k} className={`rounded-xl border px-3.5 py-2 text-xs ${optStyle}`}>
                           <strong className="mr-1.5 font-mono-tabular">{k}.</strong>
-                          <span>{item.options[optIdx] || ''}</span>
+                          <span>{formatBilingualOption(item.options[optIdx] || '', lang)}</span>
                           {isCorrectOpt && (
                             <span className="ml-2 text-[10px] font-bold uppercase text-emerald-300">
                               ({t(lang, 'सही उत्तर', 'Correct')})
@@ -1037,12 +1104,47 @@ export function OnlineTestSeriesSection({
                     })}
                   </div>
 
+                  {(() => {
+                    const selIdx = optionKeys.indexOf(item.selected_option as 'A' | 'B' | 'C' | 'D');
+                    const corIdx = optionKeys.indexOf(item.correct_option as 'A' | 'B' | 'C' | 'D');
+                    const selText =
+                      selIdx >= 0 ? formatBilingualOption(item.options[selIdx] || '', lang) : '';
+                    const corText =
+                      corIdx >= 0 ? formatBilingualOption(item.options[corIdx] || '', lang) : '';
+                    return (
+                      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold">
+                        <span
+                          className={`rounded-lg border px-2.5 py-1 ${
+                            item.status === 'correct'
+                              ? 'border-emerald-500/60 bg-emerald-950/45 text-emerald-200'
+                              : item.status === 'wrong'
+                                ? 'border-rose-500/60 bg-rose-950/45 text-rose-200'
+                                : 'border-[#1E3766] bg-[#071124] text-[#C7C4B8]'
+                          }`}
+                        >
+                          {t(lang, 'आपका उत्तर:', 'Your Answer:')}{' '}
+                          {item.selected_option
+                            ? selText
+                              ? `${item.selected_option}. ${selText}`
+                              : item.selected_option
+                            : t(lang, 'छोड़ा गया', 'Skipped')}
+                        </span>
+                        <span className="rounded-lg border border-emerald-500/60 bg-emerald-950/45 px-2.5 py-1 text-emerald-200">
+                          {t(lang, 'सही उत्तर:', 'Correct Answer:')}{' '}
+                          {corText ? `${item.correct_option}. ${corText}` : item.correct_option}
+                        </span>
+                      </div>
+                    );
+                  })()}
+
                   {item.explanation && (
                     <div className="mt-3 rounded-xl border border-[#1E3766] bg-[#071124] p-3.5 text-xs leading-6 text-[#D9D6CA]">
                       <span className="font-bold text-[#E8BE59]">
                         {t(lang, 'विस्तृत व्याख्या:', 'Explanation:')}{' '}
                       </span>
-                      <span className="whitespace-pre-line">{item.explanation}</span>
+                      <span className="whitespace-pre-line">
+                        {formatBilingualExplanation(item.explanation, lang)}
+                      </span>
                     </div>
                   )}
 
@@ -1311,7 +1413,7 @@ export function OnlineTestSeriesSection({
                     )}
                     {testItem.is_premium === 1 ? (
                       <span className="rounded bg-[#D9A93E]/20 px-2 py-0.5 font-semibold text-[#E8BE59]">
-                        ₹199 Pro
+                        ₹49 Pro
                       </span>
                     ) : (
                       <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
@@ -1374,7 +1476,7 @@ export function OnlineTestSeriesSection({
                     <span>
                       {!user
                         ? t(lang, 'लॉगिन कर अनलॉक करें', 'Login to Unlock')
-                        : t(lang, '₹199 प्रीमियम से अनलॉक करें', 'Unlock with ₹199 Premium')}
+                        : t(lang, 'Buy Now ₹49', 'Buy Now ₹49')}
                     </span>
                   </>
                 ) : (

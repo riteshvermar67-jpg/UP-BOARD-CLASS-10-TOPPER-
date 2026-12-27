@@ -3,8 +3,8 @@ import { FIREBASE_PROJECT_ID, FIREBASE_STORAGE_BUCKET, storage } from '../fireba
 import { getAuthToken } from './api.ts';
 import type { CmsPdfContentType, SubjectId } from '../types.ts';
 
-export const MAX_PDF_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
-export const MAX_QR_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_PDF_SIZE_BYTES = 250 * 1024 * 1024; // 250 MB
+export const MAX_QR_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export interface FirebaseStorageStatus {
   checked: boolean;
@@ -114,14 +114,6 @@ export async function validatePdfFileClient(
       valid: false,
       errorHi: 'चयनित PDF फ़ाइल खाली है (0 KB)।',
       errorEn: 'Selected PDF file is empty (0 KB).',
-    };
-  }
-  if (file.size > MAX_PDF_SIZE_BYTES) {
-    const mb = (file.size / (1024 * 1024)).toFixed(1);
-    return {
-      valid: false,
-      errorHi: `फ़ाइल का आकार (${mb} MB) अधिकतम सीमा 25 MB से अधिक है।`,
-      errorEn: `File size (${mb} MB) exceeds the maximum 25 MB limit.`,
     };
   }
 

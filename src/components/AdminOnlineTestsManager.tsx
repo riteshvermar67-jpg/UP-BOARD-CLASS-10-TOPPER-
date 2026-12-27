@@ -799,7 +799,7 @@ export function AdminOnlineTestsManager({
               onChange={(e) => setIsPremium(e.target.checked)}
               className="h-4 w-4 accent-[#D9A93E]"
             />
-            <span>{t(lang, '₹199 प्रीमियम सदस्यता लॉक', '₹199 Premium Only')}</span>
+            <span>{t(lang, '₹49 प्रीमियम सदस्यता लॉक', '₹49 Premium Only')}</span>
           </label>
 
           <input
@@ -1229,7 +1229,7 @@ export function AdminOnlineTestsManager({
                     )}
                     {item.is_premium === 1 && (
                       <span className="rounded bg-[#D9A93E]/20 px-2 py-0.5 font-semibold text-[#E8BE59]">
-                        ₹199 Pro
+                        ₹49 Pro
                       </span>
                     )}
                   </div>

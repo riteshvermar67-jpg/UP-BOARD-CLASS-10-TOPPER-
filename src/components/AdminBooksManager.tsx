@@ -26,8 +26,14 @@ import type {
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
-import { formatFileSize, uploadFormDataWithProgress, validatePdfFileClient } from '../lib/firebaseStorage.ts';
+import { formatFileSize } from '../lib/firebaseStorage.ts';
 import { deleteMaterialFromFirestore, syncCmsPdfToFirestore, syncMaterialToFirestore } from '../lib/firestoreSync.ts';
+import {
+  IDLE_UPLOAD_PROGRESS,
+  uploadFileDirectToSupabase,
+  type DirectUploadProgressState,
+} from '../lib/supabaseDirectUpload.ts';
+import { DirectUploadProgress } from './DirectUploadProgress.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
 
 interface Props {
@@ -195,15 +201,10 @@ export function AdminBooksManager({
       setPdfFile(null);
       return;
     }
-    const v = await validatePdfFileClient(file);
-    if (!v.valid) {
-      setPdfFile(null);
-      setFileError(t(lang, v.errorHi || 'अमान्य PDF फ़ाइल।', v.errorEn || 'Invalid PDF file.'));
-      if (fileRef.current) fileRef.current.value = '';
-      return;
-    }
     setPdfFile(file);
   };
+
+  const [uploadProgress, setUploadProgress] = useState<DirectUploadProgressState>(IDLE_UPLOAD_PROGRESS);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -216,29 +217,47 @@ export function AdminBooksManager({
     setSaving(true);
     setProgress(10);
     try {
-      const fd = new FormData();
-      fd.append('subject_id', subjectId);
-      if (chapterId) fd.append('chapter_id', chapterId);
-      fd.append('category', 'book');
-      fd.append('content_label', label);
-      fd.append('title_hi', titleHi.trim());
-      fd.append('title_en', (titleEn || titleHi).trim());
-      fd.append('content_hi', contentHi.trim());
-      fd.append('content_en', contentHi.trim());
-      fd.append('is_premium', isPremium ? '1' : '0');
-      fd.append('published', published ? '1' : '0');
-      if (pdfFile) fd.append('pdf', pdfFile);
+      let uploadedPdfUrl = '';
+      let uploadedPdfFilename = '';
+      let uploadedPdfName = '';
+      if (pdfFile) {
+        const up = await uploadFileDirectToSupabase({
+          file: pdfFile,
+          kind: 'pdf',
+          folder: `books-${subjectId}`,
+          onProgress: (st) => {
+            setUploadProgress(st);
+            setProgress(st.percent);
+          },
+        });
+        uploadedPdfUrl = up.provider === 'supabase' ? up.publicUrl : '';
+        uploadedPdfFilename = up.provider === 'server' ? (up.filename || up.objectPath) : '';
+        uploadedPdfName = up.originalName;
+      }
 
-      const res = await uploadFormDataWithProgress<{
+      const res = await apiRequest<{
         id?: number;
         pdf_filename?: string | null;
         pdf_original_name?: string | null;
-      }>({
-        url: editingId ? `/api/admin/materials/${editingId}` : '/api/admin/materials',
+      }>(editingId ? `/api/admin/materials/${editingId}` : '/api/admin/materials', {
         method: editingId ? 'PUT' : 'POST',
-        formData: fd,
-        onProgress: (pct) => setProgress(pct),
+        body: JSON.stringify({
+          subject_id: subjectId,
+          chapter_id: chapterId || undefined,
+          category: 'book',
+          content_label: label,
+          title_hi: titleHi.trim(),
+          title_en: (titleEn || titleHi).trim(),
+          content_hi: contentHi.trim(),
+          content_en: contentHi.trim(),
+          is_premium: isPremium ? '1' : '0',
+          published: published ? '1' : '0',
+          storage_url: uploadedPdfUrl || undefined,
+          uploaded_filename: uploadedPdfFilename || undefined,
+          pdf_original_name: uploadedPdfName || undefined,
+        }),
       });
+      setUploadProgress(IDLE_UPLOAD_PROGRESS);
 
       const savedId = editingId || res.id;
       if (firebaseAdminLinked && savedId) {
@@ -266,7 +285,7 @@ export function AdminBooksManager({
       resetForm();
       onContentChanged();
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'पुस्तक सहेजने में त्रुटि।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'पुस्तक सहेजने में त्रुटि।', 'Failed to save book.') });
     } finally {
       setSaving(false);
     }
@@ -302,7 +321,7 @@ export function AdminBooksManager({
       });
       onContentChanged();
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'स्थिति बदलने में त्रुटि।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'स्थिति बदलने में त्रुटि।', 'Failed to update status.') });
     }
   };
 
@@ -330,7 +349,7 @@ export function AdminBooksManager({
       }
       onContentChanged();
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'प्रीमीयम स्थिति बदलने में त्रुटि।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'प्रीमीयम स्थिति बदलने में त्रुटि।', 'Failed to update premium status.') });
     }
   };
 
@@ -345,7 +364,7 @@ export function AdminBooksManager({
       onFeedback({ type: 'success', text: t(lang, 'पुस्तक सफलतापूर्वक हटाई गई।', 'Book deleted successfully.') });
       onContentChanged();
     } catch (err: any) {
-      onFeedback({ type: 'error', text: err?.message || 'पुस्तक हटाने में त्रुटि।' });
+      onFeedback({ type: 'error', text: err?.message || t(lang, 'पुस्तक हटाने में त्रुटि।', 'Failed to delete book.') });
     }
   };
 
@@ -414,18 +433,16 @@ export function AdminBooksManager({
                     </div>
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold shrink-0 ${
-                        row.completeBook?.published
+                        row.completeBook || row.chapterBookCount > 0
                           ? 'bg-emerald-950/70 text-emerald-300'
-                          : row.completeBook
-                            ? 'bg-sky-950/70 text-sky-300'
-                            : 'bg-amber-950/60 text-amber-200'
+                          : 'bg-amber-950/60 text-amber-200'
                       }`}
                     >
-                      {row.completeBook?.published
+                      {row.completeBook
                         ? 'Complete Book Live'
-                        : row.completeBook
-                          ? 'Complete Book Draft'
-                          : 'PDF Not Available'}
+                        : row.chapterBookCount > 0
+                          ? `Published (${row.chapterBookCount}/${row.totalChapters})`
+                          : t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}
                     </span>
                   </div>
 
@@ -634,7 +651,7 @@ export function AdminBooksManager({
         <div className="flex flex-col gap-3 rounded-xl border border-[#1E3766] bg-[#071124] p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <label className="block text-xs font-semibold text-[#F6DC8C]">
-              {t(lang, 'पुस्तक PDF अपलोड करें (अधिकतम 25 MB)', 'Upload Book PDF (Max 25 MB)')}
+              {t(lang, 'पुस्तक PDF अपलोड करें (कोई MB लिमिट नहीं)', 'Upload Book PDF (No MB limit)')}
             </label>
             <input
               ref={fileRef}
@@ -658,6 +675,7 @@ export function AdminBooksManager({
                 </button>
               </div>
             )}
+            <DirectUploadProgress state={uploadProgress} />
             {fileError && <p className="text-[11px] font-semibold text-rose-300">{fileError}</p>}
           </div>
 
@@ -669,7 +687,7 @@ export function AdminBooksManager({
                 onChange={(e) => setIsPremium(e.target.checked)}
                 className="h-4 w-4 accent-[#D9A93E]"
               />
-              <span className="font-semibold text-[#F6DC8C]">{t(lang, 'प्रीमीयम (₹199)', 'Premium')}</span>
+              <span className="font-semibold text-[#F6DC8C]">{t(lang, 'प्रीमीयम (₹49)', 'Premium')}</span>
             </label>
             <label className="inline-flex items-center gap-2">
               <input
