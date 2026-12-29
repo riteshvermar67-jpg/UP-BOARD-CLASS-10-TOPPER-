@@ -10,7 +10,6 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  Copy,
   Crown,
   Download,
   ImagePlus,
@@ -128,8 +127,6 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
   const [publicPaymentSettings, setPublicPaymentSettings] = useState<PaymentSettings | null>(
     () => config?.payment_settings || null
   );
-  const [copiedUpiId, setCopiedUpiId] = useState(false);
-  const [copiedAppFeedback, setCopiedAppFeedback] = useState<string | null>(null);
   const [upiLaunchFeedback, setUpiLaunchFeedback] = useState<{
     type: 'info' | 'warning';
     text: string;
@@ -303,42 +300,6 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
     void loadSubscriptionData();
   }, [user?.id, user?.subscription_status, user?.subscription_expires_at]);
 
-  const copyTextSafely = async (text: string): Promise<boolean> => {
-    if (!text) return false;
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(text);
-        return true;
-      }
-    } catch {
-      // fallback below
-    }
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand('copy');
-      ta.remove();
-      return ok;
-    } catch {
-      return false;
-    }
-  };
-
-  const handleCopyUpiId = async () => {
-    if (await copyTextSafely(configuredUpiId)) {
-      setCopiedUpiId(true);
-      setCopiedAppFeedback(
-        t(lang, `UPI आईडी ${configuredUpiId} कॉपी हो गई!`, `UPI ID ${configuredUpiId} copied!`)
-      );
-      setTimeout(() => setCopiedUpiId(false), 2500);
-    }
-  };
-
   const triggerDeepLinkUrl = (url: string) => {
     try {
       const link = document.createElement('a');
@@ -354,7 +315,6 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
 
   const handleLaunchUpiApp = (appId: UpiAppId, appLabel: string) => {
     setSelectedUpiApp(appId);
-    setCopiedAppFeedback(null);
     if (upiCleanupRef.current) {
       upiCleanupRef.current();
       upiCleanupRef.current = null;
@@ -429,8 +389,8 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
         type: 'warning',
         text: t(
           lang,
-          'UPI App nahi khula? UPI ID Copy karke manually payment karein',
-          'UPI app did not open? Copy the UPI ID and pay manually.'
+          'UPI App nahi khula? QR Code scan karke payment karein',
+          'UPI app did not open? Scan the QR Code to pay.'
         ),
       });
     }, appId !== 'bhim' ? 2200 : 1400);
@@ -628,8 +588,8 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
         <p className="mt-1.5 max-w-2xl text-sm text-[#C7C4B8]">
           {t(
             lang,
-            `PhonePe QR कोड, UPI ID या PhonePe नंबर पर ₹${priceInr} का भुगतान करें और Transaction ID (UTR) व भुगतान स्क्रीनशॉट सबमिट करके पूरे ${validityDays} दिनों के लिए सभी 6 विषयों का Premium Access अनलॉक करें।`,
-            `Pay ₹${priceInr} via PhonePe QR Code, UPI ID, or PhonePe Number, then submit your Transaction ID (UTR) and payment screenshot to unlock ${validityDays} days of Premium Access across all 6 subjects.`
+            `PhonePe QR कोड या किसी भी UPI ऐप से ₹${priceInr} का भुगतान करें और Transaction ID (UTR) व भुगतान स्क्रीनशॉट सबमिट करके पूरे ${validityDays} दिनों के लिए सभी 6 विषयों का Premium Access अनलॉक करें।`,
+            `Pay ₹${priceInr} via PhonePe QR Code or any UPI App, then submit your Transaction ID (UTR) and payment screenshot to unlock ${validityDays} days of Premium Access across all 6 subjects.`
           )}
         </p>
       </div>
@@ -1011,36 +971,7 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
                   </button>
                 </div>
 
-                {/* 2. UPI ID + Copy button */}
-                <div className="space-y-2 rounded-xl border border-[#1E3766] bg-[#0B1830] p-4">
-                  <p className="text-xs font-semibold text-[#959BB0]">
-                    {t(lang, 'UPI आईडी:', 'UPI ID:')}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <code className="min-w-[160px] flex-1 break-all rounded-xl border border-[#D9A93E]/40 bg-[#071124] px-4 py-3 font-mono-tabular text-sm font-bold text-[#E8BE59] sm:text-base">
-                      {configuredUpiId || t(lang, 'लोड हो रहा है...', 'Loading...')}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyUpiId()}
-                      className="inline-flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
-                    >
-                      {copiedUpiId ? (
-                        <>
-                          <Check className="h-4 w-4" />
-                          <span>{t(lang, 'कॉपी हो गया!', 'Copied!')}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-4 w-4" />
-                          <span>{t(lang, 'कॉपी करें', 'Copy')}</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {/* 3. Kisi bhi UPI App se Pay Karo + 5 buttons */}
+                {/* 2. Kisi bhi UPI App se Pay Karo + 5 buttons */}
                 <div className="space-y-2.5 rounded-xl border border-[#1E3766] bg-[#0B1830] p-4">
                   <p className="text-sm font-bold text-[#F4F1E8]">
                     {t(lang, 'किसी भी UPI ऐप से भुगतान करें:', 'Pay with any UPI App:')}
@@ -1074,23 +1005,15 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
                       {upiLaunchFeedback.text}
                     </p>
                   )}
-                  {copiedAppFeedback && (
-                    <p
-                      role="status"
-                      className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs font-semibold text-emerald-200"
-                    >
-                      {copiedAppFeedback}
-                    </p>
-                  )}
                 </div>
 
-                {/* 4. Exact 3 steps */}
+                {/* 3. Exact 3 steps */}
                 <div className="rounded-xl border border-[#D9A93E]/45 bg-[#0B1830] p-4 text-xs sm:text-sm">
                   <p className="font-bold leading-6 text-[#F6DC8C]">
                     {t(
                       lang,
-                      `1. QR स्कैन करें या UPI आईडी कॉपी करें, 2. ₹${priceInr} भेजें, 3. स्क्रीनशॉट यहाँ अपलोड करें`,
-                      `1. Scan QR or copy UPI ID, 2. Send ₹${priceInr}, 3. Upload payment screenshot here`
+                      `1. QR स्कैन करें या UPI ऐप चुनें, 2. ₹${priceInr} भेजें, 3. स्क्रीनशॉट यहाँ अपलोड करें`,
+                      `1. Scan QR or choose a UPI app, 2. Send ₹${priceInr}, 3. Upload payment screenshot here`
                     )}
                   </p>
                 </div>

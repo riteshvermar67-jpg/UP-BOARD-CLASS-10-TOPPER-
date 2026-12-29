@@ -91,7 +91,7 @@ export function DynamicUpiQr({
   return (
     <img
       src={dataUrl}
-      alt={`UPI QR Code - ${upiId} - ${payeeName} - ₹${Number(amountInr || 49).toFixed(0)} Class ${classLevel}`}
+      alt={`UPI QR Code - ${payeeName} - ₹${Number(amountInr || 49).toFixed(0)} Class ${classLevel}`}
       className={className}
     />
   );

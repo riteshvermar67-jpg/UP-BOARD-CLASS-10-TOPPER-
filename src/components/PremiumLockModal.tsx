@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   CheckCircle2,
-  Copy,
   ImagePlus,
   Lock,
   MessageCircle,
@@ -38,7 +37,6 @@ const ALLOWED_SCREENSHOT_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg'
 
 export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose, onPaymentRequested }: Props) {
   const [activeTab, setActiveTab] = useState<'qr' | 'upi'>('qr');
-  const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingShot, setUploadingShot] = useState(false);
   const [requestedOk, setRequestedOk] = useState(false);
@@ -141,18 +139,6 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
     classLevel,
   });
 
-  const handleCopyUpi = async () => {
-    if (!UPI_ID) return;
-    try {
-      await navigator.clipboard.writeText(UPI_ID);
-      setCopied(true);
-      setUpiNotice('');
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-    }
-  };
-
   const handleUpiPayClick = () => {
     setUpiNotice('');
     if (upiTimerRef.current !== null) {
@@ -170,8 +156,8 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
       setUpiNotice(
         t(
           lang,
-          'Koi UPI App nahi mila, UPI ID Copy karke pay karein',
-          'No UPI app found. Please copy the UPI ID and pay.'
+          'Koi UPI App nahi mila, QR Code scan karke pay karein',
+          'No UPI app found. Please scan the QR Code to pay.'
         )
       );
       return;
@@ -182,8 +168,8 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
         setUpiNotice(
           t(
             lang,
-            'Koi UPI App nahi mila, UPI ID Copy karke pay karein',
-            'No UPI app found. Please copy the UPI ID and pay.'
+            'Koi UPI App nahi mila, QR Code scan karke pay karein',
+            'No UPI app found. Please scan the QR Code to pay.'
           )
         );
       }
@@ -332,7 +318,7 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
             ₹49
           </p>
           <p className="text-xs font-semibold text-[#C7C4B8] sm:text-sm">
-            UPI ID: <span className="font-mono text-[#E8BE59]">{UPI_ID || t(lang, 'लोड हो रहा है...', 'Loading...')}</span> · {PAYEE_NAME}
+            {PAYEE_NAME}
           </p>
         </div>
 
@@ -419,7 +405,7 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
             }`}
           >
             <Smartphone className="h-4 w-4 shrink-0" />
-            <span>UPI App / ID</span>
+            <span>UPI App</span>
           </button>
         </div>
 
@@ -480,18 +466,6 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
                 {upiNotice}
               </div>
             )}
-
-            <button
-              type="button"
-              onClick={() => void handleCopyUpi()}
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#D9A93E]/60 bg-[#071124] px-4 py-2.5 text-sm font-bold text-[#F6DC8C] hover:bg-[#14284C]"
-            >
-              {copied ? <CheckCircle2 className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
-              <span>
-                {copied ? t(lang, 'UPI ID Copy Ho Gaya!', 'UPI ID Copied!') : 'Copy UPI ID'}
-              </span>
-            </button>
-
           </div>
         )}
 

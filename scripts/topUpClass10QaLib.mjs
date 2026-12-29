@@ -256,7 +256,9 @@ async function loadBanks(banksDir) {
         const arr = bankMap.get(key) || [];
         for (const row of items) {
           if (!Array.isArray(row) || row.length < 5) continue;
-          const [catCode, q_hi, q_en, a_hi, a_en] = row;
+          const [catCode, col1, col2, col3, col4] = row;
+          const [q_hi, q_en, a_hi, a_en] =
+            subj === 'english' ? [col2, col1, col4, col3] : [col1, col2, col3, col4];
           const preferredCat =
             catCode === 'v' ? 'very_short_answer' : catCode === 'l' ? 'long_answer' : 'short_answer';
           arr.push({

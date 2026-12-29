@@ -43,6 +43,7 @@ import { seedDrawingKami4 } from './src/data/drawing/drawingKami4Seeder.ts';
 import { ensureClass10QaCounts } from './scripts/topUpClass10QaLib.mjs';
 import { ensureClass10McqCounts } from './scripts/topUpClass10McqLib.mjs';
 import { ensureHindiOnlyChapters } from './scripts/cleanHindiOnlyLib.mjs';
+import { ensureEnglishOnlyChapters } from './scripts/cleanEnglishOnlyLib.mjs';
 import {
   ALL_CMS_PRACTICE_MATERIALS,
   ALL_CMS_PRACTICE_MCQS,
@@ -4496,9 +4497,9 @@ app.get('/api/content-status', (_req, res) => {
 
 // ============================================================================
 // UNIFIED FREE vs PREMIUM (₹49) ACCESS RULES (All 6 Subjects)
-// 1. Notes / Chapter: Only Chapter 1 is Free per subject. Chapters 2+ locked.
-// 2. MCQ: Only first 20 MCQs per subject are Free. 21+ locked.
-// 3. PYQ (5 Year): Only 1 latest year's 1 most important Q + Answer is Free per subject.
+// Class 10 Free/Premium Rule (all 6 subjects):
+// - Chapter 1 ONLY: ALL content is FREE (Notes, Full Chapter, Definitions, Summary, all Q&A, all MCQs, all PYQs, Book PDF).
+// - Chapters 2+: ALL content is PREMIUM (locked for non-premium students).
 // Admins and active ₹49 Premium subscribers bypass all locks.
 // ============================================================================
 function isChapterNumberOne(chapterId?: number | null, chapterNumber?: number | null): boolean {
@@ -4520,16 +4521,11 @@ function getFreeMcqIdSetBySubject(): Set<number> {
   const freeSet = new Set<number>();
   const rows = db
     .prepare(
-      `SELECT id FROM (
-         SELECT m.id,
-                ROW_NUMBER() OVER (
-                  PARTITION BY m.subject_id
-                  ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC, m.id ASC
-                ) AS rn
-         FROM mcq_questions m
-         LEFT JOIN chapters c ON c.id = m.chapter_id
-         WHERE COALESCE(m.published, 1) = 1
-       ) WHERE rn <= 10`
+      `SELECT m.id
+       FROM mcq_questions m
+       INNER JOIN chapters c ON c.id = m.chapter_id
+       WHERE COALESCE(m.published, 1) = 1
+         AND c.chapter_number = 1`
     )
     .all() as { id: number }[];
   for (const r of rows) freeSet.add(Number(r.id));
@@ -4540,20 +4536,11 @@ function getFreeImportantQaIdSetBySubject(): Set<number> {
   const freeSet = new Set<number>();
   const rows = db
     .prepare(
-      `SELECT id FROM (
-         SELECT sm.id,
-                ROW_NUMBER() OVER (
-                  PARTITION BY sm.subject_id
-                  ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC,
-                           CASE WHEN sm.exam_year IS NOT NULL THEN 0 ELSE 1 END ASC,
-                           COALESCE(sm.exam_year, 0) DESC,
-                           sm.id ASC
-                ) AS rn
-         FROM study_materials sm
-         LEFT JOIN chapters c ON c.id = sm.chapter_id
-         WHERE COALESCE(sm.published, 1) = 1
-           AND sm.category = 'important_qa'
-       ) WHERE rn <= 10`
+      `SELECT sm.id
+       FROM study_materials sm
+       INNER JOIN chapters c ON c.id = sm.chapter_id
+       WHERE COALESCE(sm.published, 1) = 1
+         AND c.chapter_number = 1`
     )
     .all() as { id: number }[];
   for (const r of rows) freeSet.add(Number(r.id));
@@ -4564,17 +4551,11 @@ function getFreePyqQuestionIdSetBySubject(): Set<number> {
   const freeSet = new Set<number>();
   const rows = db
     .prepare(
-      `SELECT id FROM (
-         SELECT p.id,
-                ROW_NUMBER() OVER (
-                  PARTITION BY p.subject
-                  ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC,
-                           p.year DESC, p.is_important DESC, p.repeat_count DESC, p.id ASC
-                ) AS rn
-         FROM pyq_questions p
-         LEFT JOIN chapters c ON c.id = p.chapter_id
-         WHERE p.published = 1
-       ) WHERE rn = 1`
+      `SELECT p.id
+       FROM pyq_questions p
+       INNER JOIN chapters c ON c.id = p.chapter_id
+       WHERE p.published = 1
+         AND c.chapter_number = 1`
     )
     .all() as { id: number }[];
   for (const r of rows) freeSet.add(Number(r.id));
@@ -4582,13 +4563,9 @@ function getFreePyqQuestionIdSetBySubject(): Set<number> {
 }
 
 function enforceClass10FreePremiumRules(): void {
-  // Unified Free/Premium Rule (identical to Class 12):
-  // Per subject Free ONLY:
-  // - Chapter 1 (Notes + Book)
-  // - 10 MCQs (Ch 1 first, id ASC)
-  // - 1 PYQ across 5 years (year DESC, is_important DESC, repeat_count DESC, id ASC)
-  // - 10 Most-Important Q&A (Ch 1 first, exam_year DESC, id ASC)
-  // Everything else — Ch 2+, remaining Q&A/MCQs/PYQs, ALL Board Papers, ALL Mock Tests, ALL CMS PDFs — is Premium (1).
+  // Class 10 Free/Premium Rule (all 6 subjects: Hindi, English, Maths, Science, Social Science, Drawing):
+  // - Chapter 1 ONLY: ALL content is FREE (chapters, study_notes, ALL study_materials categories, ALL mcq_questions, ALL pyq_questions, Ch 1 book/notes cms_pdfs).
+  // - Chapters 2+ (and any unlinked rows): ALL content is PREMIUM (1).
   db.exec(`
     UPDATE chapters SET is_premium = CASE WHEN chapter_number = 1 THEN 0 ELSE 1 END;
 
@@ -4598,63 +4575,23 @@ function enforceClass10FreePremiumRules(): void {
         ELSE 1
       END;
 
-    UPDATE study_materials SET is_premium = 1;
     UPDATE study_materials
-      SET is_premium = 0
-      WHERE category IN ('note', 'book')
-        AND chapter_id IS NOT NULL
-        AND (SELECT c.chapter_number FROM chapters c WHERE c.id = study_materials.chapter_id) = 1;
-    UPDATE study_materials
-      SET is_premium = 0
-      WHERE id IN (
-        SELECT id FROM (
-          SELECT sm.id,
-                 ROW_NUMBER() OVER (
-                   PARTITION BY sm.subject_id
-                   ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC,
-                            CASE WHEN sm.exam_year IS NOT NULL THEN 0 ELSE 1 END ASC,
-                            COALESCE(sm.exam_year, 0) DESC,
-                            sm.id ASC
-                 ) AS rn
-          FROM study_materials sm
-          LEFT JOIN chapters c ON c.id = sm.chapter_id
-          WHERE COALESCE(sm.published, 1) = 1
-            AND sm.category = 'important_qa'
-        ) WHERE rn <= 10
-      );
+      SET is_premium = CASE
+        WHEN chapter_id IS NOT NULL AND (SELECT c.chapter_number FROM chapters c WHERE c.id = study_materials.chapter_id) = 1 THEN 0
+        ELSE 1
+      END;
 
-    UPDATE mcq_questions SET is_premium = 1;
     UPDATE mcq_questions
-      SET is_premium = 0
-      WHERE id IN (
-        SELECT id FROM (
-          SELECT m.id,
-                 ROW_NUMBER() OVER (
-                   PARTITION BY m.subject_id
-                   ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC, m.id ASC
-                 ) AS rn
-          FROM mcq_questions m
-          LEFT JOIN chapters c ON c.id = m.chapter_id
-          WHERE COALESCE(m.published, 1) = 1
-        ) WHERE rn <= 10
-      );
+      SET is_premium = CASE
+        WHEN chapter_id IS NOT NULL AND (SELECT c.chapter_number FROM chapters c WHERE c.id = mcq_questions.chapter_id) = 1 THEN 0
+        ELSE 1
+      END;
 
-    UPDATE pyq_questions SET is_premium = 1;
     UPDATE pyq_questions
-      SET is_premium = 0
-      WHERE id IN (
-        SELECT id FROM (
-          SELECT p.id,
-                 ROW_NUMBER() OVER (
-                   PARTITION BY p.subject
-                   ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC,
-                            p.year DESC, p.is_important DESC, p.repeat_count DESC, p.id ASC
-                 ) AS rn
-          FROM pyq_questions p
-          LEFT JOIN chapters c ON c.id = p.chapter_id
-          WHERE p.published = 1
-        ) WHERE rn = 1
-      );
+      SET is_premium = CASE
+        WHEN chapter_id IS NOT NULL AND (SELECT c.chapter_number FROM chapters c WHERE c.id = pyq_questions.chapter_id) = 1 THEN 0
+        ELSE 1
+      END;
 
     UPDATE upmsp_papers SET is_premium = 1;
     UPDATE upmsp_papers
@@ -5086,23 +5023,13 @@ app.get('/api/materials', requireStudent, (req, res) => {
     for (const r of bmRows) bookmarkedMaterialSet.add(r.material_id);
   }
 
-  const freeImportantQaIds = isAdmin || hasPremium ? null : getFreeImportantQaIdSetBySubject();
   const sanitized = rows.map((row) => {
     const isBookmarked = bookmarkedMaterialSet.has(row.id);
-    const noteLockedByRule =
-      (row.category === 'note' || row.category === 'book') &&
-      !isChapterNumberOne(row.chapter_id, row.chapter_number);
-    const qaLockedByRule =
-      row.category === 'important_qa' &&
-      !(freeImportantQaIds && freeImportantQaIds.has(Number(row.id)));
-    const otherCatLockedByRule =
-      row.category !== 'note' &&
-      row.category !== 'book' &&
-      row.category !== 'important_qa';
+    const isCh1Free = isChapterNumberOne(row.chapter_id, row.chapter_number);
     const isLocked =
       !isAdmin &&
       !hasPremium &&
-      (Number(row.is_premium) === 1 || noteLockedByRule || qaLockedByRule || otherCatLockedByRule);
+      (Number(row.is_premium) === 1 || !isCh1Free);
     if (isLocked) {
       return {
         ...row,
@@ -5273,21 +5200,11 @@ app.get('/api/search', requireStudent, (req, res) => {
         .all(like, like, like, like)) as any[];
 
   const isAdmin = req.authCtx?.role === 'admin';
-  const freeImportantQaIds = isAdmin || hasPremium ? null : getFreeImportantQaIdSetBySubject();
   const materials = rawMaterials.map((row) => {
-    const noteLockedByRule =
-      (row.category === 'note' || row.category === 'book') &&
-      !isChapterNumberOne(row.chapter_id, row.chapter_number);
-    const qaLockedByRule =
-      row.category === 'important_qa' &&
-      !(freeImportantQaIds && freeImportantQaIds.has(Number(row.id)));
-    const otherCatLockedByRule =
-      row.category !== 'note' &&
-      row.category !== 'book' &&
-      row.category !== 'important_qa';
+    const isCh1Free = isChapterNumberOne(row.chapter_id, row.chapter_number);
     return !isAdmin &&
       !hasPremium &&
-      (Number(row.is_premium) === 1 || noteLockedByRule || qaLockedByRule || otherCatLockedByRule)
+      (Number(row.is_premium) === 1 || !isCh1Free)
       ? {
           ...row,
           is_premium: 1,
@@ -21387,6 +21304,7 @@ seedDrawingKami4(db);
 
 // Synchronously ensure all Hindi subject chapters (starting with Ch 1 Mitrata) are strictly Hindi-only
 ensureHindiOnlyChapters(db);
+ensureEnglishOnlyChapters(db);
 
 // Ensure attached Hindi Ch 1 (Mitrata) textbook PDF is wired and free
 ensureHindiChapter1TextbookPdf();
@@ -21435,6 +21353,7 @@ async function startServer() {
     await ensureClass10QaCounts(db);
     await ensureClass10McqCounts(db);
     ensureHindiOnlyChapters(db);
+    ensureEnglishOnlyChapters(db);
     ensureHindiChapter1TextbookPdf();
     enforceClass10FreePremiumRules();
     ensureClass10SubjectMockTests(db);
