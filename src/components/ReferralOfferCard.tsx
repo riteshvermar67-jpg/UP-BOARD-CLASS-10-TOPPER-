@@ -13,6 +13,7 @@ import {
 import type { Language, UserProfile } from '../types.ts';
 import { apiRequest, t } from '../lib/api.ts';
 import { buildReferralShareUrl, normalizeReferralCode } from '../lib/referral.ts';
+import { buildWhatsAppRedirectHref } from '../lib/ownerContact.ts';
 import { useSupportAvailability } from './SupportContactGate.tsx';
 
 interface ReferralPayoutRow {
@@ -208,7 +209,6 @@ export function ReferralOfferCard({
     setShowFallbackLinks(true);
   };
 
-  const waDigits = buildWhatsAppDigits(support.phone || '7458901336');
   const studentName = user?.name || '';
   const studentPhone = user?.phone || '';
   const referralWaMessage = (
@@ -249,7 +249,7 @@ export function ReferralOfferCard({
         ]
   ).join('\n');
 
-  const whatsappClaimHref = `https://wa.me/${waDigits}?text=${encodeURIComponent(referralWaMessage)}`;
+  const whatsappClaimHref = buildWhatsAppRedirectHref(referralWaMessage);
 
   const fallbackWhatsappShareHref = `https://wa.me/?text=${encodeURIComponent(`${shareText} ${shareUrl}`)}`;
   const fallbackTelegramShareHref = `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareText)}`;

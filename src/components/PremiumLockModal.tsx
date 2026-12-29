@@ -14,9 +14,12 @@ import {
 import type { Language, UserProfile } from '../types.ts';
 import { apiRequest, t } from '../lib/api.ts';
 import {
+  buildWhatsAppRedirectHref,
+  usePaymentCheckoutConfig,
+} from '../lib/ownerContact.ts';
+import {
   DEFAULT_BATCH_PRICE_INR,
   DEFAULT_PAYEE_NAME,
-  DEFAULT_UPI_ID,
   DynamicUpiQr,
   buildUpiPaymentUri,
 } from './DynamicUpiQr.tsx';
@@ -30,10 +33,6 @@ interface Props {
   onPaymentRequested: () => void;
 }
 
-const UPI_ID = DEFAULT_UPI_ID;
-const PAYEE_NAME = DEFAULT_PAYEE_NAME;
-const BATCH_PRICE_INR = DEFAULT_BATCH_PRICE_INR;
-const WHATSAPP_NUMBER = '917458901336';
 const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
 const ALLOWED_SCREENSHOT_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
 
@@ -48,6 +47,10 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
   const [upiNotice, setUpiNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const upiTimerRef = useRef<number | null>(null);
+  const checkoutConfig = usePaymentCheckoutConfig(open);
+  const UPI_ID = checkoutConfig.upiId;
+  const PAYEE_NAME = checkoutConfig.payeeName || DEFAULT_PAYEE_NAME;
+  const BATCH_PRICE_INR = checkoutConfig.coursePriceInr || DEFAULT_BATCH_PRICE_INR;
 
   const serverStatus =
     classLevel === '12'
@@ -139,6 +142,7 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
   });
 
   const handleCopyUpi = async () => {
+    if (!UPI_ID) return;
     try {
       await navigator.clipboard.writeText(UPI_ID);
       setCopied(true);
@@ -256,11 +260,11 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
 
   const studentName = user?.name?.trim() || 'Student';
   const classLabel = classLevel === '12' ? 'Class 12th' : 'Class 10th';
-  const whatsappHref = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+  const whatsappHref = buildWhatsAppRedirectHref(
     lang === 'en'
-      ? `I have paid Rs.49 for ${classLabel}. My name is ${studentName}. Please activate my ${classLabel} account.`
-      : `Maine Rs.49 Pay kar diya (${classLabel}), mera naam ${studentName} hai, please ${classLabel} Active karo`
-  )}`;
+      ? `I have paid Rs.${BATCH_PRICE_INR} for ${classLabel}. My name is ${studentName}. Please activate my ${classLabel} account.`
+      : `Maine Rs.${BATCH_PRICE_INR} Pay kar diya (${classLabel}), mera naam ${studentName} hai, please ${classLabel} Active karo`
+  );
 
   const handlePaidClick = async () => {
     setErrorMsg('');
@@ -328,7 +332,7 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
             ₹49
           </p>
           <p className="text-xs font-semibold text-[#C7C4B8] sm:text-sm">
-            UPI ID: <span className="font-mono text-[#E8BE59]">{UPI_ID}</span> · {PAYEE_NAME}
+            UPI ID: <span className="font-mono text-[#E8BE59]">{UPI_ID || t(lang, 'लोड हो रहा है...', 'Loading...')}</span> · {PAYEE_NAME}
           </p>
         </div>
 

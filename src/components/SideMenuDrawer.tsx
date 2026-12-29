@@ -23,6 +23,7 @@ import {
   type AppThemeId,
 } from '../lib/theme.ts';
 import { apiRequest } from '../lib/api.ts';
+import { buildWhatsAppRedirectHref } from '../lib/ownerContact.ts';
 
 interface Props {
   open: boolean;
@@ -44,7 +45,6 @@ function getLiveShareUrl(): string {
   }
   return DEFAULT_LIVE_APP_URL;
 }
-const WHATSAPP_NUMBER = '917458901336';
 const PRIVACY_TEXT =
   'हम आपका नाम, मोबाइल नंबर और कक्षा सिर्फ आपके बैच के लिए लेते हैं। हम आपका डेटा किसी को बेचते नहीं हैं और किसी के साथ शेयर नहीं करते। आपका मोबाइल नंबर किसी अन्य छात्र को नहीं दिखता (दिखने पर भी 95654XXXXX जैसा छिपा रहता है) और भुगतान स्क्रीनशॉट सिर्फ Admin देखते हैं।';
 
@@ -132,14 +132,14 @@ export function SideMenuDrawer({ open, onClose, classLevel = '10', onChangeClass
   };
 
   const trimmedFeedback = feedbackText.trim();
-  const feedbackWhatsAppHref = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+  const feedbackWhatsAppHref = buildWhatsAppRedirectHref(
     `Feedback for UP Board Class 10 Topper App:\n${trimmedFeedback || 'Mujhe App me kuch sujhav dena hai.'}`
-  )}`;
+  );
 
   const trimmedRatingComment = ratingComment.trim();
-  const rateWhatsAppHref = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+  const rateWhatsAppHref = buildWhatsAppRedirectHref(
     `App Rating: ${rating}/5 Star (Class ${classLevel})\n${trimmedRatingComment || 'Mujhe UP Board Topper App ke baare me feedback dena hai.'}`
-  )}`;
+  );
 
   const handleSubmitRating = async () => {
     if (ratingSubmitting) return;

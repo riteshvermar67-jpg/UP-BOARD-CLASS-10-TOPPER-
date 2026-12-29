@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_PAYEE_NAME,
-  DEFAULT_UPI_ID,
   DynamicUpiQr,
-  buildUpiPaymentUri,
 } from './DynamicUpiQr.tsx';
+import { buildWhatsAppRedirectHref } from '../lib/ownerContact.ts';
 import {
   AlertCircle,
   Calendar,
@@ -82,16 +81,7 @@ function formatPaymentMethodLabel(id: string): string {
   }
 }
 
-const OWNER_UPI_ID = DEFAULT_UPI_ID;
-const OWNER_UPI_PAYEE_NAME = DEFAULT_PAYEE_NAME;
 const OWNER_UPI_TXN_NOTE = 'UP Board Class 10 Topper Batch';
-const ADMIN_WHATSAPP_NUMBER = '917458901336';
-const DYNAMIC_UPI_QR_URI = buildUpiPaymentUri({
-  upiId: OWNER_UPI_ID,
-  payeeName: OWNER_UPI_PAYEE_NAME,
-  amountInr: 49,
-  classLevel: '10',
-});
 
 type UpiAppId = 'phonepe' | 'google_pay' | 'paytm' | 'navi' | 'bhim';
 
@@ -103,16 +93,20 @@ const UPI_APP_BUTTONS: { id: UpiAppId; label: string }[] = [
   { id: 'bhim', label: 'BHIM / Other UPI App' },
 ];
 
-function buildUpiQuery(amountInr: number): string {
-  const pa = encodeURIComponent(OWNER_UPI_ID).replace(/%40/g, '@');
-  const pn = encodeURIComponent(OWNER_UPI_PAYEE_NAME);
+function buildUpiQuery(upiId: string, payeeName: string, amountInr: number): string {
+  const cleanUpi = (upiId || '').trim();
+  if (!cleanUpi) return '';
+  const cleanPayee = (payeeName || DEFAULT_PAYEE_NAME).trim() || DEFAULT_PAYEE_NAME;
+  const pa = encodeURIComponent(cleanUpi).replace(/%40/g, '@');
+  const pn = encodeURIComponent(cleanPayee);
   const am = Number(amountInr || 49).toFixed(2);
   const tn = encodeURIComponent(OWNER_UPI_TXN_NOTE);
   return `pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
 }
 
-function buildUpiDeepLink(appId: UpiAppId, amountInr: number): string {
-  const query = buildUpiQuery(amountInr);
+function buildUpiDeepLink(appId: UpiAppId, upiId: string, payeeName: string, amountInr: number): string {
+  const query = buildUpiQuery(upiId, payeeName, amountInr);
+  if (!query) return '';
   switch (appId) {
     case 'phonepe':
       return `phonepe://pay?${query}`;
@@ -197,14 +191,15 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
       : 0);
 
   const [dynamicQrDataUrl, setDynamicQrDataUrl] = useState<string>('');
-  const configuredUpiId = OWNER_UPI_ID;
+  const configuredUpiId = String(paymentSettings?.upi_id || '').trim();
+  const configuredPayeeName = String(paymentSettings?.payee_name || DEFAULT_PAYEE_NAME).trim() || DEFAULT_PAYEE_NAME;
   const configuredQrUrl = dynamicQrDataUrl;
   const studentDisplayName = user?.name?.trim() || 'Student';
-  const whatsappHelpHref = `https://wa.me/${ADMIN_WHATSAPP_NUMBER}?text=${encodeURIComponent(
+  const whatsappHelpHref = buildWhatsAppRedirectHref(
     lang === 'en'
       ? `Hello Admin, I have paid ₹${priceInr}. My name is ${studentDisplayName}. Please help activate my account.`
       : `नमस्ते एडमिन, मैंने ₹${priceInr} भुगतान कर दिया है। मेरा नाम ${studentDisplayName} है, कृपया मेरा अकाउंट सक्रिय करें।`
-  )}`;
+  );
 
   useEffect(() => {
     return () => {
@@ -214,9 +209,6 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
       }
     };
   }, []);
-
-  // DynamicUpiQr handles QR generation and updates dynamicQrDataUrl via onGenerated
-  void DYNAMIC_UPI_QR_URI;
 
   useEffect(() => {
     if (!screenshotFile) {
@@ -368,8 +360,15 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
       upiCleanupRef.current = null;
     }
 
-    const primaryUrl = buildUpiDeepLink(appId, priceInr);
-    const genericUrl = buildUpiDeepLink('bhim', priceInr);
+    const primaryUrl = buildUpiDeepLink(appId, configuredUpiId, configuredPayeeName, priceInr);
+    const genericUrl = buildUpiDeepLink('bhim', configuredUpiId, configuredPayeeName, priceInr);
+    if (!primaryUrl) {
+      setUpiLaunchFeedback({
+        type: 'warning',
+        text: t(lang, 'UPI जानकारी लोड हो रही है, कृपया कुछ सेकंड बाद पुनः प्रयास करें।', 'UPI details are still loading. Please try again in a moment.'),
+      });
+      return;
+    }
 
     setUpiLaunchFeedback({
       type: 'info',
@@ -978,8 +977,8 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
 
                   <div className="h-64 w-64 max-w-full rounded-2xl bg-white p-3 shadow-md sm:h-72 sm:w-72">
                     <DynamicUpiQr
-                      upiId={OWNER_UPI_ID}
-                      payeeName={OWNER_UPI_PAYEE_NAME}
+                      upiId={configuredUpiId}
+                      payeeName={configuredPayeeName}
                       amountInr={priceInr}
                       classLevel="10"
                       width={512}
@@ -1019,7 +1018,7 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <code className="min-w-[160px] flex-1 break-all rounded-xl border border-[#D9A93E]/40 bg-[#071124] px-4 py-3 font-mono-tabular text-sm font-bold text-[#E8BE59] sm:text-base">
-                      {configuredUpiId}
+                      {configuredUpiId || t(lang, 'लोड हो रहा है...', 'Loading...')}
                     </code>
                     <button
                       type="button"

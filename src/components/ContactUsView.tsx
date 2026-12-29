@@ -18,6 +18,7 @@ import {
   SUPPORT_MAILTO,
   SupportCallButton,
 } from './SupportContactGate.tsx';
+import { buildWhatsAppRedirectHref } from '../lib/ownerContact.ts';
 
 interface Props {
   lang: Language;
@@ -26,8 +27,6 @@ interface Props {
   onOpenPrivacy?: () => void;
   onOpenTerms?: () => void;
 }
-
-const WHATSAPP_NUMBER = '917458901336';
 
 export function ContactUsView({
   lang,
@@ -39,11 +38,11 @@ export function ContactUsView({
   const [senderName, setSenderName] = useState('');
   const [mailMessage, setMailMessage] = useState('');
 
-  const whatsappHref = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+  const whatsappHref = buildWhatsAppRedirectHref(
     lang === 'en'
       ? 'Hello Ritesh Verma, I need help with MR, RITESH BABU KA TOPPER BATCH.'
       : 'नमस्ते रितेश वर्मा जी, मुझे MR, RITESH BABU KA TOPPER BATCH ऐप में सहायता चाहिए।'
-  )}`;
+  );
 
   const gmailComposeHref = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
     `UP Board Class 10 Topper Help - ${senderName.trim() || 'Student'}`

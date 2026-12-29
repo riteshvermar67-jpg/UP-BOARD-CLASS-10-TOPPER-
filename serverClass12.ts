@@ -4,7 +4,7 @@ import type Database from 'better-sqlite3';
 import { CLASS12_SUBJECTS, CLASS12_SUBJECT_MAP } from './src/data/class12/syllabus.ts';
 import { getClass12BookMeta, getClass12ChapterPageRange } from './src/data/class12/bookCatalog.ts';
 import type { Class12SubjectId } from './src/data/class12/types.ts';
-import { logClass12Activity, registerClass12AdminRoutes } from './serverClass12Admin.ts';
+import { initClass12AdminTables, logClass12Activity, registerClass12AdminRoutes } from './serverClass12Admin.ts';
 import { syncChapterPdfsFromSupabase } from './serverChapterPdfSync.ts';
 import {
   buildClass12BookPagesData,
@@ -457,6 +457,7 @@ export function registerClass12Routes(
   onStudentSync?: (userId: number) => void
 ): void {
   initClass12Database(db);
+  initClass12AdminTables(db);
   wipeOldClass12ContentOnce(db);
   seedClass12HindiOnce(db);
   seedClass12ChemistryOnce(db);

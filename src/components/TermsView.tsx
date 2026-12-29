@@ -4,6 +4,7 @@ import { SUPPORT_HOURS_EN, SUPPORT_HOURS_HI } from '../data/syllabus.ts';
 import { t } from '../lib/api.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from './SupportContactGate.tsx';
+import { buildWhatsAppRedirectHref } from '../lib/ownerContact.ts';
 
 interface Props {
   lang: Language;
@@ -11,14 +12,12 @@ interface Props {
   onOpenPrivacy?: () => void;
 }
 
-const WHATSAPP_NUMBER = '917458901336';
-
 export function TermsView({ lang, onBackHome, onOpenPrivacy }: Props) {
-  const whatsappHref = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+  const whatsappHref = buildWhatsAppRedirectHref(
     lang === 'en'
       ? 'Hello Ritesh Verma, I have a question about the Terms & Conditions of MR, RITESH BABU KA TOPPER BATCH.'
       : 'नमस्ते रितेश वर्मा जी, मुझे MR, RITESH BABU KA TOPPER BATCH के नियम एवं शर्तों के बारे में पूछना है।'
-  )}`;
+  );
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 pb-12">

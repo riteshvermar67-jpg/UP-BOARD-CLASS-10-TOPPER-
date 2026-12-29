@@ -200,8 +200,8 @@ export function AdminPaymentSettingsManager({
         type: 'error',
         text: t(
           lang,
-          'कृपया मान्य UPI ID दर्ज करें (जैसे: 7458901336@ibl या ritesh@okaxis)।',
-          'Please enter a valid UPI ID (example: 7458901336@ibl or ritesh@okaxis).'
+          'कृपया मान्य UPI ID दर्ज करें (जैसे: yourname@upi या name@okaxis)।',
+          'Please enter a valid UPI ID (example: yourname@upi or name@okaxis).'
         ),
       });
       return;
@@ -624,13 +624,13 @@ export function AdminPaymentSettingsManager({
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-[#C7C4B8]">
-                    {t(lang, 'संपादित करने योग्य UPI ID (जैसे: 7458901336@ibl)', 'Editable UPI ID (e.g. 7458901336@ibl)')}
+                    {t(lang, 'संपादित करने योग्य UPI ID (जैसे: yourname@upi)', 'Editable UPI ID (e.g. yourname@upi)')}
                   </label>
                   <input
                     type="text"
                     value={upiId}
                     onChange={(e) => setUpiId(e.target.value)}
-                    placeholder="7458901336@ibl"
+                    placeholder="yourname@upi"
                     autoCapitalize="none"
                     autoCorrect="off"
                     className="min-h-[44px] w-full rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 font-mono-tabular text-sm text-[#F4F1E8]"
@@ -647,7 +647,7 @@ export function AdminPaymentSettingsManager({
                       type="tel"
                       value={phonePeNumber}
                       onChange={(e) => setPhonePeNumber(e.target.value)}
-                      placeholder="7458901336"
+                      placeholder="98XXXXXXXX"
                       inputMode="tel"
                       className="min-h-[44px] w-full rounded-xl border border-[#1E3766] bg-[#071124] pl-9 pr-3.5 font-mono-tabular text-sm text-[#F4F1E8]"
                     />

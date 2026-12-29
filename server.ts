@@ -397,26 +397,6 @@ try {
 } catch {
   // column already exists
 }
-try {
-  db.exec("ALTER TABLE cms_pdfs ADD COLUMN title_en TEXT NOT NULL DEFAULT ''");
-} catch {
-  // column already exists
-}
-try {
-  db.exec("ALTER TABLE cms_pdfs ADD COLUMN storage_url_en TEXT NOT NULL DEFAULT ''");
-} catch {
-  // column already exists
-}
-try {
-  db.exec('ALTER TABLE cms_pdfs ADD COLUMN pdf_filename_en TEXT');
-} catch {
-  // column already exists
-}
-try {
-  db.exec('ALTER TABLE cms_pdfs ADD COLUMN is_admin_uploaded INTEGER NOT NULL DEFAULT 0');
-} catch {
-  // column already exists
-}
 
 db.exec(`
 
@@ -593,6 +573,10 @@ db.exec(`
     uploaded_by TEXT NOT NULL DEFAULT 'MR, RITESH BABU',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    title_en TEXT NOT NULL DEFAULT '',
+    storage_url_en TEXT NOT NULL DEFAULT '',
+    pdf_filename_en TEXT,
+    is_admin_uploaded INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL
   );
 
@@ -605,6 +589,46 @@ db.exec(`
     UNIQUE(user_id, material_id),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (material_id) REFERENCES study_materials(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS upmsp_papers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    year INTEGER NOT NULL,
+    subject TEXT NOT NULL,
+    paper_code TEXT NOT NULL,
+    set_label TEXT NOT NULL DEFAULT 'Set A',
+    title_hi TEXT NOT NULL,
+    title_en TEXT NOT NULL,
+    total_marks INTEGER NOT NULL DEFAULT 70,
+    time_minutes INTEGER NOT NULL DEFAULT 195,
+    time_label_hi TEXT NOT NULL DEFAULT '3 घंटे 15 मिनट',
+    time_label_en TEXT NOT NULL DEFAULT '3 Hours 15 Minutes',
+    pdf_filename_hi TEXT NOT NULL DEFAULT '',
+    pdf_filename_en TEXT NOT NULL DEFAULT '',
+    photo_urls_json TEXT NOT NULL DEFAULT '[]',
+    answer_key_text TEXT NOT NULL DEFAULT '',
+    question_count INTEGER NOT NULL DEFAULT 20,
+    is_premium INTEGER NOT NULL DEFAULT 1,
+    published INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(year, subject)
+  );
+
+  CREATE TABLE IF NOT EXISTS upmsp_paper_questions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    paper_id INTEGER NOT NULL,
+    q_number INTEGER NOT NULL,
+    section_type TEXT NOT NULL DEFAULT 'mcq',
+    marks INTEGER NOT NULL DEFAULT 1,
+    question_hi TEXT NOT NULL,
+    question_en TEXT NOT NULL,
+    options_hi_json TEXT NOT NULL DEFAULT '[]',
+    options_en_json TEXT NOT NULL DEFAULT '[]',
+    correct_answer_hi TEXT NOT NULL,
+    correct_answer_en TEXT NOT NULL,
+    explanation_hi TEXT NOT NULL,
+    explanation_en TEXT NOT NULL,
+    FOREIGN KEY (paper_id) REFERENCES upmsp_papers(id) ON DELETE CASCADE
   );
 `);
 
@@ -691,6 +715,28 @@ try {
   console.error('Failed to migrate cms_pdfs storage_provider CHECK constraint:', err);
 } finally {
   db.pragma('foreign_keys = ON');
+}
+
+// Safe idempotent migrations for cms_pdfs columns (run after table creation)
+try {
+  db.exec("ALTER TABLE cms_pdfs ADD COLUMN title_en TEXT NOT NULL DEFAULT ''");
+} catch {
+  // column already exists
+}
+try {
+  db.exec("ALTER TABLE cms_pdfs ADD COLUMN storage_url_en TEXT NOT NULL DEFAULT ''");
+} catch {
+  // column already exists
+}
+try {
+  db.exec('ALTER TABLE cms_pdfs ADD COLUMN pdf_filename_en TEXT');
+} catch {
+  // column already exists
+}
+try {
+  db.exec('ALTER TABLE cms_pdfs ADD COLUMN is_admin_uploaded INTEGER NOT NULL DEFAULT 0');
+} catch {
+  // column already exists
 }
 
 try {
@@ -2701,15 +2747,18 @@ function saveValidatedPaymentScreenshot(file: Express.Multer.File): { url: strin
 }
 
 function getPaymentSettingsRow() {
+  const seedUpiId = String(process.env.OWNER_UPI_ID || '').trim();
+  const seedPhone = String(process.env.OWNER_PHONE || process.env.SUPPORT_PHONE || '').trim();
+  const seedPayee = String(process.env.OWNER_PAYEE_NAME || 'MR, RITESH BABU').trim() || 'MR, RITESH BABU';
   db.prepare(
     `INSERT OR IGNORE INTO payment_settings (
       id, upi_id, phonepe_number, payee_name, course_price_inr,
       qr_image_url, qr_original_name, manual_upi_enabled, updated_by
     ) VALUES (
-      1, '7458901336@ibl', '7458901336', 'MR, RITESH BABU', 49,
-      '/api/payment-qr/phonepe-ritesh-qr.png', 'PhonePe_QR_Ritesh_Verma.png', 1, 'MR, RITESH BABU'
+      1, ?, ?, ?, 49,
+      '/api/payment-qr/phonepe-ritesh-qr.png', 'PhonePe_QR_Ritesh_Verma.png', 1, ?
     )`
-  ).run();
+  ).run(seedUpiId, seedPhone, seedPayee, seedPayee);
   const row = db
     .prepare(
       `SELECT upi_id, phonepe_number, payee_name, course_price_inr, qr_image_url,
@@ -2821,6 +2870,11 @@ app.use((req, res, next) => {
 });
 
 // --- Health & App Overview ---
+app.get('/api/health', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({ ok: true, status: 'up' });
+});
+
 app.get('/api/overview', (req, res) => {
   const lang: 'hi' | 'en' = String(req.query.lang || '').toLowerCase() === 'en' ? 'en' : 'hi';
   const hasPremiumAccess = Boolean(req.authCtx?.hasPremium || req.authCtx?.role === 'admin');
@@ -4908,7 +4962,7 @@ app.get('/api/subjects/:subjectId/chapters', (req, res) => {
   res.json({ chapters });
 });
 
-app.get('/api/chapters/:chapterId/study-extras', (req, res) => {
+app.get('/api/chapters/:chapterId/study-extras', requireStudent, (req, res) => {
   const chapterId = Number(req.params.chapterId);
   if (!Number.isInteger(chapterId) || chapterId <= 0) {
     res.status(400).json({ error: 'अमान्य अध्याय ID।' });
@@ -12181,6 +12235,21 @@ app.get('/api/support-availability', (_req, res) => {
   });
 });
 
+// Server-side WhatsApp redirect so owner phone number never needs to be hardcoded in client JS bundle
+app.get('/api/whatsapp-link', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  const rawPhone = getServerSupportPhone();
+  let digits = rawPhone.replace(/\D/g, '');
+  if (digits.length === 10) digits = `91${digits}`;
+  if (!digits || digits.length < 10) {
+    res.status(503).send('WhatsApp support is temporarily unavailable. Please email supportmritesh06@gmail.com.');
+    return;
+  }
+  const text = String(req.query.text || '').slice(0, 1500);
+  const waUrl = `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
+  res.redirect(302, waUrl);
+});
+
 app.post('/api/support-doubt-messages', (req, res) => {
   const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
   const nowMs = Date.now();
@@ -18413,6 +18482,9 @@ onyF377c+MM1oqVNs17sgu7F9YKZwgLmVbeOMDbKAXHtKMDLbiGllCcs8f47
 -----END CERTIFICATE-----`;
 
 const OFFICIAL_CA_BUNDLE = [...tls.rootCertificates, ISRG_ROOT_YE_PEM];
+if (typeof (tls as { setDefaultCACertificates?: (certs: string[]) => void }).setDefaultCACertificates === 'function') {
+  (tls as { setDefaultCACertificates: (certs: string[]) => void }).setDefaultCACertificates(OFFICIAL_CA_BUNDLE);
+}
 
 function httpGetBufferStrictTls(targetUrl: URL): Promise<{
   statusCode: number;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, Phone, ShieldCheck, User } from 'lucide-react';
 import type { Language, UserProfile } from '../types.ts';
 import { APP_BRAND } from '../data/syllabus.ts';
@@ -63,6 +63,19 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
   const classLevel: '10' = '10';
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const secretAdminTapsRef = useRef<number[]>([]);
+
+  const handleHiddenAdminTap = () => {
+    const now = Date.now();
+    const recent = secretAdminTapsRef.current.filter((ts) => now - ts < 2500);
+    recent.push(now);
+    if (recent.length >= 5) {
+      secretAdminTapsRef.current = [];
+      onOpenAdmin();
+    } else {
+      secretAdminTapsRef.current = recent;
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -130,7 +143,10 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
     <div className="flex min-h-screen flex-col justify-between bg-[#071124] px-4 py-6 text-[#F4F1E8]">
       {/* Top compact bar with Global Language Switch */}
       <div className="mx-auto flex w-full max-w-md items-center justify-between gap-3">
-        <div className="inline-flex min-w-0 items-center gap-2 font-display text-xs font-bold text-[#F6DC8C] sm:text-sm">
+        <div
+          onClick={handleHiddenAdminTap}
+          className="inline-flex min-w-0 select-none items-center gap-2 font-display text-xs font-bold text-[#F6DC8C] sm:text-sm"
+        >
           <BrandLogo variant="icon" size="sm" />
           <span className="truncate">{APP_BRAND}</span>
         </div>
@@ -277,7 +293,7 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
         </div>
       </div>
 
-      {/* Bottom links: Privacy Policy (public) & subtle Admin Login */}
+      {/* Bottom link: Privacy Policy (public only; Admin access is hidden) */}
       <div className="mx-auto flex w-full max-w-md flex-wrap items-center justify-center gap-3 pb-2 text-[11px] text-[#6B7694]">
         {onOpenPrivacy && (
           <button
@@ -289,14 +305,6 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
             <span>{t(lang, 'गोपनीयता नीति (Privacy Policy)', 'Privacy Policy')}</span>
           </button>
         )}
-        <button
-          type="button"
-          onClick={onOpenAdmin}
-          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[#6B7694] transition-colors hover:text-[#C7C4B8]"
-        >
-          <ShieldCheck className="h-3 w-3" />
-          <span>{t(lang, 'सेटिंग्स · एडमिन लॉगिन', 'Settings · Admin Login')}</span>
-        </button>
       </div>
     </div>
   );

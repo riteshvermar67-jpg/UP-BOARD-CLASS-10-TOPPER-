@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 
-export const DEFAULT_UPI_ID = '7458901336@ibl';
+export const DEFAULT_UPI_ID = '';
 export const DEFAULT_PAYEE_NAME = 'RITESH BABU';
 export const DEFAULT_BATCH_PRICE_INR = 49;
 
 export function buildUpiPaymentUri({
-  upiId = DEFAULT_UPI_ID,
+  upiId = '',
   payeeName = DEFAULT_PAYEE_NAME,
   amountInr = DEFAULT_BATCH_PRICE_INR,
   classLevel = '10',
@@ -16,7 +16,8 @@ export function buildUpiPaymentUri({
   amountInr?: number;
   classLevel?: '10' | '12';
 }): string {
-  const cleanUpi = (upiId || DEFAULT_UPI_ID).trim();
+  const cleanUpi = (upiId || '').trim();
+  if (!cleanUpi) return '';
   const cleanName = (payeeName || DEFAULT_PAYEE_NAME).trim() || DEFAULT_PAYEE_NAME;
   const pa = encodeURIComponent(cleanUpi).replace(/%40/g, '@');
   const pn = encodeURIComponent(cleanName);
@@ -49,6 +50,10 @@ export function DynamicUpiQr({
   const upiUri = buildUpiPaymentUri({ upiId, payeeName, amountInr, classLevel });
 
   useEffect(() => {
+    if (!upiUri) {
+      setDataUrl('');
+      return;
+    }
     let active = true;
     QRCode.toDataURL(upiUri, {
       width,
