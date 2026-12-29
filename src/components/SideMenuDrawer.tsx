@@ -22,6 +22,7 @@ import {
   type AppDisplayMode,
   type AppThemeId,
 } from '../lib/theme.ts';
+import { apiRequest } from '../lib/api.ts';
 
 interface Props {
   open: boolean;
@@ -31,8 +32,18 @@ interface Props {
   onLogout?: () => void;
 }
 
-const SHARE_TEXT =
-  'UP Board Class 10 Topper App Download Karo - Sirf Rs 49 me - https://up-board-class-10-topper.ai.studio';
+const SHARE_TEXT_PREFIX = 'UP Board Class 10 Topper App Download Karo - Sirf Rs 49 me - ';
+const DEFAULT_LIVE_APP_URL =
+  'https://ais-pre-y2j7ujmgptjqpiq2pgctho-704546041249.asia-east1.run.app';
+function getLiveShareUrl(): string {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const origin = window.location.origin;
+    if (/^https?:\/\//i.test(origin) && !/localhost|127\.0\.0\.1/i.test(origin)) {
+      return origin;
+    }
+  }
+  return DEFAULT_LIVE_APP_URL;
+}
 const WHATSAPP_NUMBER = '917458901336';
 const PRIVACY_TEXT =
   'हम आपका नाम, मोबाइल नंबर और कक्षा सिर्फ आपके बैच के लिए लेते हैं। हम आपका डेटा किसी को बेचते नहीं हैं और किसी के साथ शेयर नहीं करते। आपका मोबाइल नंबर किसी अन्य छात्र को नहीं दिखता (दिखने पर भी 95654XXXXX जैसा छिपा रहता है) और भुगतान स्क्रीनशॉट सिर्फ Admin देखते हैं।';
@@ -50,6 +61,9 @@ export function SideMenuDrawer({ open, onClose, classLevel = '10', onChangeClass
 
   // Rate modal state
   const [rating, setRating] = useState(5);
+  const [ratingComment, setRatingComment] = useState('');
+  const [ratingSubmitting, setRatingSubmitting] = useState(false);
+  const [ratingError, setRatingError] = useState('');
   const [ratingSubmitted, setRatingSubmitted] = useState(false);
 
   const isDarkMode = mode === 'dark';
@@ -97,11 +111,12 @@ export function SideMenuDrawer({ open, onClose, classLevel = '10', onChangeClass
 
   const handleShareApp = async () => {
     setShareFeedback('');
+    const shareText = `${SHARE_TEXT_PREFIX}${getLiveShareUrl()}`;
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
           title: 'UP Board Class 10 Topper App',
-          text: SHARE_TEXT,
+          text: shareText,
         });
         return;
       } catch (err: any) {
@@ -109,10 +124,10 @@ export function SideMenuDrawer({ open, onClose, classLevel = '10', onChangeClass
       }
     }
     try {
-      await navigator.clipboard.writeText(SHARE_TEXT);
+      await navigator.clipboard.writeText(shareText);
       setShareFeedback('Share link copy ho gaya! Ab WhatsApp ya doston ko bhej dein.');
     } catch {
-      setShareFeedback(SHARE_TEXT);
+      setShareFeedback(shareText);
     }
   };
 
@@ -121,10 +136,46 @@ export function SideMenuDrawer({ open, onClose, classLevel = '10', onChangeClass
     `Feedback for UP Board Class 10 Topper App:\n${trimmedFeedback || 'Mujhe App me kuch sujhav dena hai.'}`
   )}`;
 
+  const trimmedRatingComment = ratingComment.trim();
+  const rateWhatsAppHref = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+    `App Rating: ${rating}/5 Star (Class ${classLevel})\n${trimmedRatingComment || 'Mujhe UP Board Topper App ke baare me feedback dena hai.'}`
+  )}`;
+
+  const handleSubmitRating = async () => {
+    if (ratingSubmitting) return;
+    setRatingSubmitting(true);
+    setRatingError('');
+    try {
+      const res = await apiRequest<{ ok?: boolean; id?: number; error?: string }>(
+        '/api/app-ratings',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            rating,
+            feedback: trimmedRatingComment,
+            class_level: classLevel,
+          }),
+        }
+      );
+      if (res?.ok && res?.id) {
+        setRatingSubmitted(true);
+      } else {
+        setRatingError(res?.error || 'Rating save nahi ho payi — kripya dobara koshish karein.');
+      }
+    } catch (err: any) {
+      setRatingError(err?.message || 'Rating save nahi ho payi — kripya dobara koshish karein.');
+    } finally {
+      setRatingSubmitting(false);
+    }
+  };
+
   const openPopup = (popup: ActivePopup) => {
     onClose();
     if (popup === 'rate') {
       setRatingSubmitted(false);
+      setRatingComment('');
+      setRatingError('');
+      setRatingSubmitting(false);
     }
     if (popup === 'feedback') {
       setFeedbackText('');
@@ -520,13 +571,21 @@ export function SideMenuDrawer({ open, onClose, classLevel = '10', onChangeClass
                   Dhanyavaad!
                 </p>
                 <p className="text-sm leading-relaxed text-[#C7C4B8]">
-                  Aapne {rating} Star diye — aapke support se Ritesh Sir ko bahut motivation mila!
-                  Play Store pe App aate hi hum aapko bata denge.
+                  Aapki {rating} Star rating{trimmedRatingComment ? ' aur feedback' : ''} save ho gayi hai aur Ritesh Sir ke Admin Inbox me pahunch gayi hai.
                 </p>
+                <a
+                  href={rateWhatsAppHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-xs font-bold text-white hover:bg-emerald-500"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  WhatsApp pe Feedback Bhejein
+                </a>
                 <button
                   type="button"
                   onClick={() => setActivePopup('none')}
-                  className="mt-2 min-h-[42px] w-full rounded-xl bg-[#D9A93E] px-5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
+                  className="min-h-[42px] w-full rounded-xl bg-[#D9A93E] px-5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
                 >
                   OK
                 </button>
@@ -534,7 +593,7 @@ export function SideMenuDrawer({ open, onClose, classLevel = '10', onChangeClass
             ) : (
               <div className="space-y-4 py-1">
                 <p className="text-sm font-semibold leading-relaxed text-[#F4F1E8]">
-                  5 Star do aur Ritesh Sir ko Motivate karo
+                  Star rating dein aur apna feedback seedha Ritesh Sir tak bhejein
                 </p>
 
                 <div className="flex items-center justify-center gap-2">
@@ -542,9 +601,10 @@ export function SideMenuDrawer({ open, onClose, classLevel = '10', onChangeClass
                     <button
                       key={starNum}
                       type="button"
+                      disabled={ratingSubmitting}
                       onClick={() => setRating(starNum)}
                       aria-label={`${starNum} Star`}
-                      className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#1E3766] bg-[#071124] transition-transform hover:scale-110 active:scale-95"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#1E3766] bg-[#071124] transition-transform hover:scale-110 active:scale-95 disabled:opacity-60"
                     >
                       <Star
                         className={`h-6 w-6 ${
@@ -557,13 +617,41 @@ export function SideMenuDrawer({ open, onClose, classLevel = '10', onChangeClass
                   ))}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setRatingSubmitted(true)}
-                  className="min-h-[44px] w-full rounded-xl bg-[#D9A93E] px-5 text-sm font-bold text-[#071124] hover:bg-[#E8BE59]"
-                >
-                  Submit ({rating} Star)
-                </button>
+                <textarea
+                  value={ratingComment}
+                  onChange={(e) => setRatingComment(e.target.value)}
+                  disabled={ratingSubmitting}
+                  rows={3}
+                  maxLength={1000}
+                  placeholder="Apna sujhav ya feedback likhein (optional)..."
+                  className="w-full resize-none rounded-xl border border-[#1E3766] bg-[#071124] px-3 py-2.5 text-left text-sm text-[#F4F1E8] placeholder:text-[#959BB0] focus:border-[#D9A93E] focus:outline-none disabled:opacity-60"
+                />
+
+                {ratingError && (
+                  <p className="rounded-xl border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-200">
+                    {ratingError}
+                  </p>
+                )}
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={ratingSubmitting}
+                    onClick={handleSubmitRating}
+                    className="min-h-[44px] w-full rounded-xl bg-[#D9A93E] px-5 text-sm font-bold text-[#071124] hover:bg-[#E8BE59] disabled:opacity-60"
+                  >
+                    {ratingSubmitting ? 'Save ho raha hai...' : `Submit (${rating} Star)`}
+                  </button>
+                  <a
+                    href={rateWhatsAppHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-600/20 px-4 text-xs font-bold text-emerald-200 hover:bg-emerald-600/30"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    WhatsApp pe Feedback Bhejein
+                  </a>
+                </div>
               </div>
             )}
           </div>

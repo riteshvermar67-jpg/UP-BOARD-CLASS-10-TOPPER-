@@ -8,15 +8,11 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       'संस्कृत परिचायिका — पाठ 1: वाराणसीः।\n\n' +
       'पाठ का सरल हिन्दी अनुवाद एवं सार:\n' +
       'वाराणसी अत्यंत प्रसिद्ध प्राचीन नगरी है। यह स्वच्छ जल तरंगों वाली गंगा के किनारे स्थित है। इसके घाटों की घुमावदार पंक्ति श्वेत चाँदनी में बहुत शोभित होती है। अगणित पर्यटक दूर देशों से यहाँ आते हैं और घाटों की शोभा देखकर प्रशंसा करते हैं। प्राचीन काल से ही यहाँ घर-घर में विद्या की दिव्य ज्योति जलती है। यहाँ अनेक विश्वविद्यालय (काशी हिन्दू विश्वविद्यालय, सम्पूर्णानन्द संस्कृत विश्वविद्यालय, काशी विद्यापीठ) हैं। मुगल युवराज दाराशिकोह ने यहाँ भारतीय दर्शनशास्त्र का अध्ययन कर उपनिषदों का अनुवाद फारसी में कराया। यह विविध धर्मों की संगमस्थली है तथा यहाँ की रेशमी साड़ियाँ व पत्थर की मूर्तियाँ विश्वप्रसिद्ध हैं। प्रसिद्ध श्लोक: "मरणं मङ्गलं यत्र विभूतिश्च विभूषणम्। कौपीनं यत्र कौशेयं सा काशी केन मीयते॥"',
-    notes_en:
-      'Sanskrit Parichayika Ch 1: Varanasi.\n' +
-      'Summary: Celebrates ancient Varanasi on the Ganga—renowned for moonlit ghats, centres of Sanskrit and philosophy (BHU, Sampurnanand, Kashi Vidyapith), Dara Shikoh’s Persian translation of the Upanishads, religious harmony, silk sarees, and stone sculptures.',
+    notes_en: '',
     definitions_hi:
       '• संदर्भ सूत्र: "प्रस्तुत संस्कृत गद्यांश हमारी पाठ्य-पुस्तक हिन्दी के संस्कृत-खण्ड में संकलित \'वाराणसीः\' नामक पाठ से उद्धृत है।"\n' +
       '• कौशेयशाटिकाः: रेशमी साड़ियाँ; विभूतिः: भस्म; कुत्र मरणं मङ्गलं भवति? — वाराणस्याम्।',
-    definitions_en:
-      '• Kausheyashatika: Silk sarees.\n' +
-      '• Famous shloka: "Maranam mangalam yatra..." praising Kashi’s matchless spiritual glory.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'वाराणसी कस्याः नद्याः कूले स्थिता? (संस्कृत में उत्तर दें)',
@@ -97,7 +93,7 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'वाराणसी पाठ से संस्कृत गद्यांश अनुवाद, श्लोक अनुवाद तथा 2-अंक संस्कृत प्रश्न लगभग हर बोर्ड पेपर में आते हैं।',
-    summary_en: 'Varanasi translation, shloka, and Sanskrit Q&As are top board exam priorities.',
+    summary_en: '',
   },
 
   {
@@ -111,15 +107,11 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       '3. "कोकिल यापय दिवसान्..." — कोयल को संदेश कि कठोर समय धैर्य से बिताओ जब तक वसन्त व आम्र-मंजरी न आए।\n' +
       '4. "रे रे चातक! सावधानमनसा..." — हर बादल के आगे दीन वचन मत बोलो (स्वाभिमान की रक्षा करो)।\n' +
       '5. "न वै ताडनात् तापनात्..." — सोने को मुख्य दुःख तब होता है जब लोग उसे रत्ती (गुंजा) से तौलते हैं (गुणी की तुलना तुच्छ से करना सबसे बड़ा कष्ट है)।',
-    notes_en:
-      'Sanskrit Parichayika Ch 2: Anyoktivilasah (Allegorical didactic shlokas).\n' +
-      'Uses metaphors of a deep well, swan (discriminating milk from water), cuckoo waiting for spring, Chatak bird guarding dignity, and gold distressed at being weighed against humble gunja seeds.',
+    notes_en: '',
     definitions_hi:
       '• अन्योक्ति: किसी अन्य (कुआँ, हंस, कोयल, चातक, सोना) के बहाने मनुष्य को जीवन-उपदेश देना।\n' +
       '• नीरक्षीरविवेकः: सत्य-असत्य व न्याय-अन्याय का भेद करने की क्षमता (हंस का कुलव्रत)।',
-    definitions_en:
-      '• Anyokti: Indirect moral advice via nature allegories.\n' +
-      '• Neer-Ksheer Viveka: Discernment between truth and falsehood.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'कूपः किमर्थं दुःखम् अनुभवति? हंसस्य कुलव्रतं किम् अस्ति?',
@@ -203,7 +195,7 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'अन्योक्तिविलास के श्लोक संदर्भ-अनुवाद और 2-अंक कंठस्थ श्लोक लेखन के लिए सर्वोत्तम हैं।',
-    summary_en: 'Ideal for shloka translation and memorised verse questions.',
+    summary_en: '',
   },
 
   {
@@ -213,15 +205,11 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       'संस्कृत परिचायिका — पाठ 3: वीरः वीरेण पूज्यते (ऐतिहासिक एकांकी संवाद)।\n\n' +
       'पाठ का सार:\n' +
       'सिकन्दर (अलक्षेन्द्र) के सैन्य शिविर में बन्दी बनाकर लाए गए भारतीय राजा पुरुराज (पोरस) और सिकन्दर के बीच निर्भीक संवाद है। जब सिकन्दर पूछता है कि "तुम्हारे साथ कैसा व्यवहार किया जाए?", तो पुरुराज गर्व से उत्तर देते हैं — "यथैकेन वीरेण वीरं प्रति" (जैसा एक वीर दूसरे वीर के प्रति करता है)। वे भारत को एक अखंड राष्ट्र बताते हुए प्रसिद्ध श्लोक बोलते हैं: "उत्तरं यत्समुद्रस्य हिमाद्रेश्चैव दक्षिणम्। वर्षं तद् भारतं नाम भारती यत्र सन्ततिः॥" पुरुराज के वीरभाव से प्रसन्न होकर सिकन्दर उनके बन्धन खोलकर उन्हें मित्र बना लेता है और राज्य लौटा देता है।',
-    notes_en:
-      'Sanskrit Parichayika Ch 3: Veerah Veerena Pujyate (A Hero is Honoured by a Hero).\n' +
-      'Summary: Captive King Pururaj (Porus) answers Alexander fearlessly, asking to be treated "as a hero treats a hero", and proclaims India’s unity. Admiring his valour, Alexander frees him as an equal friend.',
+    notes_en: '',
     definitions_hi:
       '• अलक्षेन्द्रः: यवनराज सिकन्दर; पुरुराजः: एक भारतीय वीर राजा; आम्भीकः: देशद्रोही शासक।\n' +
       '• प्रसिद्ध गीता श्लोक पाठ में: "हतो वा प्राप्स्यसि स्वर्गं जित्वा वा भोक्ष्यसे महीम्।"',
-    definitions_en:
-      '• Alakshendrah: Alexander; Pururajah: King Porus.\n' +
-      '• Key motto: "Veerah Veerena Pujyate".',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'अलक्षेन्द्रः कः आसीत्? पुरुराजः कः आसीत्?',
@@ -302,7 +290,7 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'पुरुराज-सिकन्दर संवाद, "बन्धनं मरणं वापि..." श्लोक और संस्कृत प्रश्नोत्तर बोर्ड में बहुत पूछे जाते हैं।',
-    summary_en: 'Porus-Alexander dialogue, the heroism shloka, and Sanskrit Q&As are top exam items.',
+    summary_en: '',
   },
 
   {
@@ -312,14 +300,11 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       'संस्कृत परिचायिका — पाठ 4: प्रबुद्धो ग्रामीणः (बुद्धिमान ग्रामीण — व्यंग्य कथा)।\n\n' +
       'पाठ का सार:\n' +
       'एक बार कुछ नागरिक (शहरी लोग) रेलगाड़ी से नगर जा रहे थे। डिब्बे में एक ग्रामीण भी बैठा था। एक घमंडी नागरिक ने ग्रामीणों को अशिक्षित कहकर उपहास किया और दस रुपये की शर्त पर पहेली पूछने का प्रस्ताव रखा (शर्त: न बता पाने पर ग्रामीण 5 रुपये देगा और नागरिक 10 रुपये)। ग्रामीण ने प्रसिद्ध पहेली पूछी: "अपदो दूरगामी च साक्षरो न च पण्डितः। अमुखः स्फुटवक्ता च यो जानाति स पण्डितः॥" शहरी नागरिक उत्तर नहीं दे सका और लज्जित होकर 10 रुपये दे दिए। ग्रामीण ने उत्तर बताया — "पत्रम्" (चिट्ठी)। इस प्रकार ग्रामीण ने सिद्ध किया कि वास्तविक ज्ञान केवल शहरी होने से नहीं, विवेक से आता है।',
-    notes_en:
-      'Sanskrit Parichayika Ch 4: Prabuddho Graminah (The Wise Villager).\n' +
-      'Summary: A boastful urban train passenger mocks villagers as ignorant and proposes a riddle wager. The humble villager stumps him with a classic Sanskrit riddle whose answer is "a letter (Patram)", proving wisdom belongs to discernment, not city arrogance.',
+    notes_en: '',
     definitions_hi:
       '• पहेली का उत्तर: पत्रम् (चिट्ठी — पैर नहीं पर दूर जाती है, अक्षरयुक्त है पर पंडित नहीं, मुख नहीं पर स्पष्ट बोलती है)।\n' +
       '• शिक्षा: ग्रामीणों या किसी भी व्यक्ति को उसके वेश से कम नहीं आँकना चाहिए।',
-    definitions_en:
-      '• Riddle Answer: Patram (A Letter — footless yet travels far, lettered yet not a scholar, mouthless yet speaks clearly).',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'ग्रामीणः कम् उपासहत्? पदेन विना किं दूरं याति?',
@@ -400,7 +385,7 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       },
     ],
     summary_hi: '"अपदो दूरगामी च..." पहेली का अनुवाद तथा उत्तर (पत्रम्) परीक्षा के लिए अत्यंत सरल व स्कोरिंग हैं।',
-    summary_en: 'The "letter" riddle translation and Sanskrit Q&As are easy, high-scoring items.',
+    summary_en: '',
   },
 
   {
@@ -410,14 +395,11 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       'संस्कृत परिचायिका — पाठ 5: देशभक्तः चन्द्रशेखरः (देशभक्ति एकांकी)।\n\n' +
       'पाठ का सार:\n' +
       'वाराणसी के न्यायालय में एक कठोर अंग्रेज न्यायाधीश के समक्ष 15 वर्षीय निर्भीक बालक चन्द्रशेखर को लाया जाता है (जिसने असहयोग आंदोलन में पुलिस के अत्याचार के विरोध में सिपाही पर पत्थर मारा था)। न्यायाधीश के प्रश्नों पर चन्द्रशेखर गर्व से उत्तर देते हैं — नाम: "आजादः", पिता का नाम: "स्वतन्त्रः", निवास स्थान: "कारागारः"। क्रोधित न्यायाधीश उन्हें 15 बेंतों (पञ्चदश कशाघातान्) की सजा देता है। प्रत्येक कोड़े की मार पर चन्द्रशेखर केवल "जयतु भारतम्" (भारत माता की जय) का उद्घोष करते हैं। जेल से बाहर आने पर जनता उन्हें "आजाद" नाम से सम्मानित करती है।',
-    notes_en:
-      'Sanskrit Parichayika Ch 5: Deshbhaktah Chandrashekharah.\n' +
-      'Summary: Fifteen-year-old Chandrashekhar faces a British magistrate in Varanasi, boldly declaring his name "Azad", father "Swatantra", and home "Prison". Sentenced to 15 lashes, he chants "Jayatu Bharatam" with every stroke, earning the immortal title "Azad".',
+    notes_en: '',
     definitions_hi:
       '• कशाघातः: कोड़े/बेंत की मार; कारागारः: जेल; स्वगृहम्: अपना घर।\n' +
       '• चन्द्रशेखर के प्रसिद्ध उत्तर: नाम — आजादः, पिता — स्वतन्त्रः, गृहम् — कारागारः।',
-    definitions_en:
-      '• Kashaghatah: Whipping/lashes; Karagarah: Prison.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'चन्द्रशेखरः कः आसीत्? सः स्वनाम किम् अकथयत्?',
@@ -499,7 +481,7 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'चन्द्रशेखर-न्यायाधीश संवाद और 2-अंक संस्कृत प्रश्नोत्तर बोर्ड के सबसे सरल व निश्चित प्रश्न हैं।',
-    summary_en: 'Courtroom dialogue and Sanskrit Q&As on Chandrashekhar Azad.',
+    summary_en: '',
   },
 
   {
@@ -509,16 +491,12 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       'संस्कृत परिचायिका — पाठ 6: भारतीय संस्कृतिः।\n\n' +
       'पाठ का सार:\n' +
       'मानव जीवन को सँवारना (संस्कारित करना) ही संस्कृति है। हमारे पूर्वजों ने जीवन को परिष्कृत करने के जो आदर्श स्थापित किए, वही भारतीय संस्कृति है। विश्व का स्रष्टा ईश्वर एक ही है — यही भारतीय संस्कृति का मूल है। विभिन्न मतों व धर्मों के लोग एक ही ईश्वर को भिन्न नामों से भजते हैं। हमारी संस्कृति सदा गतिशील, सहिष्णु और कर्मप्रधान है — "कुर्वन्नेवेह कर्माणि जिजीविषेत् शतं समाः" (कर्म करते हुए सौ वर्ष जीने की इच्छा करें)। इसका विश्व-कल्याणकारी आदर्श श्लोक है: "सर्वे भवन्तु सुखिनः सर्वे सन्तु निरामयाः। सर्वे भद्राणि पश्यन्तु मा कश्चिद् दुःखभाग्भवेत्॥"',
-    notes_en:
-      'Sanskrit Parichayika Ch 6: Bharatiya Sanskritih.\n' +
-      'Summary: Defines culture as the refinement of human life, rooted in belief in one Creator, tolerance for all paths, active duty (karma), and the universal prayer "Sarve Bhavantu Sukhinah".',
+    notes_en: '',
     definitions_hi:
       '• संस्कृति की परिभाषा: मानवजीवनस्य संस्करणं संस्कृतिः।\n' +
       '• भारतीय संस्कृति का मूल: विश्वस्य स्रष्टा ईश्वरः एक एव अस्ति।\n' +
       '• कर्म संदेश: पूर्वं कर्म तदनन्तरं फलम्।',
-    definitions_en:
-      '• Culture: Refinement of human life.\n' +
-      '• Universal Ideal: "Sarve Bhavantu Sukhinah" (May all be happy and free from suffering).',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'भारतीयसंस्कृतेः मूलं किम् अस्ति? विश्वस्य स्रष्टा कः?',
@@ -599,7 +577,7 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'गद्यांश अनुवाद, "सर्वे भवन्तु सुखिनः" श्लोक और 2-अंक संस्कृत प्रश्न बोर्ड में अत्यंत महत्वपूर्ण हैं।',
-    summary_en: 'Passage translation, "Sarve Bhavantu Sukhinah", and Sanskrit Q&As.',
+    summary_en: '',
   },
 
   {
@@ -614,14 +592,11 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       '• क्या त्यागकर मनुष्य प्रिय, शोक-रहित, धनवान व सुखी होता है? — मान (अहंकार) त्यागकर प्रिय, क्रोध त्यागकर शोक-रहित, कामना (इच्छा) त्यागकर धनवान, तथा लोभ त्यागकर सुखी होता है।\n\n' +
       '2. आरुणि-श्वेतकेतु संवादः (छान्दोग्य उपनिषद्):\n' +
       'ऋषि उद्दालक आरुणि अपने अहंकारी पुत्र श्वेतकेतु को मिट्टी, सोने व लोहे के उदाहरण से समझाते हैं कि एक ब्रह्म (सत्) को जान लेने पर सब कुछ ज्ञात हो जाता है।',
-    notes_en:
-      'Sanskrit Parichayika Ch 7: Jeevan-Sutrani (Yaksha-Yudhishthira dialogue from Mahabharata) & Aruni-Shwetaketu Samvad (Chandogya Upanishad).\n' +
-      'Teaches timeless wisdom: mother outweighs earth, father rises higher than sky, mind moves faster than wind, worry outnumbers grass; renouncing pride, anger, desire, and greed brings happiness.',
+    notes_en: '',
     definitions_hi:
       '• गुरुतरं भूमेः — माता; खात् उच्चतरः — पिता; शीघ्रतरं वातात् — मनः; बहुतरं तृणात् — चिन्ता।\n' +
       '• सुखस्य उत्तमम् — तुष्टिः (संतोष); लाभानां उत्तमम् — आरोग्यम् (निरोगता)।',
-    definitions_en:
-      '• Greatest gain: Health (Arogyam); Greatest happiness: Contentment (Tushtih).',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'किंस्विद् गुरुतरं भूमेः? किंस्विद् शीघ्रतरं वातात्?',
@@ -705,7 +680,7 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'यक्ष-युधिष्ठिर के जीवन-सूत्र श्लोक अनुवाद, कंठस्थ श्लोक और 2-अंक प्रश्नों में सर्वाधिक उपयोगी हैं।',
-    summary_en: 'Yaksha-Yudhishthira maxims are ideal for shloka translation and short Sanskrit Q&As.',
+    summary_en: '',
   },
 
   {
@@ -721,15 +696,12 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       '2. हिन्दी गद्य के दो मुख्य बोर्ड युग:\n' +
       '• शुक्ल युग (छायावादी युग, 1919–1938): आचार्य रामचन्द्र शुक्ल, जयशंकर प्रसाद, प्रेमचन्द (गोदान, गबन, सेवासदन), गुलाबराय।\n' +
       '• शुक्लोत्तर युग (1938 के बाद): हजारी प्रसाद द्विवेदी (बाणभट्ट की आत्मकथा), महादेवी वर्मा, धर्मवीर भारती (गुनाहों का देवता, सूरज का सातवाँ घोड़ा), विष्णु प्रभाकर (आवारा मसीहा), अमृतराय (कलम का सिपाही)।',
-    notes_en:
-      'History of Hindi Prose & Poetry (10 direct OMR MCQ marks in UP Board Class 10).\n' +
-      'Covers Adikal, Bhaktikal (Golden Age), Ritikal (Keshav, Bihari, Bhushan), Modern Poetry (Bharatendu, Dwivedi, Chhayavad, Pragativad, Prayogvad), and Prose Eras (Shukla Yug: Shukla, Prasad, Premchand; Shuklottar Yug: Hazari Prasad Dwivedi, Dharamvir Bharati, Vishnu Prabhakar).',
+    notes_en: '',
     definitions_hi:
       '• प्रमुख उपन्यास: गोदान (प्रेमचन्द), परीक्षागुरु (लाला श्रीनिवासदास — प्रथम मौलिक उपन्यास), गुनाहों का देवता (धर्मवीर भारती)।\n' +
       '• प्रमुख जीवनी/आत्मकथा: कलम का सिपाही (अमृतराय — जीवनी), आवारा मसीहा (विष्णु प्रभाकर — जीवनी), क्या भूलूँ क्या याद करूँ (हरिवंशराय बच्चन — आत्मकथा)।\n' +
       '• प्रमुख पत्रिकाएँ: सरस्वती (महावीर प्रसाद द्विवेदी), हंस (प्रेमचन्द), हिन्दी प्रदीप (बालकृष्ण भट्ट), ब्राह्मण (प्रतापनारायण मिश्र)।',
-    definitions_en:
-      '• First Hindi novel: Pariksha Guru; Famous biographies: Kalam ka Sipahi (Amrit Rai), Awara Masiha (Vishnu Prabhakar).',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'शुक्ल युग की दो प्रमुख विशेषताएँ और दो प्रमुख लेखकों के नाम लिखिए।',
@@ -814,7 +786,7 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'शुक्ल व शुक्लोत्तर गद्य युग, रीतिकाल व आधुनिक पद्य काल तथा प्रमुख कृतियाँ-लेखक 10/10 OMR अंक दिलाते हैं।',
-    summary_en: 'Mastering literary eras, authors, and genres secures 10 full OMR marks.',
+    summary_en: '',
   },
 
   {
@@ -832,17 +804,12 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       '3. छन्द (2 निर्धारित मात्रिक छन्द):\n' +
       '• सोरठा: अर्द्धसम मात्रिक छन्द (दोहे का उल्टा) — 1st व 3rd चरण में 11-11 मात्राएँ, 2nd व 4th चरण में 13-13 मात्राएँ।\n' +
       '• रोला: सम मात्रिक छन्द — 4 चरण, प्रत्येक चरण में 24 मात्राएँ (11 और 13 पर यति)।',
-    notes_en:
-      'Elements of Hindi Poetics (UPMSP Class 10 Prescribed):\n' +
-      '1. Ras: Hasya Ras (Sthayi Bhav: Haas) & Karun Ras (Sthayi Bhav: Shok).\n' +
-      '2. Alankar: Upama (Simile — sa/si/saris), Rupak (Metaphor — Charan-Kamal), Utpreksha (Fancy — manu/manau/janu).\n' +
-      '3. Chhand: Sortha (11-13-11-13 matras, inverse of Doha) & Rola (24 matras per line, pause at 11 & 13).',
+    notes_en: '',
     definitions_hi:
       '• हास्य रस स्थायी भाव = हास; करुण रस स्थायी भाव = शोक।\n' +
       '• उपमा वाचक = सा, सी, सम, सरिस; उत्प्रेक्षा वाचक = मनु, मानो, मनौ, जनु, जानो।\n' +
       '• सोरठा = 11-13-11-13 मात्राएँ; रोला = प्रत्येक चरण 24 मात्राएँ।',
-    definitions_en:
-      '• Sortha: 11-13-11-13 matras; Rola: 24 matras in each of 4 lines.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'करुण रस की परिभाषा एवं एक उदाहरण लिखिए।',
@@ -923,7 +890,7 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'हास्य-करुण रस, उपमा-रूपक-उत्प्रेक्षा अलंकार तथा सोरठा-रोला छन्द से सीधे OMR प्रश्न बनते हैं।',
-    summary_en: 'Master the 2 Rasas, 3 Alankars, and 2 Chhands for effortless OMR accuracy.',
+    summary_en: '',
   },
 
   {
@@ -940,13 +907,11 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       '3. तत्सम–तद्भव: अग्नि–आग, अक्षर–आखर, कुआँ–कूप, दूध–दुग्ध, दही–दधि, घी–घृत, हाथ–हस्त, कान–कर्ण।\n' +
       '4. पर्यायवाची: कमल (जलज, पंकज, सरोज), जल (नीर, तोय, वारि), सूर्य (दिनकर, भास्कर, रवि), अग्नि (अनल, पावक, दहन)।\n' +
       '5. सर्वनाम (तद्/युष्मद् रूप), वाक्य का स्वरूप (अर्थ के आधार पर 8 भेद — विधान, निषेध, प्रश्न, आज्ञा, इच्छा, संदेह, संकेत, विस्मय), वाच्य (कर्तृवाच्य, कर्मवाच्य, भाववाच्य) तथा पद-परिचय।',
-    notes_en:
-      'Hindi Grammar (UPMSP Class 10): Prefixes (Upsarg), 4 prescribed Samas (Dvandva, Dvigu, Karmadharaya, Bahuvrihi), Tatsam-Tadbhav, Synonyms, Sentence types (8 semantic kinds), Voice (Kartri, Karma, Bhav Vachya), and Pad-Parichay.',
+    notes_en: '',
     definitions_hi:
       '• द्वन्द्व = और (माता-पिता); द्विगु = संख्या (तिरंगा, चौराहा); कर्मधारय = विशेषता (नीलकमल); बहुव्रीहि = तीसरा अर्थ (लम्बोदर = गणेश)।\n' +
       '• वाच्य के 3 भेद: कर्तृवाच्य (कर्ता प्रधान), कर्मवाच्य (कर्म प्रधान — "द्वारा"), भाववाच्य (भाव प्रधान — "मुझसे चला नहीं जाता")।',
-    definitions_en:
-      '• Three Voices: Kartrivachya (Active), Karmavachya (Passive), Bhavvachya (Impersonal).',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'निम्न शब्दों में समास विग्रह कर समास का नाम लिखिए: (i) त्रिवेणी (ii) सुख-दुःख।',
@@ -1029,7 +994,7 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'उपसर्ग, समास, तत्सम-तद्भव, वाच्य और पद-परिचय के अभ्यास से व्याकरण में शत-प्रतिशत अंक मिलते हैं।',
-    summary_en: 'Practising Upsarg, Samas, Tatsam-Tadbhav, and Vachya guarantees top grammar scores.',
+    summary_en: '',
   },
 
   {
@@ -1049,15 +1014,11 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       '• तुमुल (श्याम नारायण पाण्डेय — लक्ष्मण/मेघनाद): वाराणसी, इटावा, बिजनौर, जालौन, बदायूँ।\n\n' +
       '2. निबंध लेखन के 5 अंग: रूपरेखा → प्रस्तावना → मुख्य बिंदु (उपशीर्षक व सूक्ति) → समस्या/समाधान → उपसंहार। (प्रमुख विषय: पर्यावरण प्रदूषण, आतंकवाद, विज्ञान वरदान या अभिशाप, स्वदेश प्रेम, जनसंख्या वृद्धि, बेटी बचाओ-बेटी पढ़ाओ)।\n\n' +
       '3. पत्र-लेखन प्रारूप: सेवा में → पद व पता → दिनांक → विषय → महोदय → मुख्य समस्या व निवेदन → भवदीय/प्रार्थी।',
-    notes_en:
-      'District-Prescribed Khandkavya (3M), Essay Writing (7M), and Formal/Informal Letter Writing (4M) — 14 high-scoring descriptive marks.\n' +
-      'Includes the full 9 UPMSP district Khandkavyas (Muktidoot, Jyoti Jawahar, Agrapuja, Mewar Mukut, Jai Subhash, Matribhumi ke Liye, Karna, Karmaveer Bharat, Tumul), 5-part Essay structure, and Formal Letter format.',
+    notes_en: '',
     definitions_hi:
       '• खण्डकाव्य के 2 मुख्य प्रश्न: (1) प्रमुख सर्ग का कथासार (2) नायक का चरित्र-चित्रण (4–5 हेडिंग में लिखें)।\n' +
       '• निबंध में अंक बढ़ाने की युक्ति: प्रारंभ में 1 रूपरेखा तथा बीच में 1–2 प्रासंगिक सूक्तियाँ लिखें।',
-    definitions_en:
-      '• Khandkavya tip: Prepare 5-heading Character Sketch of the hero + key canto summary.\n' +
-      '• Essay tip: Include an outline (Ruprekha) and clear subheadings.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'औपचारिक पत्र (प्रार्थना-पत्र / शिकायती पत्र) के मुख्य 5 अंग कौन-से हैं?',
@@ -1141,6 +1102,6 @@ export const HINDI_STUDY_PACK_PART3: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'अपने जिले का खण्डकाव्य, 6-बिंदु निबंध रूपरेखा और शुद्ध पत्र-प्रारूप बोर्ड में पूरे 14 वर्णनात्मक अंक दिलाते हैं।',
-    summary_en: 'District Khandkavya, structured essay outline, and formal letter format secure 14 descriptive marks.',
+    summary_en: '',
   },
 ];

@@ -53,6 +53,7 @@ import {
 } from '../lib/firestoreSync.ts';
 import { SubjectArtwork } from './SubjectArtwork.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
+import { AdminInlineChapterPdfControls } from './AdminInlineChapterPdfControls.tsx';
 import { OfficialTextbookCatalogSection } from './OfficialTextbookCatalogSection.tsx';
 import { AdminInlinePyqYearControls } from './AdminInlinePyqYearControls.tsx';
 
@@ -125,6 +126,7 @@ export function SubjectDetailView({
   >('all');
   const [expandedAnswerIds, setExpandedAnswerIds] = useState<Record<number, boolean>>({});
   const [mcqSelections, setMcqSelections] = useState<Record<number, string>>({});
+  const [revealedMcqIds, setRevealedMcqIds] = useState<Record<number, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [pdfModal, setPdfModal] = useState<{ filename: string; title: string; externalUrl?: string | null } | null>(null);
@@ -170,7 +172,11 @@ export function SubjectDetailView({
       }
     };
     window.addEventListener('topper:pyq-updated', onPyqUpdated);
-    return () => window.removeEventListener('topper:pyq-updated', onPyqUpdated);
+    window.addEventListener('topper:chapter-pdf-updated', onPyqUpdated);
+    return () => {
+      window.removeEventListener('topper:pyq-updated', onPyqUpdated);
+      window.removeEventListener('topper:chapter-pdf-updated', onPyqUpdated);
+    };
   }, []);
 
   useEffect(() => {
@@ -178,13 +184,24 @@ export function SubjectDetailView({
     setLoading(true);
     setError('');
 
+    const cacheBust = Date.now();
     Promise.all([
-      apiRequest<{ chapters: ChapterItem[] }>(`/api/subjects/${subjectId}/chapters`),
-      apiRequest<{ materials: StudyMaterial[] }>(`/api/materials?subject=${subjectId}`),
-      apiRequest<{ mcqs: McqQuestion[] }>(`/api/mcqs?subject=${subjectId}`),
-      apiRequest<{ pdfs: CmsPdfItem[] }>(`/api/pdfs-library?subject=${subjectId}`).catch(() => ({ pdfs: [] })),
+      apiRequest<{ chapters: ChapterItem[] }>(
+        `/api/subjects/${subjectId}/chapters?t=${cacheBust}`,
+        { cache: 'no-store' }
+      ),
+      apiRequest<{ materials: StudyMaterial[] }>(
+        `/api/materials?subject=${subjectId}&t=${cacheBust}`,
+        { cache: 'no-store' }
+      ),
+      apiRequest<{ mcqs: McqQuestion[] }>(`/api/mcqs?subject=${subjectId}&t=${cacheBust}`, {
+        cache: 'no-store',
+      }),
+      apiRequest<{ pdfs: CmsPdfItem[] }>(`/api/pdfs-library?subject=${subjectId}&t=${cacheBust}`, {
+        cache: 'no-store',
+      }).catch(() => ({ pdfs: [] })),
       apiRequest<{ questions: PyqQuestionItem[] }>(
-        `/api/pyq?subject=${subjectId}&t=${Date.now()}`,
+        `/api/pyq?subject=${subjectId}&t=${cacheBust}`,
         { cache: 'no-store' }
       ).catch(() => ({ questions: [] })),
     ])
@@ -399,23 +416,36 @@ export function SubjectDetailView({
     [materials, selectedChapterId, labelFilter]
   );
 
-  const qaList = useMemo(
+  const qaPool = useMemo(
     () =>
       filteredByChapterAndLabel(
         materials.filter((m) => {
           if (qaBookmarkedOnly && !m.bookmarked) return false;
-          if (qaSubFilter === 'all') {
-            return (
-              m.category === 'important_qa' ||
-              m.category === 'very_short_answer' ||
-              m.category === 'short_answer' ||
-              m.category === 'long_answer'
-            );
-          }
-          return m.category === qaSubFilter;
+          return (
+            m.category === 'important_qa' ||
+            m.category === 'very_short_answer' ||
+            m.category === 'short_answer' ||
+            m.category === 'long_answer'
+          );
         })
       ),
-    [materials, selectedChapterId, labelFilter, qaSubFilter, qaBookmarkedOnly]
+    [materials, selectedChapterId, labelFilter, qaBookmarkedOnly]
+  );
+
+  const qaFilterCounts = useMemo(
+    () => ({
+      all: qaPool.length,
+      important_qa: qaPool.filter((m) => m.category === 'important_qa').length,
+      very_short_answer: qaPool.filter((m) => m.category === 'very_short_answer').length,
+      short_answer: qaPool.filter((m) => m.category === 'short_answer').length,
+      long_answer: qaPool.filter((m) => m.category === 'long_answer').length,
+    }),
+    [qaPool]
+  );
+
+  const qaList = useMemo(
+    () => (qaSubFilter === 'all' ? qaPool : qaPool.filter((m) => m.category === qaSubFilter)),
+    [qaPool, qaSubFilter]
   );
 
   const boardPapers = useMemo(
@@ -733,10 +763,11 @@ export function SubjectDetailView({
           {activeTab === 'qa' && (
             <div className="flex items-center gap-1.5 overflow-x-auto border-t border-[#1E3766]/70 pt-3">
               {[
-                { id: 'all', hi: 'सभी प्रश्नोत्तर', en: 'All Q&A' },
-                { id: 'very_short_answer', hi: 'लघु उत्तरीय (2 अंक)', en: 'Short (2M)' },
-                { id: 'short_answer', hi: 'मध्यम उत्तरीय (3 अंक)', en: 'Medium (3M)' },
-                { id: 'long_answer', hi: 'दीर्घ उत्तरीय (5 अंक)', en: 'Long (5M)' },
+                { id: 'all', hi: `सभी प्रश्नोत्तर (${qaFilterCounts.all})`, en: `All Q&A (${qaFilterCounts.all})` },
+                { id: 'important_qa', hi: `महत्वपूर्ण बोर्ड प्रश्न (${qaFilterCounts.important_qa})`, en: `Important Q&A (${qaFilterCounts.important_qa})` },
+                { id: 'very_short_answer', hi: `लघु उत्तरीय (2 अंक) (${qaFilterCounts.very_short_answer})`, en: `Short (2M) (${qaFilterCounts.very_short_answer})` },
+                { id: 'short_answer', hi: `मध्यम उत्तरीय (3 अंक) (${qaFilterCounts.short_answer})`, en: `Medium (3M) (${qaFilterCounts.short_answer})` },
+                { id: 'long_answer', hi: `दीर्घ उत्तरीय (5 अंक) (${qaFilterCounts.long_answer})`, en: `Long (5M) (${qaFilterCounts.long_answer})` },
               ].map((f) => (
                 <button
                   key={f.id}
@@ -1258,7 +1289,9 @@ export function SubjectDetailView({
                       <article className="rounded-2xl border border-[#1E3766] bg-[#0B1830] p-5 sm:p-6">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#959BB0]">
                           <span className="font-semibold text-[#E8BE59]">
-                            {t(lang, 'महत्वपूर्ण परिभाषाएँ एवं सूत्र', 'Important Definitions & Key Terms')}
+                            {subjectId === 'hindi'
+                              ? 'महत्वपूर्ण परिभाषाएँ एवं मुख्य बिंदु'
+                              : t(lang, 'महत्वपूर्ण परिभाषाएँ एवं सूत्र', 'Important Definitions & Key Terms')}
                           </span>
                           <span>{chapterStudyNote.source}</span>
                         </div>
@@ -1269,7 +1302,9 @@ export function SubjectDetailView({
                       {chapterStudyNote.summary && (
                         <article className="rounded-2xl border border-[#D9A93E]/30 bg-[#0B1830] p-5 sm:p-6">
                           <h3 className="text-sm font-bold text-[#E8BE59]">
-                            {t(lang, 'त्वरित रिवीजन सारांश', 'Quick Revision Summary')}
+                            {subjectId === 'hindi'
+                              ? 'त्वरित रिवीजन सारांश'
+                              : t(lang, 'त्वरित रिवीजन सारांश', 'Quick Revision Summary')}
                           </h3>
                           <div className="mt-2 whitespace-pre-line text-sm leading-7 text-[#D9D6CA]">
                             {chapterStudyNote.summary}
@@ -1362,7 +1397,7 @@ export function SubjectDetailView({
                                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#1E3766] bg-[#071124] px-4 py-2 text-xs font-semibold text-[#E8BE59] hover:border-[#D9A93E]/60"
                                 >
                                   {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                                  <span>{t(lang, expanded ? 'उत्तर छिपाएँ' : 'उत्तर देखें', expanded ? 'Hide Answer' : 'View Answer')}</span>
+                                  <span>{t(lang, expanded ? 'उत्तर छिपाएँ' : 'सत्यापित उत्तर देखें', expanded ? 'Hide Answer' : 'View Verified Answer')}</span>
                                 </button>
                                 {expanded && (
                                   <div className="mt-3 rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-sm leading-7 text-[#E6E2D6] whitespace-pre-line">
@@ -1389,12 +1424,15 @@ export function SubjectDetailView({
                   ) : (
                     chapterHubData.mcqs.map((q, idx) => {
                       const selected = mcqSelections[q.id];
+                      const isRevealed = Boolean(revealedMcqIds[q.id]);
+                      const showAnswer = Boolean(selected || isRevealed);
                       const options: { key: 'A' | 'B' | 'C' | 'D'; text: string }[] = [
                         { key: 'A', text: t(lang, q.option_a_hi, q.option_a_en) },
                         { key: 'B', text: t(lang, q.option_b_hi, q.option_b_en) },
                         { key: 'C', text: t(lang, q.option_c_hi, q.option_c_en) },
                         { key: 'D', text: t(lang, q.option_d_hi, q.option_d_en) },
                       ];
+                      const correctOptText = options.find((o) => o.key === q.correct_option)?.text || '';
                       return (
                         <div key={q.id} className="rounded-2xl border border-[#1E3766] bg-[#0B1830] p-5">
                           <div className="flex flex-wrap items-center gap-2 text-xs text-[#959BB0]">
@@ -1428,7 +1466,7 @@ export function SubjectDetailView({
                                   const isCorrect = q.correct_option === opt.key;
                                   let style =
                                     'border-[#1E3766] bg-[#071124] text-[#E6E2D6] hover:border-[#D9A93E]/60';
-                                  if (selected) {
+                                  if (showAnswer) {
                                     if (isCorrect) {
                                       style = 'border-emerald-500/70 bg-emerald-950/50 text-emerald-200';
                                     } else if (isSelected && !isCorrect) {
@@ -1446,7 +1484,7 @@ export function SubjectDetailView({
                                         <strong className="mr-2 font-mono-tabular text-[#E8BE59]">{opt.key}.</strong>
                                         {opt.text}
                                       </span>
-                                      {selected && isCorrect && (
+                                      {showAnswer && isCorrect && (
                                         <span className="text-xs font-semibold text-emerald-300 shrink-0">
                                           {t(lang, 'सही', 'Correct')}
                                         </span>
@@ -1460,10 +1498,41 @@ export function SubjectDetailView({
                                   );
                                 })}
                               </div>
-                              {selected && (
-                                <div className="mt-4 rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-xs leading-6 text-[#C7C4B8]">
+                              <div className="mt-3">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (showAnswer) {
+                                      setRevealedMcqIds((prev) => ({ ...prev, [q.id]: false }));
+                                      setMcqSelections((prev) => {
+                                        const next = { ...prev };
+                                        delete next[q.id];
+                                        return next;
+                                      });
+                                    } else {
+                                      setRevealedMcqIds((prev) => ({ ...prev, [q.id]: true }));
+                                    }
+                                  }}
+                                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#1E3766] bg-[#071124] px-4 py-2 text-xs font-semibold text-[#E8BE59] hover:border-[#D9A93E]/60"
+                                >
+                                  {showAnswer ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                                  <span>
+                                    {t(
+                                      lang,
+                                      showAnswer ? 'उत्तर छिपाएँ' : 'सत्यापित उत्तर देखें',
+                                      showAnswer ? 'Hide Answer' : 'View Verified Answer'
+                                    )}
+                                  </span>
+                                </button>
+                              </div>
+                              {showAnswer && (
+                                <div className="mt-3 rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-xs leading-6 text-[#C7C4B8]">
                                   <strong className="text-[#E8BE59]">
-                                    {t(lang, `सही उत्तर: विकल्प ${q.correct_option} — `, `Correct Option: ${q.correct_option} — `)}
+                                    {t(
+                                      lang,
+                                      `सही उत्तर: विकल्प ${q.correct_option}${correctOptText ? ` (${correctOptText})` : ''} — `,
+                                      `Correct Option: ${q.correct_option}${correctOptText ? ` (${correctOptText})` : ''} — `
+                                    )}
                                   </strong>
                                   {t(lang, q.explanation_hi || '', q.explanation_en || '')}
                                 </div>
@@ -1763,94 +1832,176 @@ export function SubjectDetailView({
                       {group.items.map((ch) => {
                         const prog = progressMap.get(ch.id);
                         const notesDone = prog?.completed_notes === 1;
+                        const chUploadedPdf =
+                          cmsPdfs.find(
+                            (p) =>
+                              p.chapter_id === ch.id &&
+                              p.content_type === 'book' &&
+                              (p.subject !== 'hindi' || Boolean(p.is_admin_uploaded))
+                          ) || null;
                         return (
                           <div
                             key={ch.id}
-                            className="flex flex-col gap-3 p-4 transition-colors hover:bg-[#102242]/60 sm:flex-row sm:items-center sm:justify-between sm:p-5"
+                            className="flex flex-col gap-3 p-4 transition-colors hover:bg-[#102242]/60 sm:p-5"
                           >
-                            {/* Clickable Chapter Main Area */}
-                            <button
-                              type="button"
-                              onClick={() => openChapterHub(ch.id, 'notes')}
-                              className="group flex-1 space-y-1.5 text-left focus-visible:outline-none"
-                            >
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#959BB0]">
-                                <span className="font-mono-tabular font-semibold text-[#E8BE59]">
-                                  {t(lang, `अध्याय ${ch.chapter_number}`, `Chapter ${ch.chapter_number}`)}
-                                </span>
-                                {ch.marks_weightage && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span>{ch.marks_weightage}</span>
-                                  </>
-                                )}
-                                <span aria-hidden="true">·</span>
-                                <span className="font-mono-tabular">
-                                  {ch.notes_count || 0} {t(lang, 'नोट्स', 'Notes')} · {ch.qa_count || 0} Q&A ·{' '}
-                                  {ch.mcq_count || 0} MCQ
-                                </span>
-                                {notesDone && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="font-semibold text-emerald-300">
-                                      {t(lang, 'पूर्ण', 'Completed')}
-                                    </span>
-                                  </>
-                                )}
-                                {user?.role !== 'admin' &&
-                                  user?.subscription_status !== 'active' &&
-                                  (ch.chapter_number > 1 || ch.is_premium === 1) && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span className="inline-flex items-center gap-1 rounded-md bg-[#D9A93E]/15 px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C]">
-                                        <Lock className="h-3 w-3" />
-                                        <span>{t(lang, 'यह प्रीमियम है, ₹49 में खुलेगा', 'Premium — ₹49 to unlock')}</span>
-                                      </span>
-                                    </>
-                                  )}
-                              </div>
-                              <h3 className="flex items-center gap-1.5 text-base font-semibold text-[#F4F1E8] transition-colors group-hover:text-[#F6DC8C]">
-                                <span>{t(lang, ch.title_hi, ch.title_en)}</span>
-                                <ChevronRight className="h-4 w-4 shrink-0 text-[#E8BE59] opacity-70 transition-transform group-hover:translate-x-0.5 group-hover:opacity-100" />
-                              </h3>
-                              <p className="line-clamp-2 text-xs leading-relaxed text-[#C7C4B8] sm:text-sm">
-                                {t(lang, ch.syllabus_notes_hi, ch.syllabus_notes_en)}
-                              </p>
-                            </button>
-
-                            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center shrink-0">
+                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                              {/* Clickable Chapter Main Area */}
                               <button
                                 type="button"
                                 onClick={() => openChapterHub(ch.id, 'notes')}
-                                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#14284C] px-2.5 py-1.5 text-center text-[11px] font-bold leading-snug text-[#F4F1E8] hover:bg-[#1E3766]"
+                                className="group flex-1 space-y-1.5 text-left focus-visible:outline-none"
                               >
-                                <BookOpen className="h-3.5 w-3.5 shrink-0 text-[#E8BE59]" />
-                                <span>{t(lang, 'अध्याय खोलें', 'Open Chapter')}</span>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#959BB0]">
+                                  <span className="font-mono-tabular font-semibold text-[#E8BE59]">
+                                    {t(lang, `अध्याय ${ch.chapter_number}`, `Chapter ${ch.chapter_number}`)}
+                                  </span>
+                                  {ch.marks_weightage && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{ch.marks_weightage}</span>
+                                    </>
+                                  )}
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono-tabular">
+                                    {ch.notes_count || 0} {t(lang, 'नोट्स', 'Notes')} · {ch.qa_count || 0} Q&A ·{' '}
+                                    {ch.mcq_count || 0} MCQ
+                                  </span>
+                                  {chUploadedPdf && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="inline-flex items-center gap-1 font-bold text-emerald-300">
+                                        <CheckCircle2 className="h-3 w-3" />
+                                        <span>{t(lang, 'PDF उपलब्ध', 'PDF Available')}</span>
+                                      </span>
+                                    </>
+                                  )}
+                                  {notesDone && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="font-semibold text-emerald-300">
+                                        {t(lang, 'पूर्ण', 'Completed')}
+                                      </span>
+                                    </>
+                                  )}
+                                  {user?.role !== 'admin' &&
+                                    user?.subscription_status !== 'active' &&
+                                    (ch.chapter_number > 1 || ch.is_premium === 1) && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="inline-flex items-center gap-1 rounded-md bg-[#D9A93E]/15 px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C]">
+                                          <Lock className="h-3 w-3" />
+                                          <span>{t(lang, 'यह प्रीमियम है, ₹49 में खुलेगा', 'Premium — ₹49 to unlock')}</span>
+                                        </span>
+                                      </>
+                                    )}
+                                </div>
+                                <h3 className="flex items-center gap-1.5 text-base font-semibold text-[#F4F1E8] transition-colors group-hover:text-[#F6DC8C]">
+                                  <span>{t(lang, ch.title_hi, ch.title_en)}</span>
+                                  <ChevronRight className="h-4 w-4 shrink-0 text-[#E8BE59] opacity-70 transition-transform group-hover:translate-x-0.5 group-hover:opacity-100" />
+                                </h3>
+                                <p className="line-clamp-2 text-xs leading-relaxed text-[#C7C4B8] sm:text-sm">
+                                  {t(lang, ch.syllabus_notes_hi, ch.syllabus_notes_en)}
+                                </p>
                               </button>
 
-                              <button
-                                type="button"
-                                onClick={() => onLaunchChapterTest(subjectId, ch.id)}
-                                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[#D9A93E]/40 bg-[#071124] px-2.5 py-1.5 text-center text-[11px] font-bold leading-snug text-[#E8BE59] hover:bg-[#14284C]"
-                              >
-                                <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
-                                <span>{t(lang, 'टेस्ट', 'Test')}</span>
-                              </button>
+                              <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => openChapterHub(ch.id, 'notes')}
+                                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#14284C] px-2.5 py-1.5 text-center text-[11px] font-bold leading-snug text-[#F4F1E8] hover:bg-[#1E3766]"
+                                >
+                                  <BookOpen className="h-3.5 w-3.5 shrink-0 text-[#E8BE59]" />
+                                  <span>{t(lang, 'अध्याय खोलें', 'Open Chapter')}</span>
+                                </button>
 
-                              <button
-                                type="button"
-                                disabled={savingChapterId === ch.id}
-                                onClick={() => handleToggleProgress(ch.id, 'notes', notesDone ? 1 : 0)}
-                                className={`col-span-2 inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-center text-[11px] font-bold leading-snug transition-colors sm:col-span-1 ${
-                                  notesDone
-                                    ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-300'
-                                    : 'border-[#1E3766] bg-[#071124] text-[#C7C4B8] hover:border-[#D9A93E]/50'
-                                }`}
-                              >
-                                {notesDone ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <Circle className="h-3.5 w-3.5 shrink-0" />}
-                                <span>{t(lang, notesDone ? 'पूर्ण' : 'पूर्ण करें', notesDone ? 'Done' : 'Mark Done')}</span>
-                              </button>
+                                {chUploadedPdf && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (chUploadedPdf.locked) {
+                                        handleLockedPremiumClick();
+                                        return;
+                                      }
+                                      const picked = pickPdfForLang(chUploadedPdf, lang);
+                                      const sameOriginUrl =
+                                        chUploadedPdf.storage_url &&
+                                        (chUploadedPdf.storage_url.startsWith('/api/chapter-media/') ||
+                                          chUploadedPdf.storage_url.startsWith('/api/supabase-pdfs/'))
+                                          ? chUploadedPdf.storage_url
+                                          : null;
+                                      const safeExt =
+                                        sameOriginUrl ||
+                                        (picked.externalUrl ? getSafeFirebaseStoragePdfUrl(picked.externalUrl) : null);
+                                      const cleanFn =
+                                        picked.filename && picked.filename !== 'LOCKED_PREMIUM' ? picked.filename : '';
+                                      setPdfModal({
+                                        filename: cleanFn,
+                                        externalUrl: safeExt,
+                                        title: picked.title,
+                                      });
+                                    }}
+                                    className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 py-1.5 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
+                                  >
+                                    {chUploadedPdf.locked ? (
+                                      <Lock className="h-3.5 w-3.5 shrink-0" />
+                                    ) : (
+                                      <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                                    )}
+                                    <span>
+                                      {chUploadedPdf.locked
+                                        ? t(lang, 'अनलॉक PDF', 'Unlock PDF')
+                                        : t(lang, 'Book PDF Kholo', 'Book PDF Kholo')}
+                                    </span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => onLaunchChapterTest(subjectId, ch.id)}
+                                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[#D9A93E]/40 bg-[#071124] px-2.5 py-1.5 text-center text-[11px] font-bold leading-snug text-[#E8BE59] hover:bg-[#14284C]"
+                                >
+                                  <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{t(lang, 'टेस्ट', 'Test')}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={savingChapterId === ch.id}
+                                  onClick={() => handleToggleProgress(ch.id, 'notes', notesDone ? 1 : 0)}
+                                  className={`col-span-2 inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-center text-[11px] font-bold leading-snug transition-colors sm:col-span-1 ${
+                                    notesDone
+                                      ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-300'
+                                      : 'border-[#1E3766] bg-[#071124] text-[#C7C4B8] hover:border-[#D9A93E]/50'
+                                  }`}
+                                >
+                                  {notesDone ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <Circle className="h-3.5 w-3.5 shrink-0" />}
+                                  <span>{t(lang, notesDone ? 'पूर्ण' : 'पूर्ण करें', notesDone ? 'Done' : 'Mark Done')}</span>
+                                </button>
+                              </div>
                             </div>
+
+                            {user?.role === 'admin' && (
+                              <AdminInlineChapterPdfControls
+                                isAdmin={user?.role === 'admin'}
+                                classLevel="10"
+                                subjectId={subjectId}
+                                chapterId={ch.id}
+                                chapterNumber={ch.chapter_number}
+                                chapterTitle={t(lang, ch.title_hi, ch.title_en)}
+                                existingPdf={
+                                  chUploadedPdf
+                                    ? {
+                                        id: chUploadedPdf.id,
+                                        title: chUploadedPdf.title,
+                                        filename: chUploadedPdf.pdf_filename,
+                                        storage_url: chUploadedPdf.storage_url,
+                                      }
+                                    : null
+                                }
+                                onChanged={() => setExtrasRefreshTick((n) => n + 1)}
+                                compact
+                              />
+                            )}
                           </div>
                         );
                       })}
@@ -1866,12 +2017,14 @@ export function SubjectDetailView({
       {/* TAB 2: COMPLETE TEXTBOOK, CHAPTER BOOK PDFs, NOTES & Q&A LIBRARY */}
       {!loading && !error && activeTab === 'books' && (() => {
         const query = bookSearch.trim().toLowerCase();
+        const isRealUploadedBookPdf = (p: CmsPdfItem) =>
+          p.content_type === 'book' && (p.subject !== 'hindi' || Boolean(p.is_admin_uploaded));
         const completeBookPdfs = cmsPdfs.filter(
-          (p) => p.content_type === 'book' && p.chapter_id === null
+          (p) => isRealUploadedBookPdf(p) && p.chapter_id === null
         );
         const chapterBookPdfCount = new Set(
           cmsPdfs
-            .filter((p) => p.content_type === 'book' && p.chapter_id !== null)
+            .filter((p) => isRealUploadedBookPdf(p) && p.chapter_id !== null)
             .map((p) => p.chapter_id)
         ).size;
 
@@ -1992,6 +2145,11 @@ export function SubjectDetailView({
                   subjects={subjects}
                   fixedSubjectId={subjectId}
                   compact
+                  uploadedPdfs={cmsPdfs}
+                  chapters={chapters}
+                  isAdmin={user?.role === 'admin'}
+                  onOpenPdf={setPdfModal}
+                  onLockedClick={handleLockedPremiumClick}
                 />
               </div>
 
@@ -2181,7 +2339,7 @@ export function SubjectDetailView({
                 <div className="space-y-3">
                   {matchingChapters.map((ch) => {
                     const chBookPdfs = cmsPdfs.filter(
-                      (p) => p.chapter_id === ch.id && p.content_type === 'book'
+                      (p) => p.chapter_id === ch.id && isRealUploadedBookPdf(p)
                     );
                     const chNotesPdfs = cmsPdfs.filter(
                       (p) => p.chapter_id === ch.id && p.content_type === 'notes'
@@ -2283,43 +2441,36 @@ export function SubjectDetailView({
                                 </button>
                               ) : (() => {
                                 const pickedBook = pickPdfForLang(primaryBookPdf, lang);
-                                const openUrl =
-                                  primaryBookPdf.bookPdfUrl ||
+                                const sameOriginUrl =
+                                  primaryBookPdf.storage_url &&
+                                  (primaryBookPdf.storage_url.startsWith('/api/chapter-media/') ||
+                                    primaryBookPdf.storage_url.startsWith('/api/supabase-pdfs/'))
+                                    ? primaryBookPdf.storage_url
+                                    : null;
+                                const safeExternal =
+                                  sameOriginUrl ||
                                   (pickedBook.externalUrl
                                     ? getSafeFirebaseStoragePdfUrl(pickedBook.externalUrl)
-                                    : null) ||
-                                  (pickedBook.filename
-                                    ? buildPdfUrl(pickedBook.filename, 'view')
                                     : null);
+                                const cleanFilename =
+                                  pickedBook.filename && pickedBook.filename !== 'LOCKED_PREMIUM'
+                                    ? pickedBook.filename
+                                    : '';
                                 return (
-                                  <>
-                                    {openUrl ? (
-                                      <a
-                                        href={openUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
-                                      >
-                                        <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                                        <span>{t(lang, 'Book PDF Kholo', 'Open PDF')}</span>
-                                      </a>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setPdfModal({
-                                            filename: pickedBook.filename || '',
-                                            externalUrl: primaryBookPdf.bookPdfUrl || pickedBook.externalUrl,
-                                            title: pickedBook.title,
-                                          })
-                                        }
-                                        className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
-                                      >
-                                        <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                                        <span>{t(lang, 'Book PDF Kholo', 'Open PDF')}</span>
-                                      </button>
-                                    )}
-                                  </>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPdfModal({
+                                        filename: cleanFilename,
+                                        externalUrl: safeExternal,
+                                        title: pickedBook.title,
+                                      })
+                                    }
+                                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
+                                  >
+                                    <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                                    <span>{t(lang, 'Book PDF Kholo', 'Open PDF')}</span>
+                                  </button>
                                 );
                               })()
                             ) : legacyBookItem ? (
@@ -2419,6 +2570,29 @@ export function SubjectDetailView({
                             </button>
                           </div>
                         </div>
+
+                        {/* Admin-Only Inline ADD / DELETE Buttons Below Every Chapter Card */}
+                        {user?.role === 'admin' && (
+                          <AdminInlineChapterPdfControls
+                            isAdmin={user?.role === 'admin'}
+                            classLevel="10"
+                            subjectId={subjectId}
+                            chapterId={ch.id}
+                            chapterNumber={ch.chapter_number}
+                            chapterTitle={t(lang, ch.title_hi, ch.title_en)}
+                            existingPdf={
+                              chBookPdfs[0]
+                                ? {
+                                    id: chBookPdfs[0].id,
+                                    title: chBookPdfs[0].title,
+                                    filename: chBookPdfs[0].pdf_filename,
+                                    storage_url: chBookPdfs[0].storage_url,
+                                  }
+                                : null
+                            }
+                            onChanged={() => setExtrasRefreshTick((n) => n + 1)}
+                          />
+                        )}
 
                         {/* If multiple Book PDFs or Note PDFs exist for this chapter, show interactive Read actions */}
                         {(chBookPdfs.length > 1 || chNotesPdfs.length > 1) && (
@@ -2999,12 +3173,15 @@ export function SubjectDetailView({
           ) : (
             filteredMcqs.map((q, idx) => {
               const selected = mcqSelections[q.id];
+              const isRevealed = Boolean(revealedMcqIds[q.id]);
+              const showAnswer = Boolean(selected || isRevealed);
               const options: { key: 'A' | 'B' | 'C' | 'D'; text: string }[] = [
                 { key: 'A', text: t(lang, q.option_a_hi, q.option_a_en) },
                 { key: 'B', text: t(lang, q.option_b_hi, q.option_b_en) },
                 { key: 'C', text: t(lang, q.option_c_hi, q.option_c_en) },
                 { key: 'D', text: t(lang, q.option_d_hi, q.option_d_en) },
               ];
+              const correctOptText = options.find((o) => o.key === q.correct_option)?.text || '';
 
               return (
                 <div key={q.id} className="rounded-2xl border border-[#1E3766] bg-[#0B1830] p-5">
@@ -3046,7 +3223,7 @@ export function SubjectDetailView({
                           const isCorrect = q.correct_option === opt.key;
                           let style =
                             'border-[#1E3766] bg-[#071124] text-[#E6E2D6] hover:border-[#D9A93E]/60';
-                          if (selected) {
+                          if (showAnswer) {
                             if (isCorrect) {
                               style = 'border-emerald-500/70 bg-emerald-950/50 text-emerald-200';
                             } else if (isSelected && !isCorrect) {
@@ -3064,7 +3241,7 @@ export function SubjectDetailView({
                                 <strong className="mr-2 font-mono-tabular text-[#E8BE59]">{opt.key}.</strong>
                                 {opt.text}
                               </span>
-                              {selected && isCorrect && (
+                              {showAnswer && isCorrect && (
                                 <span className="text-xs font-semibold text-emerald-300 shrink-0">
                                   {t(lang, 'सही', 'Correct')}
                                 </span>
@@ -3079,10 +3256,42 @@ export function SubjectDetailView({
                         })}
                       </div>
 
-                      {selected && (
-                        <div className="mt-4 rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-xs leading-6 text-[#C7C4B8]">
+                      <div className="mt-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (showAnswer) {
+                              setRevealedMcqIds((prev) => ({ ...prev, [q.id]: false }));
+                              setMcqSelections((prev) => {
+                                const next = { ...prev };
+                                delete next[q.id];
+                                return next;
+                              });
+                            } else {
+                              setRevealedMcqIds((prev) => ({ ...prev, [q.id]: true }));
+                            }
+                          }}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#1E3766] bg-[#071124] px-4 py-2 text-xs font-semibold text-[#E8BE59] hover:border-[#D9A93E]/60"
+                        >
+                          {showAnswer ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                          <span>
+                            {t(
+                              lang,
+                              showAnswer ? 'उत्तर छिपाएँ' : 'सत्यापित उत्तर देखें',
+                              showAnswer ? 'Hide Answer' : 'View Verified Answer'
+                            )}
+                          </span>
+                        </button>
+                      </div>
+
+                      {showAnswer && (
+                        <div className="mt-3 rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-xs leading-6 text-[#C7C4B8]">
                           <strong className="text-[#E8BE59]">
-                            {t(lang, `सही उत्तर: विकल्प ${q.correct_option} — `, `Correct Option: ${q.correct_option} — `)}
+                            {t(
+                              lang,
+                              `सही उत्तर: विकल्प ${q.correct_option}${correctOptText ? ` (${correctOptText})` : ''} — `,
+                              `Correct Option: ${q.correct_option}${correctOptText ? ` (${correctOptText})` : ''} — `
+                            )}
                           </strong>
                           {t(lang, q.explanation_hi || '', q.explanation_en || '')}
                         </div>

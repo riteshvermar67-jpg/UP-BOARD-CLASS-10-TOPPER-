@@ -95,8 +95,15 @@ export function Class12HomeView({
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [quickItems, setQuickItems] = useState<any[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
-  const { isInstalled, isStandalone, isInAppBrowser, promptInstall, openInstalledApp } =
-    usePWAInstall();
+  const {
+    isInstallable,
+    isInstalled,
+    isStandalone,
+    isIOS,
+    isInAppBrowser,
+    promptInstall,
+    openInstalledApp,
+  } = usePWAInstall();
 
   useEffect(() => {
     let active = true;
@@ -145,27 +152,29 @@ export function Class12HomeView({
   const completedCountFor = (id: Class12SubjectId) =>
     progress.filter((p) => p.subject_id === id && (p.completed_notes === 1 || p.completed_book === 1)).length;
 
+  const canShowInstallBtn = !isInAppBrowser && !isInstalled && (isInstallable || isIOS);
+
   return (
     <div className="space-y-12 pb-12">
-      {/* Top Green App Download Button */}
-      <div>
-        {isInstalled && !isInAppBrowser ? (
+      {/* Top Green App Install Button (Shown ONLY when install is available; never false Already Installed in Instagram) */}
+      {isInstalled && !isInAppBrowser && !isStandalone ? (
+        <div>
           <div className="flex min-h-[52px] w-full flex-wrap items-center justify-center gap-3 rounded-2xl border border-emerald-500/50 bg-emerald-950/40 px-5 py-3 text-center text-sm font-extrabold text-emerald-300 sm:text-base">
             <span className="inline-flex items-center gap-2">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
               <span>App Install Hai</span>
             </span>
-            {!isStandalone && (
-              <button
-                type="button"
-                onClick={openInstalledApp}
-                className="inline-flex cursor-pointer items-center justify-center rounded-xl bg-emerald-600 px-4 py-1.5 text-sm font-extrabold text-white shadow transition-colors hover:bg-emerald-500"
-              >
-                App Kholo
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={openInstalledApp}
+              className="inline-flex cursor-pointer items-center justify-center rounded-xl bg-emerald-600 px-4 py-1.5 text-sm font-extrabold text-white shadow transition-colors hover:bg-emerald-500"
+            >
+              App Kholo
+            </button>
           </div>
-        ) : (
+        </div>
+      ) : canShowInstallBtn ? (
+        <div>
           <button
             type="button"
             onClick={() => void handleDownloadButtonClick()}
@@ -174,8 +183,8 @@ export function Class12HomeView({
             <Download className="h-5 w-5 shrink-0" />
             <span>App Install Karo</span>
           </button>
-        )}
-      </div>
+        </div>
+      ) : null}
 
       {/* Workspace Utility Strip */}
       <div className="flex flex-col gap-4 border-b border-[#1E3766]/70 pb-5 sm:flex-row sm:items-center sm:justify-between">

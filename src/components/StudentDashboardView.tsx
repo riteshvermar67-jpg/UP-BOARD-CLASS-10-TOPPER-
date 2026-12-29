@@ -903,7 +903,7 @@ export function StudentDashboardView({
                   {user.subscription_status === 'active' || user.role === 'admin' ? 'Premium Active' : 'Free Plan'}
                 </strong>
               </p>
-              {onSwitchClass && (
+              {user.role === 'admin' && onSwitchClass && (
                 <ClassSwitchButtons
                   activeClass="10"
                   onSwitch={onSwitchClass}
@@ -914,7 +914,7 @@ export function StudentDashboardView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {onChangeClass && (
+            {user.role === 'admin' && onChangeClass && (
               <button
                 type="button"
                 onClick={(e) => {

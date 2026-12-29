@@ -5,6 +5,7 @@ import { CLASS12_SUBJECTS, CLASS12_SUBJECT_MAP } from './src/data/class12/syllab
 import { getClass12BookMeta, getClass12ChapterPageRange } from './src/data/class12/bookCatalog.ts';
 import type { Class12SubjectId } from './src/data/class12/types.ts';
 import { logClass12Activity, registerClass12AdminRoutes } from './serverClass12Admin.ts';
+import { syncChapterPdfsFromSupabase } from './serverChapterPdfSync.ts';
 import {
   buildClass12BookPagesData,
   generateClass12PdfBuffer,
@@ -584,7 +585,7 @@ export function registerClass12Routes(
   });
 
   // --- Chapters by Subject ---
-  app.get('/api/class12/subjects/:subjectId/chapters', (req, res) => {
+  app.get('/api/class12/subjects/:subjectId/chapters', async (req, res) => {
     const subjectId = String(req.params.subjectId || '');
     if (!isValidC12Subject(subjectId)) {
       res.status(400).json({ error: 'Invalid Class 12 subject.' });
@@ -607,6 +608,59 @@ export function registerClass12Routes(
          ORDER BY c.chapter_number ASC`
       )
       .all(subjectId) as Array<any>;
+    const isAdmin = req.authCtx?.role === 'admin';
+    const hasPrem = hasClass12Premium(db, req.authCtx as AuthCtxLike | null);
+    await syncChapterPdfsFromSupabase(db);
+    let pdfRows: Array<any> = [];
+    try {
+      pdfRows = db
+        .prepare(
+          isAdmin
+            ? `SELECT id, subject_id, chapter_id, category, title_hi, title_en, filename, original_name, mime_type, size_bytes, is_premium,
+                      COALESCE(storage_url, '') as storage_url,
+                      COALESCE(storage_path, '') as storage_path,
+                      COALESCE(storage_provider, 'server') as storage_provider
+               FROM c12_pdfs
+               WHERE subject_id = ? AND chapter_id IS NOT NULL
+               ORDER BY CASE WHEN storage_provider = 'supabase' THEN 0 ELSE 1 END, CASE WHEN category = 'book' THEN 0 ELSE 1 END, id DESC`
+            : `SELECT id, subject_id, chapter_id, category, title_hi, title_en, filename, original_name, mime_type, size_bytes, is_premium,
+                      COALESCE(storage_url, '') as storage_url,
+                      COALESCE(storage_path, '') as storage_path,
+                      COALESCE(storage_provider, 'server') as storage_provider
+               FROM c12_pdfs
+               WHERE subject_id = ? AND chapter_id IS NOT NULL AND storage_provider = 'supabase'
+               ORDER BY CASE WHEN category = 'book' THEN 0 ELSE 1 END, id DESC`
+        )
+        .all(subjectId) as Array<any>;
+    } catch {
+      pdfRows = [];
+    }
+    const pdfByChapter = new Map<number, any>();
+    for (const p of pdfRows) {
+      const chId = Number(p.chapter_id || 0);
+      if (!chId || pdfByChapter.has(chId)) continue;
+      const locked = Boolean(p.is_premium === 1 && !hasPrem);
+      const isPrivateSupa =
+        String(p.storage_provider || '') === 'supabase' &&
+        Boolean(String(p.storage_path || '').trim() || String(p.storage_url || '').trim());
+      const url = isPrivateSupa
+        ? `/api/class12/supabase-pdfs/${Number(p.id)}/view`
+        : p.storage_url || (p.filename ? `/api/class12/files/${encodeURIComponent(p.filename)}` : null);
+      pdfByChapter.set(chId, {
+        id: Number(p.id),
+        category: String(p.category || 'book'),
+        title_hi: String(p.title_hi || ''),
+        title_en: String(p.title_en || p.title_hi || ''),
+        filename: locked ? null : String(p.filename || ''),
+        original_name: String(p.original_name || ''),
+        mime_type: String(p.mime_type || 'application/pdf'),
+        size_bytes: Number(p.size_bytes || 0),
+        is_premium: Number(p.is_premium) === 1 ? 1 : 0,
+        locked,
+        url: locked ? null : url,
+      });
+    }
+
     const chapters = chaptersRaw.map((ch) => {
       const pageRangeObj = getClass12ChapterPageRange(subjectId, ch.chapter_number);
       return {
@@ -617,12 +671,14 @@ export function registerClass12Routes(
             : pageRangeObj.label,
         book_name_hi: bookMeta.official_book_hi,
         book_name_en: bookMeta.official_book_en,
+        uploaded_pdf: pdfByChapter.get(Number(ch.id)) || null,
       };
     });
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       chapters,
       book_meta: bookMeta,
-      has_premium_12: hasClass12Premium(db, req.authCtx as AuthCtxLike | null),
+      has_premium_12: hasPrem,
     });
   });
 
@@ -1135,9 +1191,17 @@ export function registerClass12Routes(
   app.post('/api/class12/tests/submit', (req, res) => {
     const authCtx = req.authCtx as AuthCtxLike | null | undefined;
     const answers = (req.body?.answers || {}) as Record<string, string>;
-    const questionIds = Array.isArray(req.body?.question_ids)
+    const rawQuestionIds = Array.isArray(req.body?.question_ids)
       ? (req.body.question_ids as unknown[]).map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0)
       : [];
+    const seenIds = new Set<number>();
+    const questionIds: number[] = [];
+    for (const n of rawQuestionIds) {
+      if (!seenIds.has(n)) {
+        seenIds.add(n);
+        questionIds.push(n);
+      }
+    }
     const durationSeconds = Math.max(1, Math.min(18000, Number(req.body?.duration_seconds || 0)));
     const subjectId = String(req.body?.subject_id || 'all');
     const chapterId = Number(req.body?.chapter_id || 0) || null;
@@ -1174,10 +1238,11 @@ export function registerClass12Routes(
       if (q.is_premium === 1 && !hasPrem) continue;
       const rawSelected = String(answers[String(qid)] || '').trim().toUpperCase();
       const selected = ['A', 'B', 'C', 'D'].includes(rawSelected) ? rawSelected : '';
+      const correctOpt = String(q.correct_option || 'A').trim().toUpperCase();
       let status: 'correct' | 'wrong' | 'unattempted' = 'unattempted';
       if (!selected) {
         unattempted++;
-      } else if (selected === q.correct_option) {
+      } else if (selected === correctOpt) {
         correct++;
         status = 'correct';
       } else {
@@ -1186,21 +1251,21 @@ export function registerClass12Routes(
       }
       review.push({
         id: q.id,
-        question_hi: q.question_hi,
-        question_en: q.question_en,
-        option_a_hi: q.option_a_hi,
-        option_b_hi: q.option_b_hi,
-        option_c_hi: q.option_c_hi,
-        option_d_hi: q.option_d_hi,
-        option_a_en: q.option_a_en,
-        option_b_en: q.option_b_en,
-        option_c_en: q.option_c_en,
-        option_d_en: q.option_d_en,
+        question_hi: q.question_hi || q.question_en || '',
+        question_en: q.question_en || q.question_hi || '',
+        option_a_hi: q.option_a_hi || q.option_a_en || '',
+        option_b_hi: q.option_b_hi || q.option_b_en || '',
+        option_c_hi: q.option_c_hi || q.option_c_en || '',
+        option_d_hi: q.option_d_hi || q.option_d_en || '',
+        option_a_en: q.option_a_en || q.option_a_hi || '',
+        option_b_en: q.option_b_en || q.option_b_hi || '',
+        option_c_en: q.option_c_en || q.option_c_hi || '',
+        option_d_en: q.option_d_en || q.option_d_hi || '',
         selected,
-        correct_option: q.correct_option,
+        correct_option: correctOpt,
         status,
-        explanation_hi: q.explanation_hi,
-        explanation_en: q.explanation_en,
+        explanation_hi: q.explanation_hi || q.explanation_en || '',
+        explanation_en: q.explanation_en || q.explanation_hi || '',
       });
     }
 

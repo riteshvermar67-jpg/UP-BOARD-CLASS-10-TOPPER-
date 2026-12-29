@@ -3,6 +3,7 @@ import { AlertCircle, ExternalLink, FileText, Loader2, X } from 'lucide-react';
 import type { Language } from '../types.ts';
 import {
   fetchPdfBlob,
+  getAuthToken,
   getSafeFirebaseStoragePdfUrl,
   t,
 } from '../lib/api.ts';
@@ -17,6 +18,22 @@ interface Props {
   onClose: () => void;
 }
 
+function getSafeSameOriginMediaUrl(url?: string | null): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (
+    /^\/api\/(?:chapter-media|class12\/files)\/[a-zA-Z0-9._%\-]+(?:\?.*)?$/i.test(trimmed) ||
+    /^\/api\/(?:class12\/)?supabase-pdfs\/[0-9]+\/view(?:\?.*)?$/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
+function looksLikeImageUrl(url: string): boolean {
+  return /\.(?:jpe?g|png|webp)(?:$|[?#])/i.test(url);
+}
+
 export function PdfViewerModal({
   filename = '',
   externalUrl,
@@ -26,8 +43,10 @@ export function PdfViewerModal({
   lang,
   onClose,
 }: Props) {
-  const safeExternal = localFile ? null : getSafeFirebaseStoragePdfUrl(externalUrl);
+  const safeSameOrigin = localFile ? null : getSafeSameOriginMediaUrl(externalUrl);
+  const safeExternal = localFile || safeSameOrigin ? null : getSafeFirebaseStoragePdfUrl(externalUrl);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [isImageBlob, setIsImageBlob] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(!safeExternal && !localFile);
   const [errorMsg, setErrorMsg] = useState<string>('');
   void downloadName;
@@ -44,6 +63,7 @@ export function PdfViewerModal({
     if (localFile) {
       const createdLocalUrl = URL.createObjectURL(localFile);
       setBlobUrl(createdLocalUrl);
+      setIsImageBlob(/^image\//i.test(localFile.type));
       setLoading(false);
       setErrorMsg('');
       return () => {
@@ -53,10 +73,49 @@ export function PdfViewerModal({
 
     if (safeExternal) {
       setBlobUrl(null);
+      setIsImageBlob(looksLikeImageUrl(safeExternal));
       setLoading(false);
       setErrorMsg('');
       return;
     }
+
+    if (safeSameOrigin) {
+      let cancelled = false;
+      let createdUrl: string | null = null;
+      setLoading(true);
+      setErrorMsg('');
+      const headers = new Headers();
+      const token = getAuthToken();
+      if (token) headers.set('Authorization', `Bearer ${token}`);
+      fetch(safeSameOrigin, { credentials: 'same-origin', headers })
+        .then(async (res) => {
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData?.error || `File load failed (${res.status})`);
+          }
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          const blob = await res.blob();
+          if (cancelled) return;
+          createdUrl = URL.createObjectURL(blob);
+          setIsImageBlob(ct.startsWith('image/') || looksLikeImageUrl(safeSameOrigin));
+          setBlobUrl(createdUrl);
+          setLoading(false);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setErrorMsg(
+            err instanceof Error && err.message
+              ? err.message
+              : t(lang, 'फ़ाइल लोड करने में त्रुटि हुई।', 'Failed to load preview.')
+          );
+          setLoading(false);
+        });
+      return () => {
+        cancelled = true;
+        if (createdUrl) URL.revokeObjectURL(createdUrl);
+      };
+    }
+
     if (!filename) {
       setLoading(false);
       setErrorMsg(t(lang, 'PDF फ़ाइल उपलब्ध नहीं है।', 'PDF file is not available.'));
@@ -66,6 +125,7 @@ export function PdfViewerModal({
     let createdUrl: string | null = null;
     setLoading(true);
     setErrorMsg('');
+    setIsImageBlob(false);
 
     void fetchPdfBlob(filename, 'view')
       .then((blob) => {
@@ -90,10 +150,10 @@ export function PdfViewerModal({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [filename, safeExternal, localFile, lang]);
+  }, [filename, safeSameOrigin, safeExternal, localFile, lang]);
 
   const previewUrl = safeExternal || blobUrl || '';
-  const readerUrl = previewUrl ? `${previewUrl}#toolbar=0&navpanes=0` : '';
+  const readerUrl = previewUrl ? (isImageBlob ? previewUrl : `${previewUrl}#toolbar=0&navpanes=0`) : '';
 
   return (
     <div
@@ -134,7 +194,7 @@ export function PdfViewerModal({
           </div>
         </div>
 
-        <div className="relative flex flex-1 items-center justify-center bg-[#071124]">
+        <div className="relative flex flex-1 items-center justify-center overflow-auto bg-[#071124]">
           {loading ? (
             <div className="flex flex-col items-center gap-3 p-6 text-center text-xs text-[#C7C4B8]">
               <Loader2 className="h-7 w-7 animate-spin text-[#E8BE59]" />
@@ -145,6 +205,8 @@ export function PdfViewerModal({
               <AlertCircle className="mx-auto h-7 w-7 text-rose-400" />
               <p className="font-semibold">{errorMsg}</p>
             </div>
+          ) : isImageBlob ? (
+            <img src={readerUrl} alt={title} className="max-h-full max-w-full object-contain p-2" />
           ) : (
             <iframe src={readerUrl} title={title} className="h-full w-full border-0" />
           )}

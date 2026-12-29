@@ -225,14 +225,20 @@ export function getAll121StudyPacks(): { chapter: SeedChapter; pack: ChapterStud
   }));
 }
 
-function formatQaBlock(items: ChapterQaItem[], marksLabelHi: string, marksLabelEn: string): string {
+function formatQaBlock(
+  items: ChapterQaItem[],
+  marksLabelHi: string,
+  marksLabelEn: string,
+  hindiOnly = false
+): string {
   return items
-    .map(
-      (qa, idx) =>
-        `प्रश्न ${idx + 1} (${marksLabelHi} / ${marksLabelEn}): ${qa.q_hi}\n` +
-        `Q${idx + 1}: ${qa.q_en}\n\n` +
-        `उत्तर (हिन्दी): ${qa.a_hi}\n` +
-        `Answer (English): ${qa.a_en}`
+    .map((qa, idx) =>
+      hindiOnly
+        ? `प्रश्न ${idx + 1} (${marksLabelHi}): ${qa.q_hi}\n\nउत्तर: ${qa.a_hi}`
+        : `प्रश्न ${idx + 1} (${marksLabelHi} / ${marksLabelEn}): ${qa.q_hi}\n` +
+          `Q${idx + 1}: ${qa.q_en}\n\n` +
+          `उत्तर (हिन्दी): ${qa.a_hi}\n` +
+          `Answer (English): ${qa.a_en}`
     )
     .join('\n\n────────────────────────\n\n');
 }
@@ -241,22 +247,27 @@ export function buildStudySystemMaterials(): SeedMaterialItem[] {
   const items: SeedMaterialItem[] = [];
 
   for (const { chapter: ch, pack } of getAll121StudyPacks()) {
-    // 1. Complete Chapter Notes (Simple Hindi + English)
+    const isHindiOnly = ch.subject_id === 'hindi';
+    const noteBodyHi =
+      `${pack.notes_hi}\n\n` +
+      `━━━ महत्वपूर्ण परिभाषाएँ एवं मुख्य बिंदु ━━━\n${pack.definitions_hi}\n\n` +
+      `━━━ त्वरित रिवीजन सारांश ━━━\n${pack.summary_hi}`;
+    // 1. Complete Chapter Notes (Hindi-only for Hindi subject; bilingual for others)
     items.push({
       subject_id: ch.subject_id,
       chapter_number: ch.chapter_number,
       category: 'note',
       content_label: 'practice',
       title_hi: `संपूर्ण अध्याय नोट्स (${ch.chapter_number}): ${ch.title_hi}`,
-      title_en: `Complete Chapter Notes (Ch ${ch.chapter_number}): ${ch.title_en}`,
-      content_hi:
-        `${pack.notes_hi}\n\n` +
-        `━━━ महत्वपूर्ण परिभाषाएँ एवं मुख्य बिंदु ━━━\n${pack.definitions_hi}\n\n` +
-        `━━━ त्वरित रिवीजन सारांश ━━━\n${pack.summary_hi}`,
-      content_en:
-        `${pack.notes_en}\n\n` +
-        `━━━ Important Definitions & Key Terms ━━━\n${pack.definitions_en}\n\n` +
-        `━━━ Quick Revision Summary ━━━\n${pack.summary_en}`,
+      title_en: isHindiOnly
+        ? `संपूर्ण अध्याय नोट्स (${ch.chapter_number}): ${ch.title_hi}`
+        : `Complete Chapter Notes (Ch ${ch.chapter_number}): ${ch.title_en}`,
+      content_hi: noteBodyHi,
+      content_en: isHindiOnly
+        ? noteBodyHi
+        : `${pack.notes_en}\n\n` +
+          `━━━ Important Definitions & Key Terms ━━━\n${pack.definitions_en}\n\n` +
+          `━━━ Quick Revision Summary ━━━\n${pack.summary_en}`,
       answer_hi: '',
       answer_en: '',
       is_premium: 0,
@@ -364,41 +375,75 @@ export function buildStudySystemMcqs(): SeedMcqItem[] {
 
 export function buildStudySystemNotes(): SeedStudyNoteItem[] {
   return getAll121StudyPacks().map(({ chapter: ch, pack }) => {
+    const isHindiOnly = ch.subject_id === 'hindi';
     const shortCombined = [
-      '【 2 अंक — लघु उत्तरीय प्रश्न / Short Questions (2 Marks) 】',
-      formatQaBlock(pack.short_2m, '2 अंक', '2 Marks'),
+      isHindiOnly
+        ? '【 2 अंक — लघु उत्तरीय प्रश्न 】'
+        : '【 2 अंक — लघु उत्तरीय प्रश्न / Short Questions (2 Marks) 】',
+      formatQaBlock(pack.short_2m, '2 अंक', '2 Marks', isHindiOnly),
       '',
-      '【 3 अंक — मध्यम उत्तरीय प्रश्न / Medium Questions (3 Marks) 】',
-      formatQaBlock(pack.medium_3m, '3 अंक', '3 Marks'),
+      isHindiOnly
+        ? '【 3 अंक — मध्यम उत्तरीय प्रश्न 】'
+        : '【 3 अंक — मध्यम उत्तरीय प्रश्न / Medium Questions (3 Marks) 】',
+      formatQaBlock(pack.medium_3m, '3 अंक', '3 Marks', isHindiOnly),
     ].join('\n\n');
 
-    const longCombined = formatQaBlock(pack.long_5m, '5 अंक', '5 Marks');
-    const importantCombined = formatQaBlock(pack.important_board, 'महत्वपूर्ण बोर्ड प्रश्न', 'Important Board Exam');
+    const longCombined = formatQaBlock(pack.long_5m, '5 अंक', '5 Marks', isHindiOnly);
+    const importantCombined = formatQaBlock(
+      pack.important_board,
+      'महत्वपूर्ण बोर्ड प्रश्न',
+      'Important Board Exam',
+      isHindiOnly
+    );
 
-    const mcqs: NoteMcqItem[] = pack.mcqs.map((m) => ({
-      question: `${m.q_hi} / ${m.q_en}`,
-      options: [
-        `${m.options_hi[0]} (${m.options_en[0]})`,
-        `${m.options_hi[1]} (${m.options_en[1]})`,
-        `${m.options_hi[2]} (${m.options_en[2]})`,
-        `${m.options_hi[3]} (${m.options_en[3]})`,
-      ] as [string, string, string, string],
-      correctAnswer: m.correct,
-      explanation: `${m.exp_hi}\n${m.exp_en}`,
-    }));
+    const mcqs: NoteMcqItem[] = pack.mcqs.map((m) =>
+      isHindiOnly
+        ? {
+            question: m.q_hi,
+            options: [
+              m.options_hi[0],
+              m.options_hi[1],
+              m.options_hi[2],
+              m.options_hi[3],
+            ] as [string, string, string, string],
+            correctAnswer: m.correct,
+            explanation: m.exp_hi,
+          }
+        : {
+            question: `${m.q_hi} / ${m.q_en}`,
+            options: [
+              `${m.options_hi[0]} (${m.options_en[0]})`,
+              `${m.options_hi[1]} (${m.options_en[1]})`,
+              `${m.options_hi[2]} (${m.options_en[2]})`,
+              `${m.options_hi[3]} (${m.options_en[3]})`,
+            ] as [string, string, string, string],
+            correctAnswer: m.correct,
+            explanation: `${m.exp_hi}\n${m.exp_en}`,
+          }
+    );
 
     return {
       subject: ch.subject_id,
       chapter_number: ch.chapter_number,
-      chapter: `अध्याय ${ch.chapter_number}: ${ch.title_hi} (${ch.title_en})`,
-      title: `अध्याय ${ch.chapter_number}: ${ch.title_hi} — ${ch.title_en}`,
-      introduction: `【 सरल हिन्दी नोट्स 】\n${pack.notes_hi}\n\n【 English Notes 】\n${pack.notes_en}`,
-      definitions: `【 महत्वपूर्ण परिभाषाएँ एवं सूत्र (हिन्दी) 】\n${pack.definitions_hi}\n\n【 Important Definitions & Key Terms (English) 】\n${pack.definitions_en}`,
+      chapter: isHindiOnly
+        ? `अध्याय ${ch.chapter_number}: ${ch.title_hi}`
+        : `अध्याय ${ch.chapter_number}: ${ch.title_hi} (${ch.title_en})`,
+      title: isHindiOnly
+        ? `अध्याय ${ch.chapter_number}: ${ch.title_hi}`
+        : `अध्याय ${ch.chapter_number}: ${ch.title_hi} — ${ch.title_en}`,
+      introduction: isHindiOnly
+        ? `【 सरल हिन्दी नोट्स 】\n${pack.notes_hi}`
+        : `【 सरल हिन्दी नोट्स 】\n${pack.notes_hi}\n\n【 English Notes 】\n${pack.notes_en}`,
+      definitions: isHindiOnly
+        ? `【 महत्वपूर्ण परिभाषाएँ एवं मुख्य बिंदु 】\n${pack.definitions_hi}`
+        : `【 महत्वपूर्ण परिभाषाएँ एवं सूत्र (हिन्दी) 】\n${pack.definitions_hi}\n\n【 Important Definitions & Key Terms (English) 】\n${pack.definitions_en}`,
       short_answers: shortCombined,
       long_answers: longCombined,
       important_questions: importantCombined,
       mcqs,
-      summary: `【 हिन्दी सारांश 】\n${pack.summary_hi}\n\n【 English Summary 】\n${pack.summary_en}`,
+      summary: isHindiOnly
+        ? `【 हिन्दी सारांश 】\n${pack.summary_hi}`
+        : `【 हिन्दी सारांश 】\n${pack.summary_hi}\n\n【 English Summary 】\n${pack.summary_en}`,
       source: STUDY_SYSTEM_SOURCE,
       verified: 0,
       published: 1,

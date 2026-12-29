@@ -70,6 +70,7 @@ import {
 } from '../lib/supabaseDirectUpload.ts';
 import { DirectUploadProgress } from './DirectUploadProgress.tsx';
 import { AdminSupportMessagesPanel } from './AdminSupportMessagesPanel.tsx';
+import { AdminReferralsPanel } from './AdminReferralsPanel.tsx';
 import {
   deleteChapterFromFirestore,
   deleteMaterialFromFirestore,
@@ -151,7 +152,8 @@ type AdminTab =
   | 'payments'
   | 'ai_doubts'
   | 'app_control'
-  | 'support_messages';
+  | 'support_messages'
+  | 'referrals';
 
 export function AdminDashboardView({
   lang,
@@ -1844,6 +1846,21 @@ export function AdminDashboardView({
         >
           <span>💬 Doubt Messages / My Number</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('referrals');
+            setFeedback(null);
+          }}
+          className={`flex min-h-[56px] items-center justify-center gap-2 rounded-2xl border px-5 py-3 text-sm font-bold transition-colors shrink-0 ${
+            activeTab === 'referrals'
+              ? 'border-[#D9A93E] bg-[#14284C] text-[#F6DC8C]'
+              : 'border-[#1E3766] bg-[#0B1830] text-[#F4F1E8] hover:border-[#D9A93E]/60'
+          }`}
+        >
+          <span>🎁 Referrals (₹50)</span>
+        </button>
       </div>
 
       <div className="flex flex-col gap-4 border-b border-[#1E3766] pb-6">
@@ -2282,6 +2299,16 @@ export function AdminDashboardView({
 
       {activeTab === 'support_messages' && (
         <AdminSupportMessagesPanel
+          lang={lang}
+          onBack={() => {
+            setActiveTab('super_admin');
+            setFeedback(null);
+          }}
+        />
+      )}
+
+      {activeTab === 'referrals' && (
+        <AdminReferralsPanel
           lang={lang}
           onBack={() => {
             setActiveTab('super_admin');

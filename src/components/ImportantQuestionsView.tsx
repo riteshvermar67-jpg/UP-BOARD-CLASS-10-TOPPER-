@@ -393,7 +393,7 @@ export function ImportantQuestionsView({
                         className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#1E3766] bg-[#071124] px-4 py-2 text-xs font-semibold text-[#E8BE59] hover:border-[#D9A93E]/60"
                       >
                         {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                        <span>{t(lang, expanded ? 'उत्तर छिपाएँ' : 'उत्तर देखें', expanded ? 'Hide Answer' : 'View Answer')}</span>
+                        <span>{t(lang, expanded ? 'उत्तर छिपाएँ' : 'सत्यापित उत्तर देखें', expanded ? 'Hide Answer' : 'View Verified Answer')}</span>
                       </button>
                       {expanded && (
                         <div className="mt-3 rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-sm leading-7 text-[#E6E2D6] whitespace-pre-line">

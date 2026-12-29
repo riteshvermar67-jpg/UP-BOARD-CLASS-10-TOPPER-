@@ -1050,14 +1050,55 @@ export function TestHistoryView({
                         })}
                       </div>
 
-                      {(rev.explanation_hi || rev.explanation_en) && (
-                        <div className="mt-3 rounded-lg border border-[#1E3766] bg-[#071124] p-3 text-xs leading-6 text-[#D9D6CA]">
-                          <strong className="text-[#E8BE59]">
-                            {t(lang, 'व्याख्या:', 'Explanation:')}{' '}
-                          </strong>
-                          <span>{t(lang, rev.explanation_hi, rev.explanation_en)}</span>
-                        </div>
-                      )}
+                      {(() => {
+                        const selIdx = keys.indexOf(rev.selected as 'A' | 'B' | 'C' | 'D');
+                        const corIdx = keys.indexOf(rev.correct_option as 'A' | 'B' | 'C' | 'D');
+                        const selText = selIdx >= 0 ? opts[selIdx] || '' : '';
+                        const corText = corIdx >= 0 ? opts[corIdx] || '' : '';
+                        const expText =
+                          lang === 'hi'
+                            ? rev.explanation_hi || rev.explanation_en
+                            : rev.explanation_en || rev.explanation_hi;
+                        return (
+                          <>
+                            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold">
+                              <span
+                                className={`rounded-lg border px-2.5 py-1 ${
+                                  rev.status === 'correct'
+                                    ? 'border-emerald-500/60 bg-emerald-950/45 text-emerald-200'
+                                    : rev.status === 'wrong'
+                                      ? 'border-rose-500/60 bg-rose-950/45 text-rose-200'
+                                      : 'border-[#1E3766] bg-[#071124] text-[#C7C4B8]'
+                                }`}
+                              >
+                                {t(lang, 'आपका उत्तर:', 'Your Answer:')}{' '}
+                                {rev.selected
+                                  ? selText
+                                    ? `${rev.selected}. ${selText}`
+                                    : rev.selected
+                                  : t(lang, 'छोड़ा गया', 'Skipped')}
+                              </span>
+                              <span className="rounded-lg border border-emerald-500/60 bg-emerald-950/45 px-2.5 py-1 text-emerald-200">
+                                {t(lang, 'सही उत्तर:', 'Correct Answer:')}{' '}
+                                {corText ? `${rev.correct_option}. ${corText}` : rev.correct_option}
+                              </span>
+                            </div>
+                            <div className="mt-3 rounded-lg border border-[#1E3766] bg-[#071124] p-3 text-xs leading-6 text-[#D9D6CA]">
+                              <strong className="text-[#E8BE59]">
+                                {t(lang, 'व्याख्या / समझ:', 'Explanation:')}{' '}
+                              </strong>
+                              <span>
+                                {expText ||
+                                  t(
+                                    lang,
+                                    `सही विकल्प ${rev.correct_option} है।`,
+                                    `The correct option is ${rev.correct_option}.`
+                                  )}
+                              </span>
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
                   );
                 })

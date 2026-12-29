@@ -28,7 +28,21 @@ import {
   registerChunkedUploadRoutes,
   resolveUploadedClass10Pdf,
 } from './serverChunkedUpload.ts';
+import {
+  configureChapterPdfSync,
+  deletePdfFromSupabaseTableAndBucket,
+  extractPdfsBucketPath,
+  insertPdfIntoSupabaseTable,
+  invalidateChapterPdfSyncCache,
+  streamSupabasePdfInline,
+  syncChapterPdfsFromSupabase,
+  uploadChapterFileToSupabasePdfsBucket,
+  verifyPdfExistsInSupabaseTable,
+} from './serverChapterPdfSync.ts';
 import { seedDrawingKami4 } from './src/data/drawing/drawingKami4Seeder.ts';
+import { ensureClass10QaCounts } from './scripts/topUpClass10QaLib.mjs';
+import { ensureClass10McqCounts } from './scripts/topUpClass10McqLib.mjs';
+import { ensureHindiOnlyChapters } from './scripts/cleanHindiOnlyLib.mjs';
 import {
   ALL_CMS_PRACTICE_MATERIALS,
   ALL_CMS_PRACTICE_MCQS,
@@ -51,6 +65,7 @@ const APP_BUILD_VERSION = String(
 const ROOT_DIR = process.cwd();
 const DATA_DIR = path.resolve(ROOT_DIR, 'data');
 const UPLOAD_PDF_DIR = path.resolve(ROOT_DIR, 'uploads', 'pdfs');
+const CHAPTER_MEDIA_DIR = path.resolve(ROOT_DIR, 'uploads', 'chapter-media');
 const UPLOAD_AVATAR_DIR = path.resolve(ROOT_DIR, 'uploads', 'avatars');
 const UPLOAD_DOUBT_DIR = path.resolve(ROOT_DIR, 'uploads', 'doubts');
 const UPLOAD_PAYMENT_QR_DIR = path.resolve(ROOT_DIR, 'uploads', 'payment_qr');
@@ -58,6 +73,7 @@ const UPLOAD_PAYMENT_SCREENSHOT_DIR = path.resolve(ROOT_DIR, 'uploads', 'payment
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOAD_PDF_DIR, { recursive: true });
+fs.mkdirSync(CHAPTER_MEDIA_DIR, { recursive: true });
 fs.mkdirSync(UPLOAD_AVATAR_DIR, { recursive: true });
 fs.mkdirSync(UPLOAD_DOUBT_DIR, { recursive: true });
 fs.mkdirSync(UPLOAD_PAYMENT_QR_DIR, { recursive: true });
@@ -396,6 +412,11 @@ try {
 } catch {
   // column already exists
 }
+try {
+  db.exec('ALTER TABLE cms_pdfs ADD COLUMN is_admin_uploaded INTEGER NOT NULL DEFAULT 0');
+} catch {
+  // column already exists
+}
 
 db.exec(`
 
@@ -558,7 +579,7 @@ db.exec(`
     chapter TEXT NOT NULL DEFAULT '',
     exam_year INTEGER,
     content_type TEXT NOT NULL CHECK(content_type IN ('notes', 'pyq', 'book', 'model_paper', 'board_paper', 'syllabus', 'practice_sheet')),
-    storage_provider TEXT NOT NULL DEFAULT 'server' CHECK(storage_provider IN ('server', 'firebase')),
+    storage_provider TEXT NOT NULL DEFAULT 'server' CHECK(storage_provider IN ('server', 'firebase', 'supabase')),
     pdf_filename TEXT,
     pdf_original_name TEXT NOT NULL,
     storage_path TEXT,
@@ -586,6 +607,91 @@ db.exec(`
     FOREIGN KEY (material_id) REFERENCES study_materials(id) ON DELETE CASCADE
   );
 `);
+
+// Safe idempotent migration: allow 'supabase' in cms_pdfs.storage_provider CHECK constraint
+try {
+  const cmsPdfMeta = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cms_pdfs'")
+    .get() as { sql?: string } | undefined;
+  if (cmsPdfMeta?.sql && !cmsPdfMeta.sql.includes("'supabase'")) {
+    const existingCols = (
+      db.prepare('PRAGMA table_info(cms_pdfs)').all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    const targetCols = [
+      'id',
+      'title',
+      'description',
+      'subject',
+      'chapter_id',
+      'chapter',
+      'exam_year',
+      'content_type',
+      'storage_provider',
+      'pdf_filename',
+      'pdf_original_name',
+      'storage_path',
+      'storage_url',
+      'file_size_bytes',
+      'file_hash',
+      'is_premium',
+      'published',
+      'source',
+      'verified',
+      'uploaded_by',
+      'created_at',
+      'updated_at',
+      'title_en',
+      'storage_url_en',
+      'pdf_filename_en',
+      'is_admin_uploaded',
+    ].filter((col) => existingCols.includes(col));
+    const colList = targetCols.join(', ');
+
+    db.pragma('foreign_keys = OFF');
+    const migrateCmsPdfs = db.transaction(() => {
+      db.exec(`
+        DROP TABLE IF EXISTS cms_pdfs_new;
+        CREATE TABLE cms_pdfs_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          subject TEXT NOT NULL,
+          chapter_id INTEGER,
+          chapter TEXT NOT NULL DEFAULT '',
+          exam_year INTEGER,
+          content_type TEXT NOT NULL CHECK(content_type IN ('notes', 'pyq', 'book', 'model_paper', 'board_paper', 'syllabus', 'practice_sheet')),
+          storage_provider TEXT NOT NULL DEFAULT 'server' CHECK(storage_provider IN ('server', 'firebase', 'supabase')),
+          pdf_filename TEXT,
+          pdf_original_name TEXT NOT NULL,
+          storage_path TEXT,
+          storage_url TEXT,
+          file_size_bytes INTEGER NOT NULL DEFAULT 0,
+          file_hash TEXT NOT NULL DEFAULT '',
+          is_premium INTEGER NOT NULL DEFAULT 0,
+          published INTEGER NOT NULL DEFAULT 1,
+          source TEXT NOT NULL DEFAULT '',
+          verified INTEGER NOT NULL DEFAULT 1,
+          uploaded_by TEXT NOT NULL DEFAULT 'MR, RITESH BABU',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          title_en TEXT NOT NULL DEFAULT '',
+          storage_url_en TEXT NOT NULL DEFAULT '',
+          pdf_filename_en TEXT,
+          is_admin_uploaded INTEGER NOT NULL DEFAULT 0,
+          FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL
+        );
+        INSERT INTO cms_pdfs_new (${colList}) SELECT ${colList} FROM cms_pdfs;
+        DROP TABLE cms_pdfs;
+        ALTER TABLE cms_pdfs_new RENAME TO cms_pdfs;
+      `);
+    });
+    migrateCmsPdfs();
+  }
+} catch (err) {
+  console.error('Failed to migrate cms_pdfs storage_provider CHECK constraint:', err);
+} finally {
+  db.pragma('foreign_keys = ON');
+}
 
 try {
   db.exec('ALTER TABLE study_materials ADD COLUMN published INTEGER NOT NULL DEFAULT 1');
@@ -1416,11 +1522,11 @@ function seedInitialOfficialData() {
         chapter_id: getChapterId('hindi', 1),
         category: 'note',
         title_hi: 'निःशुल्क डेमो नोट्स: मित्रता (आचार्य रामचन्द्र शुक्ल)',
-        title_en: 'Free Demo Notes: Mitrata (Acharya Ramchandra Shukla)',
+        title_en: 'निःशुल्क डेमो नोट्स: मित्रता (आचार्य रामचन्द्र शुक्ल)',
         content_hi:
           'पाठ का मुख्य भाव:\nआचार्य रामचन्द्र शुक्ल द्वारा रचित "मित्रता" निबंध में सच्चे मित्र के गुणों एवं कुसंगति के दुष्प्रभावों का गंभीर विवेचन किया गया है।\n\nमुख्य अध्ययन बिंदु:\n1. मित्र का चुनाव करते समय केवल बाहरी आकर्षण या हँसमुख स्वभाव नहीं, बल्कि उसके आचरण, सत्यनिष्ठा और दृढ़ संकल्प को देखना चाहिए।\n2. कुसंगति को शुक्ल जी ने "भयानक ज्वर" के समान बताया है, जो व्यक्ति के नैतिक चरित्र का क्षय करता है।\n3. सच्चा मित्र पथ-प्रदर्शक, उत्तम वैद्य तथा विश्वासपात्र भाई के समान होता है।\n\nपरीक्षा प्रस्तुति सुझाव:\nसंदर्भ लिखते समय पाठ्यपुस्तक (हिन्दी गद्य), पाठ ("मित्रता") तथा लेखक (आचार्य रामचन्द्र शुक्ल) का स्पष्ट उल्लेख करें।',
         content_en:
-          'Core Theme:\nAcharya Ramchandra Shukla’s essay "Mitrata" examines the virtues of a true friend and the harmful influence of bad company.\n\nKey Study Points:\n1. Choosing a friend requires evaluating character, integrity, and moral firmness—not superficial charm.\n2. Bad company is compared to a severe fever that steadily erodes moral strength.\n3. A true friend acts as a trusted guide and moral companion.',
+          'पाठ का मुख्य भाव:\nआचार्य रामचन्द्र शुक्ल द्वारा रचित "मित्रता" निबंध में सच्चे मित्र के गुणों एवं कुसंगति के दुष्प्रभावों का गंभीर विवेचन किया गया है।\n\nमुख्य अध्ययन बिंदु:\n1. मित्र का चुनाव करते समय केवल बाहरी आकर्षण या हँसमुख स्वभाव नहीं, बल्कि उसके आचरण, सत्यनिष्ठा और दृढ़ संकल्प को देखना चाहिए।\n2. कुसंगति को शुक्ल जी ने "भयानक ज्वर" के समान बताया है, जो व्यक्ति के नैतिक चरित्र का क्षय करता है।\n3. सच्चा मित्र पथ-प्रदर्शक, उत्तम वैद्य तथा विश्वासपात्र भाई के समान होता है।\n\nपरीक्षा प्रस्तुति सुझाव:\nसंदर्भ लिखते समय पाठ्यपुस्तक (हिन्दी गद्य), पाठ ("मित्रता") तथा लेखक (आचार्य रामचन्द्र शुक्ल) का स्पष्ट उल्लेख करें।',
         answer_hi: '',
         answer_en: '',
         exam_year: null,
@@ -2040,8 +2146,23 @@ function seedInitialOfficialData() {
     }
 
     for (const note of ALL_STUDY_SYSTEM_NOTES) {
-      const targetChapterId = getChapterId(note.subject, note.chapter_number);
+      const effectiveChapterNumber =
+        note.subject === 'drawing' && note.chapter_number >= 1 && note.chapter_number <= 10
+          ? note.chapter_number + 5
+          : note.chapter_number;
+      const targetChapterId = getChapterId(note.subject, effectiveChapterNumber);
       if (!targetChapterId) continue;
+      const oldPrefix = `अध्याय ${note.chapter_number}:`;
+      const newPrefix = `अध्याय ${effectiveChapterNumber}:`;
+      const normalizedChapter =
+        note.subject === 'drawing' && note.chapter.startsWith(oldPrefix)
+          ? newPrefix + note.chapter.slice(oldPrefix.length)
+          : note.chapter;
+      const normalizedTitle =
+        note.subject === 'drawing' && note.title.startsWith(oldPrefix)
+          ? newPrefix + note.title.slice(oldPrefix.length)
+          : note.title;
+      const normalizedPremium = note.subject === 'drawing' ? 1 : note.is_premium;
       const mcqsJson = JSON.stringify(note.mcqs);
       const existingNote = checkSeedStudyNote.get(note.subject, targetChapterId, STUDY_SYSTEM_SOURCE) as
         | { id: number }
@@ -2050,8 +2171,8 @@ function seedInitialOfficialData() {
         insertSeedStudyNote.run(
           note.subject,
           targetChapterId,
-          note.chapter,
-          note.title,
+          normalizedChapter,
+          normalizedTitle,
           note.introduction,
           note.definitions,
           note.short_answers,
@@ -2060,12 +2181,12 @@ function seedInitialOfficialData() {
           mcqsJson,
           note.summary,
           STUDY_SYSTEM_SOURCE,
-          note.is_premium
+          normalizedPremium
         );
       } else {
         updateSeedStudyNote.run(
-          note.chapter,
-          note.title,
+          normalizedChapter,
+          normalizedTitle,
           note.introduction,
           note.definitions,
           note.short_answers,
@@ -3151,6 +3272,193 @@ async function fetchStudentsFromSupabaseAdmin(searchLower: string): Promise<any[
   }
 }
 
+// --- Automatic Refer & Win ₹50 Tracking System (SQLite) ---
+const REFERRAL_TARGET_COUNT = 5;
+const REFERRAL_REWARD_INR = 50;
+const REFERRAL_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS referral_codes (
+    student_id INTEGER PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS referrals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    referrer_student_id INTEGER NOT NULL,
+    referred_student_id INTEGER NOT NULL UNIQUE,
+    referral_code TEXT NOT NULL,
+    class_level TEXT DEFAULT '10',
+    status TEXT NOT NULL DEFAULT 'joined' CHECK(status IN ('joined', 'qualified')),
+    payment_ref TEXT DEFAULT '',
+    joined_at TEXT DEFAULT (datetime('now')),
+    qualified_at TEXT,
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS referral_payouts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    referrer_student_id INTEGER NOT NULL,
+    batch_number INTEGER NOT NULL,
+    qualified_count INTEGER NOT NULL DEFAULT 5,
+    amount_inr INTEGER NOT NULL DEFAULT 50,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'paid')),
+    admin_note TEXT DEFAULT '',
+    approved_by TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now')),
+    paid_at TEXT,
+    UNIQUE(referrer_student_id, batch_number)
+  );
+`);
+
+function normalizeReferralCodeServer(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 20);
+}
+
+function maskPhoneForPrivacy(raw: unknown): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length < 6) return digits ? 'XXXXXX' : '';
+  const tail = digits.slice(-10);
+  if (tail.length >= 10) {
+    return `${tail.slice(0, 2)}XXXXXX${tail.slice(-2)}`;
+  }
+  return `${tail.slice(0, 2)}XXXX`;
+}
+
+function getOrCreateReferralCode(studentId: number): string {
+  const existing = db
+    .prepare('SELECT code FROM referral_codes WHERE student_id = ? LIMIT 1')
+    .get(studentId) as { code: string } | undefined;
+  if (existing?.code) return existing.code;
+
+  for (let attempt = 0; attempt < 15; attempt++) {
+    const bytes = crypto.randomBytes(5);
+    let suffix = '';
+    for (let i = 0; i < 5; i++) {
+      suffix += REFERRAL_CODE_CHARS[bytes[i] % REFERRAL_CODE_CHARS.length];
+    }
+    const candidate = `TOP${suffix}`;
+    try {
+      db.prepare(
+        'INSERT INTO referral_codes (student_id, code, created_at) VALUES (?, ?, datetime(\'now\'))'
+      ).run(studentId, candidate);
+      return candidate;
+    } catch {
+      const retryExisting = db
+        .prepare('SELECT code FROM referral_codes WHERE student_id = ? LIMIT 1')
+        .get(studentId) as { code: string } | undefined;
+      if (retryExisting?.code) return retryExisting.code;
+    }
+  }
+  const fallback = `TOP${studentId.toString(36).toUpperCase().padStart(5, '0')}`;
+  db.prepare(
+    'INSERT OR IGNORE INTO referral_codes (student_id, code, created_at) VALUES (?, ?, datetime(\'now\'))'
+  ).run(studentId, fallback);
+  const finalRow = db
+    .prepare('SELECT code FROM referral_codes WHERE student_id = ? LIMIT 1')
+    .get(studentId) as { code: string } | undefined;
+  return finalRow?.code || fallback;
+}
+
+function recordReferralAttribution(
+  referredStudentId: number,
+  rawCode: unknown,
+  classLevel: '10' | '12' = '10'
+): { ok: boolean; reason?: string; code?: string } {
+  const code = normalizeReferralCodeServer(rawCode);
+  if (!code || code.length < 4) return { ok: false, reason: 'invalid_code' };
+
+  const already = db
+    .prepare('SELECT id FROM referrals WHERE referred_student_id = ? LIMIT 1')
+    .get(referredStudentId);
+  if (already) return { ok: false, reason: 'already_referred' };
+
+  const codeRow = db
+    .prepare(
+      `SELECT rc.student_id, rc.code, u.phone, u.role
+       FROM referral_codes rc
+       JOIN users u ON u.id = rc.student_id
+       WHERE UPPER(rc.code) = ? LIMIT 1`
+    )
+    .get(code) as { student_id: number; code: string; phone: string; role: string } | undefined;
+  if (!codeRow || codeRow.role !== 'student') {
+    return { ok: false, reason: 'code_not_found' };
+  }
+  if (Number(codeRow.student_id) === Number(referredStudentId)) {
+    return { ok: false, reason: 'self_referral' };
+  }
+
+  const referredUser = db
+    .prepare('SELECT phone FROM users WHERE id = ? LIMIT 1')
+    .get(referredStudentId) as { phone: string } | undefined;
+  const referrerPhone = String(codeRow.phone || '').replace(/\D/g, '').slice(-10);
+  const referredPhone = String(referredUser?.phone || '').replace(/\D/g, '').slice(-10);
+  if (referrerPhone.length === 10 && referredPhone.length === 10 && referrerPhone === referredPhone) {
+    return { ok: false, reason: 'same_phone' };
+  }
+
+  try {
+    db.prepare(
+      `INSERT INTO referrals (
+        referrer_student_id, referred_student_id, referral_code, class_level, status, joined_at, updated_at
+      ) VALUES (?, ?, ?, ?, 'joined', datetime('now'), datetime('now'))`
+    ).run(codeRow.student_id, referredStudentId, codeRow.code, classLevel === '12' ? '12' : '10');
+    return { ok: true, code: codeRow.code };
+  } catch {
+    return { ok: false, reason: 'already_referred' };
+  }
+}
+
+function syncReferralPayoutBatches(referrerStudentId: number): void {
+  const row = db
+    .prepare(
+      "SELECT COUNT(*) AS cnt FROM referrals WHERE referrer_student_id = ? AND status = 'qualified'"
+    )
+    .get(referrerStudentId) as { cnt: number };
+  const totalQualified = Number(row?.cnt || 0);
+  const totalBatches = Math.floor(totalQualified / REFERRAL_TARGET_COUNT);
+  if (totalBatches <= 0) return;
+
+  const insertStmt = db.prepare(
+    `INSERT OR IGNORE INTO referral_payouts (
+      referrer_student_id, batch_number, qualified_count, amount_inr, status, created_at
+    ) VALUES (?, ?, ?, ?, 'pending', datetime('now'))`
+  );
+  for (let b = 1; b <= totalBatches; b++) {
+    insertStmt.run(referrerStudentId, b, REFERRAL_TARGET_COUNT, REFERRAL_REWARD_INR);
+  }
+}
+
+function markReferralQualifiedForStudent(
+  referredStudentId: number,
+  classLevel: '10' | '12' = '10',
+  paymentRef = ''
+): void {
+  try {
+    const refRow = db
+      .prepare('SELECT id, referrer_student_id, status FROM referrals WHERE referred_student_id = ? LIMIT 1')
+      .get(referredStudentId) as { id: number; referrer_student_id: number; status: string } | undefined;
+    if (!refRow) return;
+    if (refRow.status !== 'qualified') {
+      db.prepare(
+        `UPDATE referrals
+         SET status = 'qualified',
+             class_level = ?,
+             payment_ref = ?,
+             qualified_at = datetime('now'),
+             updated_at = datetime('now')
+         WHERE id = ?`
+      ).run(classLevel === '12' ? '12' : '10', String(paymentRef || '').slice(0, 120), refRow.id);
+    }
+    syncReferralPayoutBatches(Number(refRow.referrer_student_id));
+  } catch (err) {
+    console.warn('[Referral] Failed to mark referral qualified:', err);
+  }
+}
+
 // --- Student Authentication ---
 app.post('/api/auth/signup', authRateLimit, async (req, res) => {
   const name = String(req.body?.name || '').trim();
@@ -3186,6 +3494,10 @@ app.post('/api/auth/signup', authRateLimit, async (req, res) => {
     .run(name, email, phone.slice(0, 20), rawClass, passwordHash);
 
   const userId = Number(result.lastInsertRowid);
+  getOrCreateReferralCode(userId);
+  if (req.body?.referral_code) {
+    recordReferralAttribution(userId, req.body.referral_code, rawClass === 'Class 12' ? '12' : '10');
+  }
   logStudentActivity(
     userId,
     'student',
@@ -3350,6 +3662,10 @@ app.post('/api/auth/phone-login', authRateLimit, async (req, res) => {
       )
       .run(rawName, deviceEmail, rawDigits, normalizedClassName, randomPassHash);
     userId = Number(info.lastInsertRowid);
+    getOrCreateReferralCode(userId);
+    if (req.body?.referral_code) {
+      recordReferralAttribution(userId, req.body.referral_code, normalizedClassName === 'Class 12' ? '12' : '10');
+    }
     logStudentActivity(
       userId,
       'student',
@@ -3664,6 +3980,10 @@ app.post('/api/auth/firebase-session', authRateLimit, async (req, res) => {
       )
       .run(resolvedName, resolvedEmail, resolvedPhone, randomHash, verified.uid);
     userId = Number(inserted.lastInsertRowid);
+    getOrCreateReferralCode(userId);
+    if (req.body?.referral_code) {
+      recordReferralAttribution(userId, req.body.referral_code, '10');
+    }
     logStudentActivity(
       userId,
       'student',
@@ -4171,7 +4491,6 @@ function getFreeImportantQaIdSetBySubject(): Set<number> {
                 ROW_NUMBER() OVER (
                   PARTITION BY sm.subject_id
                   ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC,
-                           CASE WHEN sm.category = 'very_short_answer' THEN 0 WHEN sm.category = 'important_qa' THEN 1 ELSE 2 END ASC,
                            CASE WHEN sm.exam_year IS NOT NULL THEN 0 ELSE 1 END ASC,
                            COALESCE(sm.exam_year, 0) DESC,
                            sm.id ASC
@@ -4179,7 +4498,7 @@ function getFreeImportantQaIdSetBySubject(): Set<number> {
          FROM study_materials sm
          LEFT JOIN chapters c ON c.id = sm.chapter_id
          WHERE COALESCE(sm.published, 1) = 1
-           AND sm.category IN ('very_short_answer', 'important_qa')
+           AND sm.category = 'important_qa'
        ) WHERE rn <= 10`
     )
     .all() as { id: number }[];
@@ -4192,13 +4511,15 @@ function getFreePyqQuestionIdSetBySubject(): Set<number> {
   const rows = db
     .prepare(
       `SELECT id FROM (
-         SELECT id,
+         SELECT p.id,
                 ROW_NUMBER() OVER (
-                  PARTITION BY subject
-                  ORDER BY year DESC, is_important DESC, repeat_count DESC, id ASC
+                  PARTITION BY p.subject
+                  ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC,
+                           p.year DESC, p.is_important DESC, p.repeat_count DESC, p.id ASC
                 ) AS rn
-         FROM pyq_questions
-         WHERE published = 1
+         FROM pyq_questions p
+         LEFT JOIN chapters c ON c.id = p.chapter_id
+         WHERE p.published = 1
        ) WHERE rn = 1`
     )
     .all() as { id: number }[];
@@ -4237,7 +4558,6 @@ function enforceClass10FreePremiumRules(): void {
                  ROW_NUMBER() OVER (
                    PARTITION BY sm.subject_id
                    ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC,
-                            CASE WHEN sm.category = 'very_short_answer' THEN 0 WHEN sm.category = 'important_qa' THEN 1 ELSE 2 END ASC,
                             CASE WHEN sm.exam_year IS NOT NULL THEN 0 ELSE 1 END ASC,
                             COALESCE(sm.exam_year, 0) DESC,
                             sm.id ASC
@@ -4245,7 +4565,7 @@ function enforceClass10FreePremiumRules(): void {
           FROM study_materials sm
           LEFT JOIN chapters c ON c.id = sm.chapter_id
           WHERE COALESCE(sm.published, 1) = 1
-            AND sm.category IN ('very_short_answer', 'important_qa')
+            AND sm.category = 'important_qa'
         ) WHERE rn <= 10
       );
 
@@ -4270,20 +4590,288 @@ function enforceClass10FreePremiumRules(): void {
       SET is_premium = 0
       WHERE id IN (
         SELECT id FROM (
-          SELECT id,
+          SELECT p.id,
                  ROW_NUMBER() OVER (
-                   PARTITION BY subject
-                   ORDER BY year DESC, is_important DESC, repeat_count DESC, id ASC
+                   PARTITION BY p.subject
+                   ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC,
+                            p.year DESC, p.is_important DESC, p.repeat_count DESC, p.id ASC
                  ) AS rn
-          FROM pyq_questions
-          WHERE published = 1
+          FROM pyq_questions p
+          LEFT JOIN chapters c ON c.id = p.chapter_id
+          WHERE p.published = 1
         ) WHERE rn = 1
       );
 
     UPDATE upmsp_papers SET is_premium = 1;
+    UPDATE upmsp_papers
+       SET is_premium = 0
+     WHERE id = (
+       SELECT id FROM upmsp_papers
+       WHERE COALESCE(published, 1) = 1
+         AND year = 2026
+         AND subject = 'hindi'
+       ORDER BY id ASC
+       LIMIT 1
+     );
     UPDATE online_tests SET is_premium = 1;
+    UPDATE online_tests
+      SET is_premium = 0
+      WHERE id IN (
+        SELECT id FROM (
+          SELECT t.id,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY t.subject
+                   ORDER BY CASE WHEN t.title LIKE '%Free Mock Test%' THEN 0 ELSE 1 END ASC,
+                            t.total_marks ASC,
+                            t.id ASC
+                 ) AS rn
+          FROM online_tests t
+          WHERE t.published = 1
+            AND t.category = 'subject_wise'
+            AND t.subject IN ('hindi', 'english', 'maths', 'science', 'social_science', 'drawing')
+            AND EXISTS (SELECT 1 FROM online_test_questions q WHERE q.test_id = t.id)
+        ) WHERE rn = 1
+      );
     UPDATE cms_pdfs SET is_premium = 1;
+    UPDATE cms_pdfs
+       SET is_premium = 0
+     WHERE content_type IN ('book', 'notes')
+       AND chapter_id IS NOT NULL
+       AND (SELECT c.chapter_number FROM chapters c WHERE c.id = cms_pdfs.chapter_id) = 1;
   `);
+}
+
+function ensureClass10SubjectMockTests(database: Database.Database): void {
+  const formatQ = (hi: string, en: string) => {
+    const h = String(hi || '').trim();
+    const e = String(en || '').trim();
+    if (!e || e === h) return h;
+    if (!h) return e;
+    return `${h}\n(${e})`;
+  };
+  const formatExp = (hi: string, en: string) => {
+    const h = String(hi || '').trim();
+    const e = String(en || '').trim();
+    if (!e || e === h) return h;
+    if (!h) return e;
+    return `${h} | ${e}`;
+  };
+
+  const subjectsMeta: Array<{
+    id: 'hindi' | 'english' | 'maths' | 'science' | 'social_science' | 'drawing';
+    specialTitle?: string;
+    specialDesc?: string;
+    specialChapter?: string;
+    freeTitle: string;
+    freeDesc: string;
+    freeChapter: string;
+  }> = [
+    {
+      id: 'hindi',
+      specialTitle: 'Hindi Special Test',
+      specialDesc: 'हिन्दी के महत्वपूर्ण 30 बहुविकल्पीय प्रश्न — 30 Marks · 1 Hour।',
+      specialChapter: 'Hindi Complete Practice',
+      freeTitle: 'Hindi Free Mock Test',
+      freeDesc: 'हिन्दी का निःशुल्क अभ्यास मॉक टेस्ट — 10 प्रश्न · 10 Marks · 20 मिनट।',
+      freeChapter: 'Hindi Free Practice (Ch 1)',
+    },
+    {
+      id: 'english',
+      specialTitle: 'English Special Test',
+      specialDesc: 'English subject-wise 30 important MCQs — 30 Marks · 1 Hour.',
+      specialChapter: 'English Complete Practice',
+      freeTitle: 'English Free Mock Test',
+      freeDesc: 'Free English practice mock test — 10 Questions · 10 Marks · 20 Minutes.',
+      freeChapter: 'English Free Practice (Ch 1)',
+    },
+    {
+      id: 'maths',
+      freeTitle: 'Maths Free Mock Test',
+      freeDesc: 'गणित का निःशुल्क अभ्यास मॉक टेस्ट — 10 प्रश्न · 10 Marks · 20 मिनट।',
+      freeChapter: 'Maths Free Practice (Ch 1)',
+    },
+    {
+      id: 'science',
+      freeTitle: 'Science Free Mock Test',
+      freeDesc: 'विज्ञान का निःशुल्क अभ्यास मॉक टेस्ट — 10 प्रश्न · 10 Marks · 20 मिनट।',
+      freeChapter: 'Science Free Practice (Ch 1)',
+    },
+    {
+      id: 'social_science',
+      freeTitle: 'Social Science Free Mock Test',
+      freeDesc: 'सामाजिक विज्ञान का निःशुल्क अभ्यास मॉक टेस्ट — 10 प्रश्न · 10 Marks · 20 मिनट।',
+      freeChapter: 'Social Science Free Practice (Ch 1)',
+    },
+    {
+      id: 'drawing',
+      specialTitle: 'Art (Drawing) Special Test',
+      specialDesc: 'चित्रकला (Art / Drawing) के महत्वपूर्ण 30 बहुविकल्पीय प्रश्न — 30 Marks · 1 Hour।',
+      specialChapter: 'Drawing Complete Practice',
+      freeTitle: 'Art (Drawing) Free Mock Test',
+      freeDesc: 'चित्रकला (Art) का निःशुल्क अभ्यास मॉक टेस्ट — 10 प्रश्न · 10 Marks · 20 मिनट।',
+      freeChapter: 'Drawing Free Practice (Ch 1)',
+    },
+  ];
+
+  const insertTestStmt = database.prepare(
+    `INSERT INTO online_tests (
+      title, description, subject, chapter_id, chapter, category, difficulty,
+      duration_minutes, total_marks, negative_marking, negative_marks_per_wrong,
+      source, verified, published, is_premium
+    ) VALUES (?, ?, ?, NULL, ?, 'subject_wise', ?, ?, ?, 0, 0, ?, 1, 1, ?)`
+  );
+
+  const insertQStmt = database.prepare(
+    `INSERT INTO online_test_questions (
+      test_id, question_order, subject, difficulty, question,
+      option_a, option_b, option_c, option_d, correct_option,
+      marks, explanation, source, is_verified_pyq
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'UP Board Class 10 MCQ Bank', 0)`
+  );
+
+  const populateTestQuestions = (testId: number, subj: string, rows: any[]) => {
+    const tx = database.transaction((items: any[]) => {
+      items.forEach((m, idx) => {
+        const correctOpt = String(m.correct_option || 'A').trim().toUpperCase();
+        const safeCorrect = ['A', 'B', 'C', 'D'].includes(correctOpt) ? correctOpt : 'A';
+        insertQStmt.run(
+          testId,
+          idx + 1,
+          subj,
+          normalizeDifficulty(m.difficulty, 'medium'),
+          formatQ(m.question_hi, m.question_en),
+          String(m.option_a_hi || m.option_a_en || ''),
+          String(m.option_b_hi || m.option_b_en || ''),
+          String(m.option_c_hi || m.option_c_en || ''),
+          String(m.option_d_hi || m.option_d_en || ''),
+          safeCorrect,
+          formatExp(m.explanation_hi, m.explanation_en)
+        );
+      });
+      database
+        .prepare("UPDATE online_tests SET total_marks = ?, updated_at = datetime('now') WHERE id = ?")
+        .run(items.length, testId);
+    });
+    tx(rows);
+  };
+
+  for (const meta of subjectsMeta) {
+    // 1. Add missing 30Q Premium Special Tests for Hindi, English & Art (Drawing)
+    if (meta.specialTitle) {
+      let existingSpecial = database
+        .prepare(
+          `SELECT id FROM online_tests
+           WHERE subject = ? AND category = 'subject_wise' AND title = ?
+           LIMIT 1`
+        )
+        .get(meta.id, meta.specialTitle) as { id: number } | undefined;
+
+      if (!existingSpecial) {
+        const allSubjMcqs = database
+          .prepare(
+            `SELECT m.* FROM mcq_questions m
+             LEFT JOIN chapters c ON c.id = m.chapter_id
+             WHERE m.subject_id = ? AND COALESCE(m.published, 1) = 1
+             ORDER BY COALESCE(c.chapter_number, 999) ASC, m.id ASC`
+          )
+          .all(meta.id) as any[];
+
+        // Round-robin across chapters so all 30 questions cover the full subject
+        const byCh = new Map<number, any[]>();
+        for (const r of allSubjMcqs) {
+          const key = Number(r.chapter_id || 0);
+          const arr = byCh.get(key) || [];
+          arr.push(r);
+          byCh.set(key, arr);
+        }
+        const queues = Array.from(byCh.values());
+        const picked30: any[] = [];
+        let cursor = 0;
+        while (picked30.length < 30 && queues.some((q) => q.length > 0)) {
+          const q = queues[cursor % queues.length];
+          if (q.length > 0) picked30.push(q.shift()!);
+          cursor += 1;
+        }
+
+        if (picked30.length > 0) {
+          const res = insertTestStmt.run(
+            meta.specialTitle,
+            meta.specialDesc || '',
+            meta.id,
+            meta.specialChapter || '',
+            'medium',
+            60,
+            picked30.length,
+            'UP Board Class 10 Topper — Official Practice Series',
+            1
+          );
+          existingSpecial = { id: Number(res.lastInsertRowid) };
+          populateTestQuestions(existingSpecial.id, meta.id, picked30);
+        }
+      } else {
+        const qCount = Number(
+          (database.prepare('SELECT COUNT(*) as c FROM online_test_questions WHERE test_id = ?').get(existingSpecial.id) as { c: number })?.c || 0
+        );
+        if (qCount === 0) {
+          const fallback30 = database
+            .prepare(
+              `SELECT * FROM mcq_questions
+               WHERE subject_id = ? AND COALESCE(published, 1) = 1
+               ORDER BY id ASC LIMIT 30`
+            )
+            .all(meta.id) as any[];
+          if (fallback30.length > 0) {
+            populateTestQuestions(existingSpecial.id, meta.id, fallback30);
+          }
+        }
+      }
+    }
+
+    // 2. Ensure 1 Free 10Q Subject-wise Mock Test per subject (strictly from the 10 Free MCQs)
+    let existingFree = database
+      .prepare(
+        `SELECT id FROM online_tests
+         WHERE subject = ? AND category = 'subject_wise' AND title = ?
+         LIMIT 1`
+      )
+      .get(meta.id, meta.freeTitle) as { id: number } | undefined;
+
+    const existingFreeQCount = existingFree
+      ? Number(
+          (database.prepare('SELECT COUNT(*) as c FROM online_test_questions WHERE test_id = ?').get(existingFree.id) as { c: number })?.c || 0
+        )
+      : 0;
+
+    if (!existingFree || existingFreeQCount === 0) {
+      const free10 = database
+        .prepare(
+          `SELECT m.* FROM mcq_questions m
+           LEFT JOIN chapters c ON c.id = m.chapter_id
+           WHERE m.subject_id = ? AND COALESCE(m.published, 1) = 1
+           ORDER BY CASE WHEN COALESCE(c.chapter_number, 999) = 1 THEN 0 ELSE 1 END ASC, m.id ASC
+           LIMIT 10`
+        )
+        .all(meta.id) as any[];
+
+      if (free10.length > 0) {
+        if (!existingFree) {
+          const res = insertTestStmt.run(
+            meta.freeTitle,
+            meta.freeDesc,
+            meta.id,
+            meta.freeChapter,
+            'easy',
+            20,
+            free10.length,
+            'UP Board Class 10 Topper — Free Practice Mock Test',
+            0
+          );
+          existingFree = { id: Number(res.lastInsertRowid) };
+        }
+        populateTestQuestions(existingFree.id, meta.id, free10);
+      }
+    }
+  }
 }
 
 app.get('/api/subjects/:subjectId/chapters', (req, res) => {
@@ -4315,6 +4903,8 @@ app.get('/api/subjects/:subjectId/chapters', (req, res) => {
     )
     .all(subjectId);
 
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
   res.json({ chapters });
 });
 
@@ -4449,13 +5039,12 @@ app.get('/api/materials', requireStudent, (req, res) => {
       (row.category === 'note' || row.category === 'book') &&
       !isChapterNumberOne(row.chapter_id, row.chapter_number);
     const qaLockedByRule =
-      (row.category === 'important_qa' || row.category === 'very_short_answer') &&
+      row.category === 'important_qa' &&
       !(freeImportantQaIds && freeImportantQaIds.has(Number(row.id)));
     const otherCatLockedByRule =
       row.category !== 'note' &&
       row.category !== 'book' &&
-      row.category !== 'important_qa' &&
-      row.category !== 'very_short_answer';
+      row.category !== 'important_qa';
     const isLocked =
       !isAdmin &&
       !hasPremium &&
@@ -4476,6 +5065,8 @@ app.get('/api/materials', requireStudent, (req, res) => {
     return { ...row, locked: false, bookmarked: isBookmarked };
   });
 
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
   res.json({ materials: sanitized });
 });
 
@@ -4575,6 +5166,8 @@ app.get('/api/mcqs', requireStudent, (req, res) => {
     return { ...row, difficulty: diff, is_premium: 0, locked: false };
   });
 
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
   res.json({ mcqs: sanitized });
 });
 
@@ -4632,13 +5225,12 @@ app.get('/api/search', requireStudent, (req, res) => {
       (row.category === 'note' || row.category === 'book') &&
       !isChapterNumberOne(row.chapter_id, row.chapter_number);
     const qaLockedByRule =
-      (row.category === 'important_qa' || row.category === 'very_short_answer') &&
+      row.category === 'important_qa' &&
       !(freeImportantQaIds && freeImportantQaIds.has(Number(row.id)));
     const otherCatLockedByRule =
       row.category !== 'note' &&
       row.category !== 'book' &&
-      row.category !== 'important_qa' &&
-      row.category !== 'very_short_answer';
+      row.category !== 'important_qa';
     return !isAdmin &&
       !hasPremium &&
       (Number(row.is_premium) === 1 || noteLockedByRule || qaLockedByRule || otherCatLockedByRule)
@@ -4709,7 +5301,7 @@ app.get('/api/pdfs/:filename', (req, res) => {
       const ch1Free = isChapterNumberOne(notePdf.chapter_id);
       record = {
         id: notePdf.id,
-        is_premium: ch1Free ? 0 : 1,
+        is_premium: notePdf.is_premium === 1 || !ch1Free ? 1 : 0,
         pdf_original_name: notePdf.pdf_original_name,
         published: notePdf.published,
       };
@@ -4717,9 +5309,43 @@ app.get('/api/pdfs/:filename', (req, res) => {
   }
 
   if (!record) {
-    record = db
-      .prepare('SELECT id, is_premium, pdf_original_name, published FROM cms_pdfs WHERE pdf_filename = ? OR pdf_filename_en = ? LIMIT 1')
-      .get(filename, filename) as { id: number; is_premium: number; pdf_original_name: string; published: number } | undefined;
+    const cmsPdf = db
+      .prepare(
+        'SELECT id, chapter_id, content_type, is_premium, pdf_original_name, published FROM cms_pdfs WHERE pdf_filename = ? OR pdf_filename_en = ? LIMIT 1'
+      )
+      .get(filename, filename) as
+      | { id: number; chapter_id: number | null; content_type: string; is_premium: number; pdf_original_name: string; published: number }
+      | undefined;
+    if (cmsPdf) {
+      const ch1FreeAllowed =
+        (cmsPdf.content_type === 'book' || cmsPdf.content_type === 'notes') &&
+        isChapterNumberOne(cmsPdf.chapter_id);
+      record = {
+        id: cmsPdf.id,
+        is_premium: cmsPdf.is_premium === 1 || !ch1FreeAllowed ? 1 : 0,
+        pdf_original_name: cmsPdf.pdf_original_name,
+        published: cmsPdf.published,
+      };
+    }
+  }
+
+  if (!record) {
+    const paperPdf = db
+      .prepare(
+        'SELECT id, year, subject, paper_code, is_premium, COALESCE(published, 1) as published FROM upmsp_papers WHERE pdf_filename_hi = ? OR pdf_filename_en = ? LIMIT 1'
+      )
+      .get(filename, filename) as
+      | { id: number; year: number; subject: string; paper_code: string; is_premium: number; published: number }
+      | undefined;
+    if (paperPdf) {
+      const codeSlug = String(paperPdf.paper_code || '').replace(/[^a-zA-Z0-9]+/g, '').toUpperCase();
+      record = {
+        id: paperPdf.id,
+        is_premium: paperPdf.is_premium,
+        pdf_original_name: `UPMSP-${paperPdf.year}-${paperPdf.subject}${codeSlug ? '-' + codeSlug : ''}.pdf`,
+        published: paperPdf.published,
+      };
+    }
   }
 
   if (!record) {
@@ -4854,29 +5480,63 @@ app.post('/api/tests/submit', (req, res) => {
   const chapterId = req.body?.chapterId ? Number(req.body.chapterId) : null;
   const durationSeconds = Math.max(0, Math.min(18000, Number(req.body?.durationSeconds || 0)));
   const answers = req.body?.answers as Record<string, string> | undefined;
+  const rawQuestionIds = Array.isArray(req.body?.questionIds)
+    ? req.body.questionIds
+    : Array.isArray(req.body?.question_ids)
+      ? req.body.question_ids
+      : [];
 
   if (!answers || typeof answers !== 'object') {
     res.status(400).json({ error: 'उत्तर डेटा अमान्य है।' });
     return;
   }
 
-  const questionIds = Object.keys(answers)
-    .map((k) => Number(k))
-    .filter((id) => Number.isInteger(id) && id > 0)
-    .slice(0, 100);
+  const questionIds: number[] = [];
+  const seenIds = new Set<number>();
+  for (const val of rawQuestionIds) {
+    const id = Number(val);
+    if (Number.isInteger(id) && id > 0 && !seenIds.has(id) && questionIds.length < 100) {
+      seenIds.add(id);
+      questionIds.push(id);
+    }
+  }
+  for (const k of Object.keys(answers)) {
+    const id = Number(k);
+    if (Number.isInteger(id) && id > 0 && !seenIds.has(id) && questionIds.length < 100) {
+      seenIds.add(id);
+      questionIds.push(id);
+    }
+  }
 
   if (questionIds.length === 0) {
-    res.status(400).json({ error: 'कम से कम एक प्रश्न का उत्तर चुनें।' });
+    res.status(400).json({ error: 'कम से कम एक प्रश्न सबमिट करें।' });
     return;
   }
 
   const placeholders = questionIds.map(() => '?').join(',');
   const questions = db
     .prepare(
-      `SELECT id, correct_option, explanation_hi, explanation_en, is_premium FROM mcq_questions WHERE id IN (${placeholders})`
+      `SELECT id, subject_id, chapter_id,
+              question_hi, question_en,
+              option_a_hi, option_b_hi, option_c_hi, option_d_hi,
+              option_a_en, option_b_en, option_c_en, option_d_en,
+              correct_option, explanation_hi, explanation_en, is_premium
+       FROM mcq_questions WHERE id IN (${placeholders})`
     )
     .all(...questionIds) as {
     id: number;
+    subject_id: string;
+    chapter_id: number | null;
+    question_hi: string;
+    question_en: string;
+    option_a_hi: string;
+    option_b_hi: string;
+    option_c_hi: string;
+    option_d_hi: string;
+    option_a_en: string;
+    option_b_en: string;
+    option_c_en: string;
+    option_d_en: string;
     correct_option: string;
     explanation_hi: string;
     explanation_en: string;
@@ -4894,41 +5554,96 @@ app.post('/api/tests/submit', (req, res) => {
     return;
   }
   const freeMcqIds = hasPremium || isAdmin ? null : getFreeMcqIdSetBySubject();
-  const allowedQuestions = questions.filter(
-    (q) =>
+  const rowMap = new Map<number, (typeof questions)[number]>();
+  for (const q of questions) {
+    if (
       isAdmin ||
       hasPremium ||
       (Number(q.is_premium) !== 1 && Boolean(freeMcqIds && freeMcqIds.has(Number(q.id))))
-  );
+    ) {
+      rowMap.set(Number(q.id), q);
+    }
+  }
+  const allowedQuestions = questionIds.map((id) => rowMap.get(id)).filter(Boolean) as typeof questions;
 
   let correctCount = 0;
-  const review = allowedQuestions.map((q) => {
-    const selected = String(answers[String(q.id)] || '').toUpperCase();
-    const isCorrect = selected === q.correct_option;
-    if (isCorrect) correctCount += 1;
+  let wrongCount = 0;
+  let unattemptedCount = 0;
+  const review = allowedQuestions.map((q, idx) => {
+    const rawSel = String(answers[String(q.id)] || '').trim().toUpperCase();
+    const selected = ['A', 'B', 'C', 'D'].includes(rawSel) ? rawSel : '';
+    const correctOpt = String(q.correct_option || 'A').trim().toUpperCase();
+    let status: 'correct' | 'wrong' | 'unattempted' = 'unattempted';
+    if (!selected) {
+      unattemptedCount += 1;
+      status = 'unattempted';
+    } else if (selected === correctOpt) {
+      correctCount += 1;
+      status = 'correct';
+    } else {
+      wrongCount += 1;
+      status = 'wrong';
+    }
+    const expHi = String(q.explanation_hi || q.explanation_en || '').trim();
+    const expEn = String(q.explanation_en || q.explanation_hi || '').trim();
     return {
       id: q.id,
+      order: idx + 1,
+      subject_id: q.subject_id,
+      chapter_id: q.chapter_id,
+      question_hi: q.question_hi || '',
+      question_en: q.question_en || q.question_hi || '',
+      options_hi: [q.option_a_hi || '', q.option_b_hi || '', q.option_c_hi || '', q.option_d_hi || ''],
+      options_en: [
+        q.option_a_en || q.option_a_hi || '',
+        q.option_b_en || q.option_b_hi || '',
+        q.option_c_en || q.option_c_hi || '',
+        q.option_d_en || q.option_d_hi || '',
+      ],
       selected,
-      correct_option: q.correct_option,
-      is_correct: isCorrect,
-      explanation_hi: q.explanation_hi,
-      explanation_en: q.explanation_en,
+      correct_option: correctOpt,
+      is_correct: status === 'correct',
+      status,
+      explanation_hi: expHi,
+      explanation_en: expEn,
     };
   });
 
   const totalQuestions = allowedQuestions.length;
+  const totalMarks = totalQuestions;
+  const obtainedMarks = correctCount;
   const scorePercent = totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 1000) / 10 : 0;
 
   if (req.authCtx?.userId && req.authCtx.role === 'student') {
     db.prepare(
-      `INSERT INTO test_attempts (user_id, test_type, subject_id, chapter_id, total_questions, correct_count, score_percent, duration_seconds)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(req.authCtx.userId, testType, subjectId, chapterId, totalQuestions, correctCount, scorePercent, durationSeconds);
+      `INSERT INTO test_attempts (
+         user_id, test_type, subject_id, chapter_id,
+         total_questions, correct_count, wrong_count, unattempted_count,
+         score_percent, duration_seconds, review_json
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      req.authCtx.userId,
+      testType,
+      subjectId,
+      chapterId,
+      totalQuestions,
+      correctCount,
+      wrongCount,
+      unattemptedCount,
+      scorePercent,
+      durationSeconds,
+      JSON.stringify(review)
+    );
   }
 
   res.json({
     total_questions: totalQuestions,
+    total_marks: totalMarks,
+    obtained_marks: obtainedMarks,
     correct_count: correctCount,
+    wrong_count: wrongCount,
+    unattempted_count: unattemptedCount,
     score_percent: scorePercent,
     saved_to_profile: Boolean(req.authCtx?.userId && req.authCtx.role === 'student'),
     review,
@@ -5435,7 +6150,7 @@ app.post('/api/online-test-engine/submit', (req, res) => {
       selected,
       correct_option: correctOpt,
       status,
-      explanation_hi: q.explanation_hi || '',
+      explanation_hi: q.explanation_hi || q.explanation_en || '',
       explanation_en: q.explanation_en || q.explanation_hi || '',
     };
   });
@@ -5735,25 +6450,31 @@ app.get('/api/online-test-engine/history/:source/:id', requireStudent, (req, res
       return;
     }
     const serialized = serializeOnlineTestResultRow(row);
-    const normalizedReview = (serialized.review as any[]).map((rev, idx) => ({
-      id: Number(rev.question_id || rev.id || idx + 1),
-      order: Number(rev.question_order || rev.order || idx + 1),
-      subject_id: (rev.subject || serialized.subject || 'science') as SubjectId,
-      chapter_id: null,
-      chapter_title_hi: '',
-      chapter_title_en: '',
-      content_label: rev.is_verified_pyq ? 'verified' : 'practice',
-      difficulty: normalizeDifficulty(rev.difficulty, 'medium'),
-      question_hi: String(rev.question || ''),
-      question_en: String(rev.question || ''),
-      options_hi: Array.isArray(rev.options) ? rev.options : ['', '', '', ''],
-      options_en: Array.isArray(rev.options) ? rev.options : ['', '', '', ''],
-      selected: String(rev.selected_option || ''),
-      correct_option: String(rev.correct_option || 'A'),
-      status: rev.status || 'unattempted',
-      explanation_hi: String(rev.explanation || ''),
-      explanation_en: String(rev.explanation || ''),
-    }));
+    const normalizedReview = (serialized.review as any[]).map((rev, idx) => {
+      const rawExp = String(rev.explanation || '').trim();
+      const expParts = rawExp.includes(' | ') ? rawExp.split(' | ') : [rawExp, rawExp];
+      const expHi = (expParts[0] || '').trim() || rawExp;
+      const expEn = (expParts.length > 1 ? expParts.slice(1).join(' | ') : expParts[0] || '').trim() || rawExp;
+      return {
+        id: Number(rev.question_id || rev.id || idx + 1),
+        order: Number(rev.question_order || rev.order || idx + 1),
+        subject_id: (rev.subject || serialized.subject || 'science') as SubjectId,
+        chapter_id: null,
+        chapter_title_hi: '',
+        chapter_title_en: '',
+        content_label: rev.is_verified_pyq ? 'verified' : 'practice',
+        difficulty: normalizeDifficulty(rev.difficulty, 'medium'),
+        question_hi: String(rev.question || ''),
+        question_en: String(rev.question || ''),
+        options_hi: Array.isArray(rev.options) ? rev.options : ['', '', '', ''],
+        options_en: Array.isArray(rev.options) ? rev.options : ['', '', '', ''],
+        selected: String(rev.selected_option || ''),
+        correct_option: String(rev.correct_option || 'A').trim().toUpperCase(),
+        status: rev.status || 'unattempted',
+        explanation_hi: expHi,
+        explanation_en: expEn,
+      };
+    });
     res.json({
       source: 'series',
       record: serialized,
@@ -5938,6 +6659,7 @@ function activateVerifiedMembership(params: {
     db.prepare(
       "UPDATE users SET subscription_status = 'active', subscription_started_at = ?, subscription_expires_at = ?, razorpay_payment_id = ? WHERE id = ?"
     ).run(startDate, expiryDate, params.paymentId, params.studentId);
+    markReferralQualifiedForStudent(params.studentId, '10', params.paymentId);
 
     return db
       .prepare('SELECT * FROM subscription_payments WHERE razorpay_payment_id = ? LIMIT 1')
@@ -6829,6 +7551,7 @@ app.get('/api/payments/order-status/:orderId', requireStudent, (req, res) => {
             "UPDATE users SET subscription_status = 'active', payment_request_status = 'active', rejection_reason = '', subscription_started_at = ?, subscription_expires_at = ?, razorpay_payment_id = ? WHERE id = ?"
           ).run(startDate, expiryDate, paymentRef, existing.student_id);
         }
+        markReferralQualifiedForStudent(existing.student_id, classLevel, paymentRef);
 
         db.prepare(
           `INSERT INTO student_notifications (
@@ -8174,6 +8897,7 @@ app.patch('/api/admin/students/:id/subscription', requireAdmin, (req, res) => {
     db.prepare(
       "UPDATE users SET subscription_status = 'active', subscription_started_at = ?, subscription_expires_at = ? WHERE id = ?"
     ).run(startDate, expiryDate, studentId);
+    markReferralQualifiedForStudent(studentId, '10', 'ADMIN_ACTIVATE');
     logStudentActivity(
       studentId,
       'admin',
@@ -8473,6 +9197,7 @@ app.post('/api/admin/students/:id/toggle-premium', requireAdmin, (req, res) => {
       db.prepare(
         "UPDATE users SET subscription_status = 'active', payment_request_status = 'active', rejection_reason = '', subscription_started_at = ?, subscription_expires_at = ? WHERE id = ?"
       ).run(nowIso, permExpiry, studentId);
+      markReferralQualifiedForStudent(studentId, '10', 'ADMIN_PAYMENT_APPROVE');
       db.prepare(
         "UPDATE manual_upi_payments SET status = 'approved', verified_by = 'MR, RITESH BABU', verified_at = ?, expiry_date = ?, updated_at = datetime('now') WHERE student_id = ? AND COALESCE(NULLIF(class_level, ''), '10') = '10' AND status = 'pending'"
       ).run(nowIso, permExpiry, studentId);
@@ -9799,7 +10524,7 @@ app.get('/api/upmsp-papers', requireStudent, (req, res) => {
   const papers = filtered.map((r) => {
     const locked = !isAdmin && !hasPremium && Number(r.is_premium) === 1;
     const photoUrls = parsePaperPhotoUrls(r.photo_urls_json);
-    const hideFullAnswerAndPhotos = !isAdmin && !hasPremium;
+    const hideFullAnswerAndPhotos = locked;
     return {
       id: Number(r.id),
       year: Number(r.year),
@@ -9812,8 +10537,8 @@ app.get('/api/upmsp-papers', requireStudent, (req, res) => {
       time_minutes: Number(r.time_minutes || 195),
       time_label_hi: String(r.time_label_hi || '3 घंटे 15 मिनट'),
       time_label_en: String(r.time_label_en || '3 Hours 15 Minutes'),
-      pdf_filename_hi: null,
-      pdf_filename_en: null,
+      pdf_filename_hi: locked ? null : r.pdf_filename_hi || null,
+      pdf_filename_en: locked ? null : r.pdf_filename_en || null,
       photo_urls: hideFullAnswerAndPhotos ? [] : photoUrls,
       answer_key: hideFullAnswerAndPhotos ? '' : String(r.answer_key_text || ''),
       question_count: Number(r.question_count || 0),
@@ -9845,7 +10570,7 @@ app.get('/api/upmsp-papers/:paperId', requireStudent, (req, res) => {
   const hasPremium = Boolean(req.authCtx?.hasPremium);
   const isAdmin = req.authCtx?.role === 'admin';
   const locked = !isAdmin && !hasPremium && Number(paper.is_premium) === 1;
-  const hideFullAnswerAndPhotos = !isAdmin && !hasPremium;
+  const hideFullAnswerAndPhotos = locked;
   const photoUrls = parsePaperPhotoUrls(paper.photo_urls_json);
 
   const paperMeta = {
@@ -9860,8 +10585,8 @@ app.get('/api/upmsp-papers/:paperId', requireStudent, (req, res) => {
     time_minutes: Number(paper.time_minutes || 195),
     time_label_hi: String(paper.time_label_hi || '3 घंटे 15 मिनट'),
     time_label_en: String(paper.time_label_en || '3 Hours 15 Minutes'),
-    pdf_filename_hi: null,
-    pdf_filename_en: null,
+    pdf_filename_hi: locked ? null : paper.pdf_filename_hi || null,
+    pdf_filename_en: locked ? null : paper.pdf_filename_en || null,
     photo_urls: hideFullAnswerAndPhotos ? [] : photoUrls,
     answer_key: hideFullAnswerAndPhotos ? '' : String(paper.answer_key_text || ''),
     question_count: Number(paper.question_count || 0),
@@ -10055,6 +10780,29 @@ app.use(
     },
   })
 );
+
+app.use('/assets/pyq-uploads', (req, res, next) => {
+  const fileName = path.basename(req.path || '');
+  const match = fileName.match(/^upmsp-\d{4}-[a-z0-9-]+-(\d+)-p\d+\.(?:jpg|jpeg|png|webp)$/i);
+  if (match) {
+    const paperId = Number(match[1]);
+    const isAdmin = req.authCtx?.role === 'admin';
+    const hasPremium = Boolean(req.authCtx?.hasPremium);
+    if (!isAdmin && !hasPremium && Number.isInteger(paperId) && paperId > 0) {
+      const row = db
+        .prepare('SELECT COALESCE(is_premium, 1) as is_premium FROM upmsp_papers WHERE id = ? LIMIT 1')
+        .get(paperId) as { is_premium: number } | undefined;
+      if (!row || Number(row.is_premium) === 1) {
+        res.status(403).json({
+          error: 'यह पेपर फोटो ₹49 प्रीमियम में उपलब्ध है। कृपया प्रीमियम अनलॉक करें।',
+          locked: true,
+        });
+        return;
+      }
+    }
+  }
+  next();
+});
 
 app.use(
   '/assets/pyq-uploads',
@@ -11529,6 +12277,380 @@ app.delete('/api/admin/support-doubt-messages/:id', requireAdmin, (req, res) => 
   res.json({ ok: true, id });
 });
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS app_ratings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER,
+    student_name TEXT DEFAULT '',
+    student_phone TEXT DEFAULT '',
+    class_level TEXT DEFAULT '10',
+    rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+    feedback TEXT DEFAULT '',
+    ist_timestamp TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now'))
+  )
+`);
+
+app.post('/api/app-ratings', (req, res) => {
+  const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+  const nowMs = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  const recent = (supportMsgRateLimiter.get(ip) || []).filter((ts) => nowMs - ts < windowMs);
+  if (recent.length >= 10) {
+    res.status(429).json({ error: 'Thoda intezar karke dobara rating bhejein.' });
+    return;
+  }
+  recent.push(nowMs);
+  supportMsgRateLimiter.set(ip, recent);
+
+  const rating = Number(req.body?.rating);
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    res.status(400).json({ error: 'Kripya 1 se 5 ke beech sahi Star rating chunein.' });
+    return;
+  }
+
+  const feedback = String(req.body?.feedback || '').trim().slice(0, 1000);
+  const rawClassLevel = String(req.body?.class_level || '10').trim();
+  const classLevel = rawClassLevel === '12' ? '12' : '10';
+
+  let studentId: number | null = null;
+  let studentName = String(req.body?.student_name || '').trim().slice(0, 100);
+  let studentPhone = String(req.body?.student_phone || '').replace(/[^\d+]/g, '').slice(0, 20);
+
+  const authCtx = resolveAuth(req);
+  if (authCtx && authCtx.role !== 'admin' && authCtx.user) {
+    studentId = Number(authCtx.user.id) || null;
+    if (!studentName) studentName = String(authCtx.user.name || '').slice(0, 100);
+    if (!studentPhone) studentPhone = String(authCtx.user.phone || '').slice(0, 20);
+  }
+
+  const { label } = getIstClockInfo();
+  const ratingInfo = db
+    .prepare(
+      `INSERT INTO app_ratings
+       (student_id, student_name, student_phone, class_level, rating, feedback, ist_timestamp, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+    )
+    .run(studentId, studentName, studentPhone, classLevel, rating, feedback, label);
+
+  const inboxMessage = `App Rating: ${rating}/5 Star (Class ${classLevel})\n${feedback || 'Rating submitted without comment.'}`;
+  db.prepare(
+    `INSERT INTO support_doubt_messages
+     (student_id, student_name, student_phone, message, source_page, ist_timestamp, is_read, created_at)
+     VALUES (?, ?, ?, ?, 'rate_us', ?, 0, datetime('now'))`
+  ).run(studentId, studentName, studentPhone, inboxMessage, label);
+
+  res.status(201).json({
+    ok: true,
+    id: Number(ratingInfo.lastInsertRowid),
+    rating,
+    message: 'Aapki rating aur feedback save ho gaya hai!',
+  });
+});
+
+app.get('/api/admin/app-ratings', requireAdmin, (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  const rows = db
+    .prepare(
+      `SELECT id, student_id, student_name, student_phone, class_level, rating, feedback, ist_timestamp, created_at
+       FROM app_ratings
+       ORDER BY id DESC
+       LIMIT 200`
+    )
+    .all();
+  const stats = db
+    .prepare('SELECT COUNT(*) AS cnt, ROUND(AVG(rating), 2) AS avg_rating FROM app_ratings')
+    .get() as { cnt: number; avg_rating: number | null };
+  res.json({
+    ratings: rows,
+    count: Number(stats?.cnt || 0),
+    averageRating: stats?.avg_rating !== null && stats?.avg_rating !== undefined ? Number(stats.avg_rating) : 0,
+  });
+});
+
+// --- Automatic Referral Tracking APIs (Student + Admin) ---
+app.get('/api/referrals/me', requireStudent, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  const studentId = Number(req.authCtx?.user?.id || 0);
+  if (!studentId || req.authCtx?.role === 'admin') {
+    res.status(403).json({ error: 'Student account required.' });
+    return;
+  }
+
+  const code = getOrCreateReferralCode(studentId);
+  syncReferralPayoutBatches(studentId);
+
+  const countRow = db
+    .prepare(
+      `SELECT
+         COUNT(*) AS joined_count,
+         SUM(CASE WHEN status = 'qualified' THEN 1 ELSE 0 END) AS qualified_count
+       FROM referrals
+       WHERE referrer_student_id = ?`
+    )
+    .get(studentId) as { joined_count: number; qualified_count: number | null };
+
+  const joinedCount = Number(countRow?.joined_count || 0);
+  const qualifiedCount = Number(countRow?.qualified_count || 0);
+
+  const payouts = db
+    .prepare(
+      `SELECT id, batch_number, qualified_count, amount_inr, status, admin_note, created_at, paid_at
+       FROM referral_payouts
+       WHERE referrer_student_id = ?
+       ORDER BY batch_number DESC`
+    )
+    .all(studentId) as Array<{
+    id: number;
+    batch_number: number;
+    qualified_count: number;
+    amount_inr: number;
+    status: 'pending' | 'paid';
+    admin_note: string;
+    created_at: string;
+    paid_at: string | null;
+  }>;
+
+  const pendingPayoutInr = payouts
+    .filter((p) => p.status === 'pending')
+    .reduce((sum, p) => sum + Number(p.amount_inr || 0), 0);
+  const paidPayoutInr = payouts
+    .filter((p) => p.status === 'paid')
+    .reduce((sum, p) => sum + Number(p.amount_inr || 0), 0);
+
+  const recentRows = db
+    .prepare(
+      `SELECT r.id, r.status, r.class_level, r.joined_at, r.qualified_at, u.name, u.phone
+       FROM referrals r
+       JOIN users u ON u.id = r.referred_student_id
+       WHERE r.referrer_student_id = ?
+       ORDER BY r.id DESC
+       LIMIT 30`
+    )
+    .all(studentId) as Array<{
+    id: number;
+    status: 'joined' | 'qualified';
+    class_level: string;
+    joined_at: string;
+    qualified_at: string | null;
+    name: string;
+    phone: string;
+  }>;
+
+  const referredByRow = db
+    .prepare('SELECT referral_code, status FROM referrals WHERE referred_student_id = ? LIMIT 1')
+    .get(studentId) as { referral_code: string; status: string } | undefined;
+
+  const mod = qualifiedCount % REFERRAL_TARGET_COUNT;
+  const cycleProgress = qualifiedCount > 0 && mod === 0 ? REFERRAL_TARGET_COUNT : mod;
+  const cycleComplete = cycleProgress >= REFERRAL_TARGET_COUNT;
+
+  const payoutStatus: 'none' | 'pending' | 'paid' =
+    pendingPayoutInr > 0 ? 'pending' : paidPayoutInr > 0 ? 'paid' : 'none';
+
+  const userSubRow = db
+    .prepare('SELECT subscription_status, subscription_status_12 FROM users WHERE id = ? LIMIT 1')
+    .get(studentId) as { subscription_status?: string; subscription_status_12?: string } | undefined;
+  const isAlreadyPremium =
+    userSubRow?.subscription_status === 'active' || userSubRow?.subscription_status_12 === 'active';
+
+  res.json({
+    code,
+    targetCount: REFERRAL_TARGET_COUNT,
+    rewardInr: REFERRAL_REWARD_INR,
+    joinedCount,
+    qualifiedCount,
+    cycleProgress,
+    cycleComplete,
+    pendingPayoutInr,
+    paidPayoutInr,
+    totalEarnedInr: pendingPayoutInr + paidPayoutInr,
+    payoutStatus,
+    referredByCode: referredByRow?.referral_code || '',
+    canApplyReferralCode: !referredByRow && !isAlreadyPremium,
+    payouts,
+    recentReferrals: recentRows.map((r) => ({
+      id: r.id,
+      name: String(r.name || 'Student').split(/\s+/)[0].slice(0, 24),
+      phoneMasked: maskPhoneForPrivacy(r.phone),
+      classLevel: r.class_level === '12' ? '12' : '10',
+      status: r.status,
+      joinedAt: r.joined_at,
+      qualifiedAt: r.qualified_at,
+    })),
+  });
+});
+
+app.post('/api/referrals/apply', requireStudent, (req, res) => {
+  const studentId = Number(req.authCtx?.user?.id || 0);
+  if (!studentId || req.authCtx?.role === 'admin') {
+    res.status(403).json({ error: 'Student account required.' });
+    return;
+  }
+
+  const userRow = db
+    .prepare('SELECT subscription_status, subscription_status_12, class_name FROM users WHERE id = ? LIMIT 1')
+    .get(studentId) as
+    | { subscription_status?: string; subscription_status_12?: string; class_name?: string }
+    | undefined;
+  if (
+    userRow?.subscription_status === 'active' ||
+    userRow?.subscription_status_12 === 'active'
+  ) {
+    res.status(400).json({ error: 'Premium lene ke baad referral code apply nahi ho sakta.' });
+    return;
+  }
+
+  const classLevel: '10' | '12' = userRow?.class_name === 'Class 12' ? '12' : '10';
+  const result = recordReferralAttribution(studentId, req.body?.referral_code, classLevel);
+  if (!result.ok) {
+    const errMap: Record<string, string> = {
+      invalid_code: 'Kripya sahi referral code dalein.',
+      already_referred: 'Aapke account par pehle se referral code laga hua hai.',
+      code_not_found: 'Yeh referral code nahi mila. Kripya dubara check karein.',
+      self_referral: 'Aap apna khud ka referral code use nahi kar sakte.',
+      same_phone: 'Same mobile number par referral मान्य nahi hai.',
+    };
+    res.status(400).json({ error: errMap[result.reason || ''] || 'Referral code apply nahi ho saka.' });
+    return;
+  }
+
+  res.json({
+    ok: true,
+    code: result.code,
+    message: 'Referral code lag gaya! Jab aap ₹49 Premium lenge, aapke dost ka count automatic badhega.',
+  });
+});
+
+app.get('/api/admin/referrals', requireAdmin, (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+
+  const summaryRow = db
+    .prepare(
+      `SELECT
+         COUNT(*) AS total_referrals,
+         SUM(CASE WHEN status = 'qualified' THEN 1 ELSE 0 END) AS total_qualified
+       FROM referrals`
+    )
+    .get() as { total_referrals: number; total_qualified: number | null };
+
+  const payoutSummary = db
+    .prepare(
+      `SELECT
+         SUM(CASE WHEN status = 'pending' THEN amount_inr ELSE 0 END) AS pending_inr,
+         SUM(CASE WHEN status = 'paid' THEN amount_inr ELSE 0 END) AS paid_inr
+       FROM referral_payouts`
+    )
+    .get() as { pending_inr: number | null; paid_inr: number | null };
+
+  const referrerRows = db
+    .prepare(
+      `SELECT
+         r.referrer_student_id,
+         u.name AS referrer_name,
+         u.phone AS referrer_phone,
+         rc.code AS referral_code,
+         COUNT(*) AS joined_count,
+         SUM(CASE WHEN r.status = 'qualified' THEN 1 ELSE 0 END) AS qualified_count,
+         COALESCE((
+           SELECT SUM(amount_inr) FROM referral_payouts p
+           WHERE p.referrer_student_id = r.referrer_student_id AND p.status = 'pending'
+         ), 0) AS pending_payout_inr,
+         COALESCE((
+           SELECT SUM(amount_inr) FROM referral_payouts p
+           WHERE p.referrer_student_id = r.referrer_student_id AND p.status = 'paid'
+         ), 0) AS paid_payout_inr
+       FROM referrals r
+       JOIN users u ON u.id = r.referrer_student_id
+       LEFT JOIN referral_codes rc ON rc.student_id = r.referrer_student_id
+       GROUP BY r.referrer_student_id
+       ORDER BY qualified_count DESC, joined_count DESC`
+    )
+    .all();
+
+  const payouts = db
+    .prepare(
+      `SELECT
+         p.id, p.referrer_student_id, p.batch_number, p.qualified_count, p.amount_inr,
+         p.status, p.admin_note, p.approved_by, p.created_at, p.paid_at,
+         u.name AS referrer_name, u.phone AS referrer_phone, rc.code AS referral_code
+       FROM referral_payouts p
+       JOIN users u ON u.id = p.referrer_student_id
+       LEFT JOIN referral_codes rc ON rc.student_id = p.referrer_student_id
+       ORDER BY CASE WHEN p.status = 'pending' THEN 0 ELSE 1 END, p.id DESC
+       LIMIT 200`
+    )
+    .all();
+
+  const referralRows = db
+    .prepare(
+      `SELECT
+         r.id, r.referrer_student_id, r.referred_student_id, r.referral_code,
+         r.class_level, r.status, r.payment_ref, r.joined_at, r.qualified_at,
+         ru.name AS referrer_name, ru.phone AS referrer_phone,
+         nu.name AS referred_name, nu.phone AS referred_phone
+       FROM referrals r
+       JOIN users ru ON ru.id = r.referrer_student_id
+       JOIN users nu ON nu.id = r.referred_student_id
+       ORDER BY r.id DESC
+       LIMIT 300`
+    )
+    .all();
+
+  res.json({
+    summary: {
+      totalReferrals: Number(summaryRow?.total_referrals || 0),
+      totalQualified: Number(summaryRow?.total_qualified || 0),
+      totalPendingPayoutInr: Number(payoutSummary?.pending_inr || 0),
+      totalPaidPayoutInr: Number(payoutSummary?.paid_inr || 0),
+      targetCount: REFERRAL_TARGET_COUNT,
+      rewardInr: REFERRAL_REWARD_INR,
+    },
+    referrers: referrerRows,
+    payouts,
+    referrals: referralRows,
+  });
+});
+
+app.post('/api/admin/referrals/payouts/:id/approve', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'अमान्य payout ID।' });
+    return;
+  }
+
+  const existing = db
+    .prepare('SELECT id, referrer_student_id, amount_inr, status FROM referral_payouts WHERE id = ? LIMIT 1')
+    .get(id) as
+    | { id: number; referrer_student_id: number; amount_inr: number; status: string }
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Referral payout record नहीं मिला।' });
+    return;
+  }
+  if (existing.status === 'paid') {
+    res.status(409).json({ error: 'यह ₹50 payout पहले ही Paid किया जा चुका है।' });
+    return;
+  }
+
+  const adminNote = String(req.body?.admin_note || '').trim().slice(0, 300);
+  const approvedBy = String(req.authCtx?.user?.name || req.authCtx?.user?.email || 'MR, RITESH BABU').slice(0, 120);
+
+  db.prepare(
+    `UPDATE referral_payouts
+     SET status = 'paid', admin_note = ?, approved_by = ?, paid_at = datetime('now')
+     WHERE id = ?`
+  ).run(adminNote, approvedBy, id);
+
+  res.json({
+    ok: true,
+    id,
+    status: 'paid',
+    amount_inr: existing.amount_inr,
+    approved_by: approvedBy,
+  });
+});
+
 // Student & Guest Published PYQ Feed (Published ONLY + Search, Marks 1-5, Important, Verified-Only Repeated Years & Sort + Premium Gate)
 app.get(['/api/pyq', '/api/board-papers'], requireStudent, (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -12661,19 +13783,33 @@ function serializeStudyNoteRow(
   const isCh1Free = isChapterNumberOne(row.chapter_id, row.chapter_number);
   const locked = !opts.isAdmin && !opts.hasPremium && !isCh1Free;
   const mcqs = parseNoteMcqsJson(row.mcqs_json);
+  const isHindiOnly = row.subject === 'hindi';
+  const stripEnBlock = (val: unknown, re: RegExp) => {
+    const s = String(val || '');
+    if (!isHindiOnly || !s) return s;
+    const idx = s.search(re);
+    return (idx >= 0 ? s.slice(0, idx) : s).trim();
+  };
+  const safeIntro = stripEnBlock(row.introduction, /\n*\s*【\s*English Notes\s*】/i);
+  const safeDefs = stripEnBlock(
+    row.definitions,
+    /\n*\s*【\s*Important Definitions\s*&\s*Key Terms\s*\(English\)\s*】/i
+  );
+  const safeSummary = stripEnBlock(row.summary, /\n*\s*【\s*English Summary\s*】/i);
+
   return {
     id: row.id,
     subject: row.subject,
     chapter_id: row.chapter_id ?? null,
     chapter_number: row.chapter_number ?? null,
-    chapter_title_en: row.chapter_title_en || '',
+    chapter_title_en: isHindiOnly ? '' : row.chapter_title_en || '',
     chapter: row.chapter,
     title: row.title,
     introduction: locked
-      ? (String(row.introduction || '').slice(0, 110) + (String(row.introduction || '').length > 110 ? '…' : ''))
-      : row.introduction || '',
-    englishExplanation: locked ? '' : row.english_explanation || '',
-    definitions: locked ? '' : row.definitions || '',
+      ? safeIntro.slice(0, 110) + (safeIntro.length > 110 ? '…' : '')
+      : safeIntro,
+    englishExplanation: locked || isHindiOnly ? '' : row.english_explanation || '',
+    definitions: locked ? '' : safeDefs,
     mathsSolutions: locked ? '' : row.maths_solutions || '',
     scienceFormulas: locked ? '' : row.science_formulas || '',
     scienceDiagrams: locked ? '' : row.science_diagrams || '',
@@ -12682,7 +13818,7 @@ function serializeStudyNoteRow(
     longAnswers: locked ? '' : row.long_answers || '',
     importantQuestions: locked ? '' : row.important_questions || '',
     mcqs: locked ? [] : mcqs,
-    summary: locked ? '' : row.summary || '',
+    summary: locked ? '' : safeSummary,
     source: row.source || '',
     verified: row.verified === 1,
     published: row.published === 1,
@@ -12766,6 +13902,8 @@ app.get('/api/notes', requireStudent, (req, res) => {
     )
     .all() as { subject: string; total: number; count: number; verified_count: number }[];
 
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
   res.json({ notes, subjectCounts, bookmarkedCount: bookmarkedSet.size });
 });
 
@@ -13457,7 +14595,7 @@ app.get('/api/online-tests', requireStudent, (req, res) => {
       `SELECT t.*, (SELECT COUNT(*) FROM online_test_questions q WHERE q.test_id = t.id) AS question_count
        FROM online_tests t
        WHERE ${where.join(' AND ')}
-       ORDER BY t.id DESC
+       ORDER BY t.is_premium ASC, t.id DESC
        LIMIT 200`
     )
     .all(...params);
@@ -13680,7 +14818,7 @@ app.post('/api/online-tests/:id/submit', (req, res) => {
     questionMarksSum += qMarks;
     const rawChoice = String(answers[String(q.id)] || '').trim().toUpperCase();
     const selected = ['A', 'B', 'C', 'D'].includes(rawChoice) ? rawChoice : '';
-    const correctOpt = String(q.correct_option || 'A').toUpperCase();
+    const correctOpt = String(q.correct_option || 'A').trim().toUpperCase();
 
     let status: 'correct' | 'wrong' | 'unattempted';
     let marksAwarded = 0;
@@ -16510,19 +17648,165 @@ function isValidSupabaseStorageUrl(url: string): boolean {
   }
 }
 
+const LEGACY_HINDI_PLACEHOLDER_BOOK_RE = /^hindi-(?:ch-\d{2}-book|complete-book)\.pdf$/i;
+const HINDI_CH1_TEXTBOOK_FILENAME = 'hindi-ch-01-mitrata-textbook.pdf';
+const HINDI_CH1_ATTACHED_SRC = path.resolve(
+  process.cwd(),
+  'public',
+  'assets',
+  'aistudio',
+  'class-10-chapter-1-hindi-gadya-up-board_2__e304c870.pdf'
+);
+
+function isRealAdminUploadedCmsPdf(row: any): boolean {
+  if (!row) return false;
+  const flag = Number(row.is_admin_uploaded) === 1;
+  const subject = String(row.subject || '');
+  const contentType = String(row.content_type || '');
+  const provider = String(row.storage_provider || 'server');
+  const filename = row.pdf_filename ? String(row.pdf_filename).trim() : '';
+  const storageUrl = row.storage_url ? String(row.storage_url).trim() : '';
+
+  if (storageUrl.startsWith('/api/chapter-media/')) {
+    const mediaName = path.basename(storageUrl.split('?')[0]);
+    if (!/^ch[0-9]+_[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp)$/i.test(mediaName)) return false;
+    const mediaPath = path.resolve(CHAPTER_MEDIA_DIR, mediaName);
+    return mediaPath.startsWith(CHAPTER_MEDIA_DIR + path.sep) && fs.existsSync(mediaPath);
+  }
+  if (provider === 'firebase' || provider === 'supabase') {
+    const hasRef = Boolean(storageUrl) || Boolean(String(row.storage_path || '').trim());
+    return hasRef && (flag || subject !== 'hindi' || contentType !== 'book');
+  }
+  if (!filename || !/^[a-zA-Z0-9\-]+\.pdf$/.test(filename)) return false;
+  const fullPath = path.resolve(UPLOAD_PDF_DIR, filename);
+  if (!fullPath.startsWith(UPLOAD_PDF_DIR + path.sep) || !fs.existsSync(fullPath)) {
+    return false;
+  }
+  if (contentType === 'book' && subject === 'hindi') {
+    if (flag) return true;
+    return !LEGACY_HINDI_PLACEHOLDER_BOOK_RE.test(filename);
+  }
+  return flag || Boolean(filename);
+}
+
+function ensureHindiChapter1TextbookPdf(): void {
+  try {
+    if (!fs.existsSync(HINDI_CH1_ATTACHED_SRC)) return;
+    if (!fs.existsSync(UPLOAD_PDF_DIR)) {
+      fs.mkdirSync(UPLOAD_PDF_DIR, { recursive: true });
+    }
+    const srcStat = fs.statSync(HINDI_CH1_ATTACHED_SRC);
+    const destPath = path.resolve(UPLOAD_PDF_DIR, HINDI_CH1_TEXTBOOK_FILENAME);
+    if (!fs.existsSync(destPath) || fs.statSync(destPath).size !== srcStat.size) {
+      fs.copyFileSync(HINDI_CH1_ATTACHED_SRC, destPath);
+    }
+    // Keep legacy hindi-ch-01-book.pdf synced to the authentic 8-page textbook PDF too
+    const legacyCh1Path = path.resolve(UPLOAD_PDF_DIR, 'hindi-ch-01-book.pdf');
+    if (!fs.existsSync(legacyCh1Path) || fs.statSync(legacyCh1Path).size !== srcStat.size) {
+      fs.copyFileSync(HINDI_CH1_ATTACHED_SRC, legacyCh1Path);
+    }
+
+    const ch1 = db
+      .prepare("SELECT id, title_hi FROM chapters WHERE subject_id = 'hindi' AND chapter_number = 1 LIMIT 1")
+      .get() as { id: number; title_hi: string } | undefined;
+    if (!ch1) return;
+
+    const existing = db
+      .prepare(
+        "SELECT id, pdf_filename, is_admin_uploaded FROM cms_pdfs WHERE subject = 'hindi' AND chapter_id = ? AND content_type = 'book' ORDER BY id ASC LIMIT 1"
+      )
+      .get(ch1.id) as { id: number; pdf_filename: string | null; is_admin_uploaded: number } | undefined;
+
+    const fileBuf = fs.readFileSync(destPath);
+    const fileHash = crypto.createHash('sha256').update(fileBuf).digest('hex');
+
+    if (!existing) {
+      db.prepare(
+        `INSERT INTO cms_pdfs (
+          title, title_en, description, subject, chapter_id, chapter, exam_year, content_type,
+          storage_provider, pdf_filename, pdf_original_name, storage_path, storage_url,
+          file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by,
+          is_admin_uploaded, updated_at
+        ) VALUES (?, ?, ?, 'hindi', ?, ?, NULL, 'book', 'server', ?, ?, NULL, NULL, ?, ?, 0, 1, ?, 1, 'MR, RITESH BABU', 1, datetime('now'))`
+      ).run(
+        'मित्रता — आचार्य रामचन्द्र शुक्ल (पाठ्यपुस्तक PDF)',
+        'मित्रता — आचार्य रामचन्द्र शुक्ल (पाठ्यपुस्तक PDF)',
+        'कक्षा 10 हिन्दी गद्य खण्ड — अध्याय 1 मित्रता (आचार्य रामचन्द्र शुक्ल) की पूर्ण पाठ्यपुस्तक PDF।',
+        ch1.id,
+        ch1.title_hi || 'मित्रता — आचार्य रामचन्द्र शुक्ल',
+        HINDI_CH1_TEXTBOOK_FILENAME,
+        'class-10-chapter-1-hindi-gadya-up-board.pdf',
+        srcStat.size,
+        fileHash,
+        'UP Board Class 10 Hindi Textbook (Admin Uploaded)'
+      );
+    } else if (
+      !existing.pdf_filename ||
+      existing.pdf_filename === 'hindi-ch-01-book.pdf' ||
+      existing.pdf_filename === HINDI_CH1_TEXTBOOK_FILENAME
+    ) {
+      db.prepare(
+        `UPDATE cms_pdfs
+         SET title = ?,
+             title_en = ?,
+             description = ?,
+             storage_provider = 'server',
+             pdf_filename = ?,
+             pdf_original_name = ?,
+             storage_path = NULL,
+             storage_url = NULL,
+             file_size_bytes = ?,
+             file_hash = ?,
+             is_premium = 0,
+             published = 1,
+             verified = 1,
+             is_admin_uploaded = 1,
+             source = 'UP Board Class 10 Hindi Textbook (Admin Uploaded)',
+             updated_at = datetime('now')
+         WHERE id = ?`
+      ).run(
+        'मित्रता — आचार्य रामचन्द्र शुक्ल (पाठ्यपुस्तक PDF)',
+        'मित्रता — आचार्य रामचन्द्र शुक्ल (पाठ्यपुस्तक PDF)',
+        'कक्षा 10 हिन्दी गद्य खण्ड — अध्याय 1 मित्रता (आचार्य रामचन्द्र शुक्ल) की पूर्ण पाठ्यपुस्तक PDF।',
+        HINDI_CH1_TEXTBOOK_FILENAME,
+        'class-10-chapter-1-hindi-gadya-up-board.pdf',
+        srcStat.size,
+        fileHash,
+        existing.id
+      );
+    }
+  } catch (err) {
+    console.error('[Hindi Ch 1 PDF Sync] Error:', err);
+  }
+}
+
 function serializeCmsPdfRow(row: any, opts: { hasPremium: boolean; isAdmin: boolean }) {
-  const isPremium = Number(row.is_premium) === 1;
+  const ch1FreeAllowed =
+    (row.content_type === 'book' || row.content_type === 'notes') &&
+    isChapterNumberOne(row.chapter_id, row.chapter_number);
+  const isPremium = Number(row.is_premium) === 1 || !ch1FreeAllowed;
   const locked = isPremium && !opts.hasPremium && !opts.isAdmin;
+  const isAdminUploaded = isRealAdminUploadedCmsPdf(row);
   const rawUrl = row.storage_url ? String(row.storage_url) : '';
+  const storagePathStr = row.storage_path ? String(row.storage_path).trim() : '';
+  const extractedSupaPath =
+    String(row.storage_provider || '') === 'supabase'
+      ? storagePathStr || extractPdfsBucketPath(rawUrl) || ''
+      : '';
+  const isPrivateSupabaseChapterAsset =
+    String(row.storage_provider || '') === 'supabase' && Boolean(extractedSupaPath);
+  const proxyViewUrl = isPrivateSupabaseChapterAsset ? `/api/supabase-pdfs/${Number(row.id)}/view` : '';
+  const effectiveUrl = proxyViewUrl || rawUrl;
   const rawUrlEn = row.storage_url_en ? String(row.storage_url_en) : '';
-  const computedUrlEn =
-    rawUrlEn ||
-    (/ncert\.nic\.in\/textbook\/pdf\/jh([a-z]{2}\d{3}\.pdf)/i.test(rawUrl)
-      ? rawUrl.replace(/\/jh([a-z]{2}\d{3}\.pdf)/i, '/je$1')
-      : rawUrl || '');
+  const computedUrlEn = isPrivateSupabaseChapterAsset
+    ? proxyViewUrl
+    : rawUrlEn ||
+      (/ncert\.nic\.in\/textbook\/pdf\/jh([a-z]{2}\d{3}\.pdf)/i.test(rawUrl)
+        ? rawUrl.replace(/\/jh([a-z]{2}\d{3}\.pdf)/i, '/je$1')
+        : rawUrl || '');
   const bookPdfUrl = locked
     ? null
-    : rawUrl || (row.pdf_filename ? `/api/pdfs/${row.pdf_filename}?mode=view` : null);
+    : effectiveUrl || (row.pdf_filename ? `/api/pdfs/${row.pdf_filename}?mode=view` : null);
   return {
     id: Number(row.id),
     title: String(row.title || ''),
@@ -16530,6 +17814,7 @@ function serializeCmsPdfRow(row: any, opts: { hasPremium: boolean; isAdmin: bool
     description: String(row.description || ''),
     subject: String(row.subject),
     chapter_id: row.chapter_id ? Number(row.chapter_id) : null,
+    chapter_number: row.chapter_number ? Number(row.chapter_number) : null,
     chapter: String(row.chapter || row.chapter_title_hi || ''),
     chapter_title_en: String(row.chapter_title_en || ''),
     exam_year: row.exam_year ? Number(row.exam_year) : null,
@@ -16548,13 +17833,14 @@ function serializeCmsPdfRow(row: any, opts: { hasPremium: boolean; isAdmin: bool
       : row.pdf_filename_en || null,
     pdf_original_name: String(row.pdf_original_name || 'document.pdf'),
     storage_path: opts.isAdmin ? row.storage_path || null : null,
-    storage_url: locked ? null : rawUrl || null,
+    storage_url: locked ? null : effectiveUrl || null,
     storage_url_en: locked ? null : computedUrlEn || null,
     bookPdfUrl,
     file_size_bytes: Number(row.file_size_bytes || 0),
     file_hash: opts.isAdmin ? String(row.file_hash || '') : '',
     is_premium: isPremium ? 1 : 0,
     published: Number(row.published) === 1,
+    is_admin_uploaded: isAdminUploaded,
     source: String(row.source || ''),
     verified: Number(row.verified) === 1,
     uploaded_by: String(row.uploaded_by || 'MR, RITESH BABU'),
@@ -16565,7 +17851,8 @@ function serializeCmsPdfRow(row: any, opts: { hasPremium: boolean; isAdmin: bool
 }
 
 // Student / Public Published PDFs Library (Subject / Chapter / Year / Content Type filtered)
-app.get('/api/pdfs-library', requireStudent, (req, res) => {
+app.get('/api/pdfs-library', requireStudent, async (req, res) => {
+  await syncChapterPdfsFromSupabase(db);
   const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
   const chapterId = typeof req.query.chapterId === 'string' && req.query.chapterId !== 'all' ? Number(req.query.chapterId) : null;
   const year = typeof req.query.year === 'string' && req.query.year !== 'all' ? Number(req.query.year) : null;
@@ -16599,7 +17886,7 @@ app.get('/api/pdfs-library', requireStudent, (req, res) => {
 
   const rows = db
     .prepare(
-      `SELECT p.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en
+      `SELECT p.*, c.chapter_number as chapter_number, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en
        FROM cms_pdfs p
        LEFT JOIN chapters c ON p.chapter_id = c.id
        WHERE ${where.join(' AND ')}
@@ -16610,8 +17897,13 @@ app.get('/api/pdfs-library', requireStudent, (req, res) => {
 
   const hasPremium = Boolean(req.authCtx?.hasPremium);
   const isAdmin = req.authCtx?.role === 'admin';
+  // Students see ONLY PDFs/Photos saved in Supabase 'pdfs' table
+  const visibleRows = isAdmin
+    ? rows
+    : rows.filter((r) => String(r.storage_provider || '') === 'supabase');
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
-    pdfs: rows.map((row) => serializeCmsPdfRow(row, { hasPremium, isAdmin })),
+    pdfs: visibleRows.map((row) => serializeCmsPdfRow(row, { hasPremium, isAdmin })),
   });
 });
 
@@ -16726,16 +18018,21 @@ app.get('/api/book-library/summary', (req, res) => {
 });
 
 // Official 6-Subject Textbook Catalog with Live Upload Status
-app.get('/api/book-library/catalog', (req, res) => {
+app.get('/api/book-library/catalog', async (req, res) => {
+  await syncChapterPdfsFromSupabase(db);
   const isAdmin = req.authCtx?.role === 'admin';
   const hasPremium = Boolean(req.authCtx?.hasPremium);
-  const rows = db
+  const allRows = db
     .prepare(
       isAdmin
-        ? `SELECT p.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type = 'book' ORDER BY p.id DESC`
-        : `SELECT p.*, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type = 'book' AND p.published = 1 ORDER BY p.id DESC`
+        ? `SELECT p.*, c.chapter_number as chapter_number, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type IN ('book', 'pyq') ORDER BY p.is_admin_uploaded DESC, p.id DESC`
+        : `SELECT p.*, c.chapter_number as chapter_number, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type IN ('book', 'pyq') AND p.published = 1 AND p.storage_provider = 'supabase' ORDER BY p.is_admin_uploaded DESC, p.id DESC`
     )
     .all() as any[];
+
+  const rows = allRows.filter((r) =>
+    isAdmin ? r.content_type === 'book' || r.storage_provider === 'supabase' : r.storage_provider === 'supabase'
+  );
 
   const catalog = OFFICIAL_TEXTBOOK_CATALOG.map((book) => {
     const subRows = rows.filter((r) => r.subject === book.subject);
@@ -16745,14 +18042,17 @@ app.get('/api/book-library/catalog', (req, res) => {
     const chapterBooks = subRows
       .filter((r) => Boolean(r.chapter_id))
       .map((r) => serializeCmsPdfRow(r, { hasPremium, isAdmin }));
+    const realChapterBooks = chapterBooks.filter((c) => c.is_admin_uploaded);
     return {
       ...book,
-      uploadedCompleteBooksCount: completeBooks.length,
-      uploadedChapterBooksCount: new Set(chapterBooks.map((c) => Number(c.chapter_id))).size,
+      uploadedCompleteBooksCount: completeBooks.filter((c) => c.is_admin_uploaded).length,
+      uploadedChapterBooksCount: new Set(realChapterBooks.map((c) => Number(c.chapter_id))).size,
       completeBooks,
+      chapterBooks,
     };
   });
 
+  res.setHeader('Cache-Control', 'no-store');
   res.json({ catalog });
 });
 
@@ -16813,8 +18113,10 @@ app.post('/api/admin/pdfs/check-duplicate', requireAdmin, (req, res) => {
   });
 });
 
-// Admin Upload / Register New PDF (App Server Storage OR Firebase Storage Metadata)
-app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), (req, res) => {
+// Admin Upload / Register New PDF (Uploads to Supabase 'pdfs' bucket + saves exact 7 fields in 'pdfs' table)
+app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), async (req, res) => {
+  let uploadedBucketPath: string | null = null;
+  let tempDiskPath: string | null = null;
   try {
     const title = String(req.body?.title || '').trim().slice(0, 250);
     if (title.length < 3) {
@@ -16822,7 +18124,7 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), (req, res) => {
       return;
     }
 
-    const subject = String(req.body?.subject || '').trim();
+    const subject = String(req.body?.subject || '').trim().toLowerCase();
     if (!VALID_SUBJECTS.has(subject as any)) {
       res.status(400).json({ error: 'कृपया 6 विषयों में से एक मान्य विषय चुनें।' });
       return;
@@ -16836,24 +18138,29 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), (req, res) => {
 
     const chapterIdRaw = req.body?.chapter_id ? Number(req.body.chapter_id) : null;
     let chapterId: number | null = chapterIdRaw && Number.isInteger(chapterIdRaw) && chapterIdRaw > 0 ? chapterIdRaw : null;
+    let chapterNumber = 0;
     let chapter = String(req.body?.chapter || '').trim().slice(0, 250);
     if (chapterId) {
-      const chRow = db.prepare('SELECT id, title_hi, title_en FROM chapters WHERE id = ? AND subject_id = ?').get(chapterId, subject) as
-        | { id: number; title_hi: string; title_en: string }
+      const chRow = db
+        .prepare('SELECT id, chapter_number, title_hi, title_en FROM chapters WHERE id = ? AND subject_id = ?')
+        .get(chapterId, subject) as
+        | { id: number; chapter_number: number; title_hi: string; title_en: string }
         | undefined;
       if (chRow) {
+        chapterNumber = Number(chRow.chapter_number || 0);
         if (!chapter) chapter = chRow.title_hi || chRow.title_en;
       } else {
         chapterId = null;
       }
     }
+    const chapterForSupabase =
+      chapterNumber > 0 && chapter ? `${chapterNumber} - ${chapter}` : chapter || String(chapterNumber || '');
 
     const yearRaw = req.body?.exam_year ? Number(req.body.exam_year) : null;
     const examYear = yearRaw && Number.isInteger(yearRaw) && yearRaw >= 2016 && yearRaw <= 2030 ? yearRaw : null;
     const description = String(req.body?.description || '').trim().slice(0, 2000);
     const source = String(req.body?.source || '').trim().slice(0, 300);
     const verified = req.body?.verified === '0' || req.body?.verified === 'false' || req.body?.verified === false ? 0 : 1;
-    // Auto-publish every uploaded book / chapter PDF so students see it immediately
     const published = 1;
     const isPremium =
       req.body?.is_premium === '0' || req.body?.is_premium === 0 || req.body?.is_premium === 'false' || req.body?.is_premium === false
@@ -16861,83 +18168,71 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), (req, res) => {
         : 1;
     const allowDuplicate = req.body?.allow_duplicate === '1' || req.body?.allow_duplicate === 'true' || req.body?.allow_duplicate === true;
 
-    const rawProvider = String(req.body?.storage_provider || 'server').trim();
-    const requestedProvider =
-      rawProvider === 'firebase' ? 'firebase' : rawProvider === 'supabase' ? 'supabase' : 'server';
-
-    let pdfFilename: string | null = null;
+    const rawProvider = String(req.body?.storage_provider || 'supabase').trim();
     let pdfOriginalName = '';
     let storagePath: string | null = null;
     let storageUrl: string | null = null;
     let fileSizeBytes = 0;
     let fileHash = '';
 
-    if (requestedProvider === 'supabase') {
-      const incomingUrl = String(req.body?.storage_url || '').trim().slice(0, 1500);
+    if (rawProvider === 'supabase' && req.body?.storage_url && isValidSupabaseStorageUrl(String(req.body.storage_url).trim())) {
+      const incomingUrl = String(req.body.storage_url).trim().slice(0, 1500);
       const incomingPath = String(req.body?.storage_path || '').trim().slice(0, 400);
       pdfOriginalName = String(req.body?.pdf_original_name || 'document.pdf').trim().slice(0, 250);
-      fileSizeBytes = Math.max(0, Math.round(Number(req.body?.file_size_bytes || 0)));
-      fileHash = String(req.body?.file_hash || '').trim().toLowerCase().slice(0, 128);
-
-      if (!incomingUrl || !isValidSupabaseStorageUrl(incomingUrl)) {
-        res.status(400).json({ error: 'अमान्य Supabase Storage PDF URL।' });
-        return;
-      }
       if (!pdfOriginalName.toLowerCase().endsWith('.pdf')) {
         pdfOriginalName = `${pdfOriginalName}.pdf`;
       }
-      storageUrl = incomingUrl;
-      storagePath = incomingPath || null;
-    } else if (requestedProvider === 'firebase') {
-      const incomingUrl = String(req.body?.storage_url || '').trim().slice(0, 1000);
-      const incomingPath = String(req.body?.storage_path || '').trim().slice(0, 400);
-      pdfOriginalName = String(req.body?.pdf_original_name || '').trim().slice(0, 250);
       fileSizeBytes = Math.max(0, Math.round(Number(req.body?.file_size_bytes || 0)));
       fileHash = String(req.body?.file_hash || '').trim().toLowerCase().slice(0, 128);
-
-      if (!incomingUrl || !isValidFirebaseStorageUrl(incomingUrl) || !incomingPath.startsWith('pdfs/')) {
-        res.status(400).json({ error: 'अमान्य Firebase Storage URL या पथ। कृपया पहले वैध Firebase Storage अपलोड पूरा करें।' });
-        return;
-      }
-      if (!pdfOriginalName.toLowerCase().endsWith('.pdf')) {
-        res.status(400).json({ error: 'केवल .pdf फ़ाइलें ही स्वीकार की जाती हैं।' });
-        return;
-      }
       storageUrl = incomingUrl;
-      storagePath = incomingPath;
+      storagePath = incomingPath || extractPdfsBucketPath(incomingUrl) || null;
     } else if (req.body?.uploaded_filename) {
       const pre = resolveUploadedClass10Pdf(req.body.uploaded_filename);
       if (!pre) {
         res.status(400).json({ error: 'अपलोड की गई PDF फ़ाइल सत्यापित नहीं हुई। कृपया दोबारा अपलोड करें।' });
         return;
       }
-      pdfFilename = pre.filename;
+      tempDiskPath = path.resolve(UPLOAD_PDF_DIR, pre.filename);
+      const buf = fs.readFileSync(tempDiskPath);
       pdfOriginalName = String(req.body?.pdf_original_name || pre.filename).trim().slice(0, 250);
       if (!pdfOriginalName.toLowerCase().endsWith('.pdf')) {
         pdfOriginalName = `${pdfOriginalName}.pdf`;
       }
-      fileSizeBytes = pre.sizeBytes;
-      fileHash = String(req.body?.file_hash || '').trim().toLowerCase().slice(0, 128);
-      if (fileHash && !allowDuplicate) {
-        const dup = db
-          .prepare('SELECT id, title, subject, content_type, pdf_original_name, created_at FROM cms_pdfs WHERE file_hash = ? LIMIT 1')
-          .get(fileHash);
-        if (dup) {
-          res.status(409).json({
-            code: 'DUPLICATE_PDF',
-            error: `यह PDF फ़ाइल पहले से अपलोड है ("${(dup as any).title}")। डुप्लिकेट अपलोड रोका गया।`,
-            duplicate: dup,
-          });
+      fileSizeBytes = buf.length;
+      fileHash = String(req.body?.file_hash || crypto.createHash('sha256').update(buf).digest('hex'))
+        .trim()
+        .toLowerCase()
+        .slice(0, 128);
+
+      const uploaded = await uploadChapterFileToSupabasePdfsBucket({
+        classLevel: '10',
+        subject,
+        chapterNumber,
+        buffer: buf,
+        ext: '.pdf',
+        mimeType: 'application/pdf',
+      });
+      uploadedBucketPath = uploaded.storagePath;
+      storagePath = uploaded.storagePath;
+      storageUrl = uploaded.publicUrl;
+    } else if (req.file) {
+      const buf = req.file.buffer;
+      const isPdfMagic = buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-';
+      let ext = '.pdf';
+      let mime = 'application/pdf';
+      if (!isPdfMagic) {
+        const imgInfo = detectChapterBookImageMagic(buf);
+        if (!imgInfo) {
+          res.status(400).json({ error: 'कृपया असली PDF या JPG/PNG/WebP Photo फ़ाइल चुनें।' });
           return;
         }
+        ext = imgInfo.ext;
+        mime = imgInfo.mime;
       }
-    } else {
-      if (!req.file) {
-        res.status(400).json({ error: 'कृपया अपलोड करने के लिए एक वैध PDF फ़ाइल चुनें।' });
-        return;
-      }
-      fileHash = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
-      fileSizeBytes = req.file.buffer.length;
+      fileHash = crypto.createHash('sha256').update(buf).digest('hex');
+      fileSizeBytes = buf.length;
+      pdfOriginalName = path.basename(String(req.file.originalname || `document${ext}`)).slice(0, 250);
+
       if (!allowDuplicate) {
         const dup = db
           .prepare('SELECT id, title, subject, content_type, pdf_original_name, created_at FROM cms_pdfs WHERE file_hash = ? LIMIT 1')
@@ -16945,79 +18240,98 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), (req, res) => {
         if (dup) {
           res.status(409).json({
             code: 'DUPLICATE_PDF',
-            error: `यह PDF फ़ाइल पहले से अपलोड है ("${(dup as any).title}")। डुप्लिकेट अपलोड रोका गया।`,
+            error: `यह फ़ाइल पहले से अपलोड है ("${(dup as any).title}")। डुप्लिकेट अपलोड रोका गया।`,
             duplicate: dup,
           });
           return;
         }
       }
-      const saved = saveValidatedPdf(req.file);
-      pdfFilename = saved.filename;
-      pdfOriginalName = saved.originalName;
-    }
 
-    if ((requestedProvider === 'firebase' || requestedProvider === 'supabase') && fileHash && !allowDuplicate) {
-      const dup = db
-        .prepare('SELECT id, title, subject, content_type, pdf_original_name, created_at FROM cms_pdfs WHERE file_hash = ? LIMIT 1')
-        .get(fileHash);
-      if (dup) {
-        res.status(409).json({
-          code: 'DUPLICATE_PDF',
-          error: `यह PDF फ़ाइल पहले से अपलोड है ("${(dup as any).title}")। डुप्लिकेट अपलोड रोका गया।`,
-          duplicate: dup,
-        });
-        return;
-      }
-    }
-
-    try {
-      const info = db
-        .prepare(
-          `INSERT INTO cms_pdfs (
-            title, description, subject, chapter_id, chapter, exam_year, content_type,
-            storage_provider, pdf_filename, pdf_original_name, storage_path, storage_url,
-            file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MR, RITESH BABU', datetime('now'))`
-        )
-        .run(
-          title,
-          description,
-          subject,
-          chapterId,
-          chapter,
-          examYear,
-          contentType,
-          requestedProvider,
-          pdfFilename,
-          pdfOriginalName,
-          storagePath,
-          storageUrl,
-          fileSizeBytes,
-          fileHash,
-          isPremium,
-          published,
-          source,
-          verified
-        );
-
-      const createdId = Number(info.lastInsertRowid);
-      const createdRow = db
-        .prepare('SELECT p.*, c.title_hi as chapter_title_hi FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.id = ?')
-        .get(createdId);
-
-      res.status(201).json({
-        id: createdId,
-        pdf: serializeCmsPdfRow(createdRow, { hasPremium: true, isAdmin: true }),
+      const uploaded = await uploadChapterFileToSupabasePdfsBucket({
+        classLevel: '10',
+        subject,
+        chapterNumber,
+        buffer: buf,
+        ext,
+        mimeType: mime,
       });
-    } catch (insertErr) {
-      if (pdfFilename) {
-        const orphan = path.resolve(UPLOAD_PDF_DIR, pdfFilename);
-        if (orphan.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(orphan)) {
-          fs.unlinkSync(orphan);
-        }
-      }
-      throw insertErr;
+      uploadedBucketPath = uploaded.storagePath;
+      storagePath = uploaded.storagePath;
+      storageUrl = uploaded.publicUrl;
+    } else {
+      res.status(400).json({ error: 'कृपया अपलोड करने के लिए एक वैध PDF फ़ाइल चुनें।' });
+      return;
     }
+
+    if (!storageUrl) {
+      res.status(400).json({ error: 'Supabase Storage URL नहीं बना।' });
+      return;
+    }
+
+    // 1. Authoritative insert into Supabase 'pdfs' table (exact 7 fields)
+    const sbRow = await insertPdfIntoSupabaseTable(
+      {
+        class_level: '10',
+        subject,
+        chapter: chapterForSupabase,
+        year: examYear,
+        file_name: pdfOriginalName,
+        file_url: storageUrl,
+        storage_provider: 'supabase',
+      },
+      uploadedBucketPath
+    );
+
+    if (tempDiskPath && fs.existsSync(tempDiskPath)) {
+      try {
+        fs.unlinkSync(tempDiskPath);
+      } catch {
+        // non-fatal
+      }
+    }
+
+    // 2. Mirror locally in SQLite so existing CMS views work seamlessly
+    const info = db
+      .prepare(
+        `INSERT INTO cms_pdfs (
+          title, description, subject, chapter_id, chapter, exam_year, content_type,
+          storage_provider, pdf_filename, pdf_original_name, storage_path, storage_url,
+          file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by,
+          is_admin_uploaded, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'supabase', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MR, RITESH BABU', 1, datetime('now'))`
+      )
+      .run(
+        title,
+        description,
+        subject,
+        chapterId,
+        chapter,
+        examYear,
+        contentType,
+        pdfOriginalName,
+        storagePath,
+        storageUrl,
+        fileSizeBytes,
+        fileHash,
+        isPremium,
+        published,
+        source,
+        verified
+      );
+
+    invalidateChapterPdfSyncCache();
+    const createdId = Number(info.lastInsertRowid);
+    const createdRow = db
+      .prepare('SELECT p.*, c.title_hi as chapter_title_hi FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.id = ?')
+      .get(createdId);
+
+    res.status(201).json({
+      id: createdId,
+      supabasePdfId: sbRow.id,
+      file_url: storageUrl,
+      storage_provider: 'supabase',
+      pdf: serializeCmsPdfRow(createdRow, { hasPremium: true, isAdmin: true }),
+    });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'PDF अपलोड/सेव करने में त्रुटि।' });
   }
@@ -17293,8 +18607,9 @@ app.post('/api/admin/pdfs/import-url', requireAdmin, async (req, res) => {
           `INSERT INTO cms_pdfs (
             title, description, subject, chapter_id, chapter, exam_year, content_type,
             storage_provider, pdf_filename, pdf_original_name, storage_path, storage_url,
-            file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'server', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 'MR, RITESH BABU', datetime('now'))`
+            file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by,
+            is_admin_uploaded, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'server', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 'MR, RITESH BABU', 1, datetime('now'))`
         )
         .run(
           title,
@@ -17617,12 +18932,19 @@ app.put('/api/admin/pdfs/:id', requireAdmin, upload.single('pdf'), (req, res) =>
       published = 1;
     }
 
+    const fileWasReplaced =
+      Boolean(req.file) ||
+      Boolean(req.body?.storage_provider === 'supabase' && req.body?.storage_url) ||
+      Boolean(req.body?.storage_provider === 'firebase' && req.body?.storage_url && req.body?.storage_path) ||
+      Boolean(req.body?.uploaded_filename);
+    const isAdminUploadedFlag = fileWasReplaced ? 1 : Number(existing.is_admin_uploaded) === 1 ? 1 : 0;
+
     db.prepare(
       `UPDATE cms_pdfs
        SET title = ?, description = ?, subject = ?, chapter_id = ?, chapter = ?, exam_year = ?, content_type = ?,
            storage_provider = ?, pdf_filename = ?, pdf_original_name = ?, storage_path = ?, storage_url = ?,
            file_size_bytes = ?, file_hash = ?, is_premium = ?, published = ?, source = ?, verified = ?,
-           updated_at = datetime('now')
+           is_admin_uploaded = ?, updated_at = datetime('now')
        WHERE id = ?`
     ).run(
       title,
@@ -17643,6 +18965,7 @@ app.put('/api/admin/pdfs/:id', requireAdmin, upload.single('pdf'), (req, res) =>
       published,
       source,
       verified,
+      isAdminUploadedFlag,
       id
     );
 
@@ -17699,27 +19022,462 @@ app.patch('/api/admin/pdfs/:id', requireAdmin, (req, res) => {
   });
 });
 
-// Admin Delete PDF (Cleans up local file safely + returns storage_path for Firebase cleanup)
-app.delete('/api/admin/pdfs/:id', requireAdmin, (req, res) => {
+function detectChapterBookImageMagic(buf: Buffer): { ext: string; mime: string } | null {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: '.jpg', mime: 'image/jpeg' };
+  }
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { ext: '.png', mime: 'image/png' };
+  }
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { ext: '.webp', mime: 'image/webp' };
+  }
+  return null;
+}
+
+const chapterBookMediaUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const mime = (file.mimetype || '').toLowerCase().split(';')[0].trim();
+    const isPdf = mime === 'application/pdf' || mime === 'application/x-pdf' || ext === '.pdf';
+    const isImg =
+      ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mime) ||
+      ['.jpg', '.jpeg', '.png', '.webp'].includes(ext);
+    if (!isPdf && !isImg) {
+      cb(new Error('केवल PDF या Photo (JPG, PNG, WebP) ही अपलोड की जा सकती है।'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+function cleanupCmsPdfLocalAssets(row: { pdf_filename?: string | null; storage_url?: string | null } | undefined) {
+  if (!row) return;
+  if (row.pdf_filename) {
+    const base = path.basename(row.pdf_filename);
+    const filePath = path.resolve(UPLOAD_PDF_DIR, base);
+    if (filePath.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(filePath)) {
+      try {
+        fs.unlinkSync(filePath);
+      } catch {
+        // ignore missing/locked file
+      }
+    }
+  }
+  if (row.storage_url && row.storage_url.startsWith('/api/chapter-media/')) {
+    const mediaBase = path.basename(row.storage_url.split('?')[0]);
+    const mediaPath = path.resolve(CHAPTER_MEDIA_DIR, mediaBase);
+    if (mediaPath.startsWith(CHAPTER_MEDIA_DIR + path.sep) && fs.existsSync(mediaPath)) {
+      try {
+        fs.unlinkSync(mediaPath);
+      } catch {
+        // ignore missing/locked file
+      }
+    }
+  }
+}
+
+// Serve Class 10 Chapter Book uploaded Photo safely (respects published + premium)
+app.get('/api/chapter-media/:filename', (req, res) => {
+  const filename = String(req.params.filename || '');
+  if (!/^ch[0-9]+_[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp)$/i.test(filename)) {
+    res.status(400).json({ error: 'अमान्य फ़ाइल नाम।' });
+    return;
+  }
+  const assetUrl = `/api/chapter-media/${filename}`;
+  const rec = db
+    .prepare(
+      'SELECT id, chapter_id, content_type, is_premium, published FROM cms_pdfs WHERE storage_url = ? LIMIT 1'
+    )
+    .get(assetUrl) as { id: number; chapter_id: number | null; content_type: string; is_premium: number; published: number } | undefined;
+  if (!rec) {
+    res.status(404).json({ error: 'फ़ाइल नहीं मिली।' });
+    return;
+  }
+  if (rec.published !== 1 && req.authCtx?.role !== 'admin') {
+    res.status(404).json({ error: 'फ़ाइल प्रकाशित नहीं है।' });
+    return;
+  }
+  const ch1FreeAllowed =
+    (rec.content_type === 'book' || rec.content_type === 'notes') &&
+    isChapterNumberOne(rec.chapter_id);
+  if ((rec.is_premium === 1 || !ch1FreeAllowed) && !req.authCtx?.hasPremium && req.authCtx?.role !== 'admin') {
+    res.status(403).json({ error: 'यह प्रीमियम सामग्री है। ₹49 वार्षिक सदस्यता के बाद उपलब्ध होगी।' });
+    return;
+  }
+  const fullPath = path.resolve(CHAPTER_MEDIA_DIR, filename);
+  if (!fullPath.startsWith(CHAPTER_MEDIA_DIR + path.sep) || !fs.existsSync(fullPath)) {
+    res.status(404).json({ error: 'फ़ाइल सर्वर पर उपलब्ध नहीं है।' });
+    return;
+  }
+  const ext = path.extname(filename).toLowerCase();
+  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Content-Disposition', 'inline');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.sendFile(fullPath);
+});
+
+// Serve Class 10 Chapter Book PDF / Photo stored in private Supabase 'pdfs' bucket
+app.get('/api/supabase-pdfs/:id/view', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'अमान्य PDF ID।' });
     return;
   }
-  const existing = db.prepare('SELECT pdf_filename, storage_path FROM cms_pdfs WHERE id = ?').get(id) as
-    | { pdf_filename: string | null; storage_path: string | null }
+  await syncChapterPdfsFromSupabase(db);
+  const rec = db
+    .prepare(
+      'SELECT id, subject, chapter_id, content_type, storage_provider, storage_path, storage_url, pdf_original_name, is_premium, published FROM cms_pdfs WHERE id = ? LIMIT 1'
+    )
+    .get(id) as
+    | {
+        id: number;
+        subject: string;
+        chapter_id: number | null;
+        content_type: string;
+        storage_provider: string;
+        storage_path: string | null;
+        storage_url: string | null;
+        pdf_original_name: string | null;
+        is_premium: number;
+        published: number;
+      }
+    | undefined;
+  if (!rec || rec.storage_provider !== 'supabase' || (!rec.storage_path && !rec.storage_url)) {
+    res.status(404).json({ error: 'फ़ाइल नहीं मिली।' });
+    return;
+  }
+  if (rec.published !== 1 && req.authCtx?.role !== 'admin') {
+    res.status(404).json({ error: 'फ़ाइल प्रकाशित नहीं है।' });
+    return;
+  }
+  const recCh1FreeAllowed =
+    (rec.content_type === 'book' || rec.content_type === 'notes') &&
+    isChapterNumberOne(rec.chapter_id);
+  if ((rec.is_premium === 1 || !recCh1FreeAllowed) && !req.authCtx?.hasPremium && req.authCtx?.role !== 'admin') {
+    res.status(403).json({ error: 'यह प्रीमियम सामग्री है। ₹49 वार्षिक सदस्यता के बाद उपलब्ध होगी।' });
+    return;
+  }
+  const stillInTable = await verifyPdfExistsInSupabaseTable({
+    fileUrl: rec.storage_url,
+    storagePath: rec.storage_path,
+  });
+  if (stillInTable) {
+    const streamed = await streamSupabasePdfInline(
+      res,
+      rec.storage_path || rec.storage_url || '',
+      'application/pdf',
+      rec.pdf_original_name || 'chapter-book.pdf',
+      { sendErrorOnMissing: false }
+    );
+    if (streamed) return;
+  }
+
+  // Fallback: if Supabase Storage bucket/object is missing (e.g., NoSuchBucket),
+  // serve the verified matching local server PDF for the exact same subject + chapter_id,
+  // strictly enforcing the same Free/Premium rule so Premium PDFs never leak to Free users.
+  if (rec.subject && rec.chapter_id !== null && Number.isInteger(Number(rec.chapter_id))) {
+    const localMatch = db
+      .prepare(
+        `SELECT pdf_filename, pdf_original_name, content_type, is_premium
+         FROM cms_pdfs
+         WHERE subject = ? AND chapter_id = ? AND storage_provider = 'server'
+           AND COALESCE(published, 1) = 1 AND pdf_filename IS NOT NULL AND pdf_filename != ''
+         ORDER BY is_admin_uploaded DESC, id ASC
+         LIMIT 1`
+      )
+      .get(rec.subject, Number(rec.chapter_id)) as
+      | { pdf_filename: string; pdf_original_name: string | null; content_type: string; is_premium: number }
+      | undefined;
+    if (localMatch && /^[a-zA-Z0-9._\-]+\.pdf$/i.test(localMatch.pdf_filename)) {
+      const fallbackFreeAllowed =
+        (localMatch.content_type === 'book' || localMatch.content_type === 'notes') &&
+        isChapterNumberOne(rec.chapter_id);
+      if ((localMatch.is_premium === 1 || !fallbackFreeAllowed) && !req.authCtx?.hasPremium && req.authCtx?.role !== 'admin') {
+        res.status(403).json({ error: 'यह प्रीमियम सामग्री है। ₹49 वार्षिक सदस्यता के बाद उपलब्ध होगी।' });
+        return;
+      }
+      const fallbackPath = path.resolve(UPLOAD_PDF_DIR, localMatch.pdf_filename);
+      if (fallbackPath.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(fallbackPath)) {
+        const safeName = String(rec.pdf_original_name || localMatch.pdf_original_name || localMatch.pdf_filename)
+          .replace(/[^a-zA-Z0-9._\- ]/g, '_')
+          .slice(0, 120);
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="${safeName || 'chapter-book.pdf'}"`);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.sendFile(fallbackPath);
+        return;
+      }
+    }
+  }
+
+  res.status(404).json({
+    error: stillInTable
+      ? 'फ़ाइल Supabase Storage में नहीं मिली।'
+      : 'यह PDF अब Supabase pdfs table में उपलब्ध नहीं है।',
+  });
+});
+
+// Admin Inline Chapter Book PDF / Photo Upload (Class 10 — persists permanently to Supabase 'pdfs' bucket & 'pdfs' table)
+app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.single('file'), async (req, res) => {
+  try {
+    const subject = String(req.body?.subject || '').trim();
+    if (!VALID_SUBJECTS.has(subject as any)) {
+      res.status(400).json({ error: 'कृपया मान्य विषय चुनें।' });
+      return;
+    }
+    const chapterIdRaw = Number(req.body?.chapter_id || 0);
+    const chapterNumRaw = Number(req.body?.chapter_number || 0);
+    let chRow: { id: number; chapter_number: number; title_hi: string; title_en: string } | undefined;
+    if (Number.isInteger(chapterIdRaw) && chapterIdRaw > 0) {
+      chRow = db
+        .prepare('SELECT id, chapter_number, title_hi, title_en FROM chapters WHERE id = ? AND subject_id = ? LIMIT 1')
+        .get(chapterIdRaw, subject) as any;
+    }
+    if (!chRow && Number.isInteger(chapterNumRaw) && chapterNumRaw > 0) {
+      chRow = db
+        .prepare('SELECT id, chapter_number, title_hi, title_en FROM chapters WHERE chapter_number = ? AND subject_id = ? LIMIT 1')
+        .get(chapterNumRaw, subject) as any;
+    }
+    if (!chRow) {
+      res.status(400).json({ error: 'यह अध्याय डेटाबेस में नहीं मिला।' });
+      return;
+    }
+
+    const defaultIsPremium = chRow.chapter_number === 1 ? 0 : 1;
+    const isPremium =
+      req.body?.is_premium === undefined
+        ? defaultIsPremium
+        : req.body?.is_premium === '0' || req.body?.is_premium === 0 || req.body?.is_premium === 'false' || req.body?.is_premium === false
+          ? 0
+          : 1;
+    const incomingTitle = String(req.body?.title || '').trim().slice(0, 250);
+    const title = incomingTitle || `${chRow.title_hi || chRow.title_en} (पाठ्यपुस्तक PDF)`;
+
+    let pdfOriginalName = '';
+    let storagePath = '';
+    let storageUrl = '';
+    let fileSizeBytes = 0;
+    let fileHash = '';
+    let mimeType = 'application/pdf';
+
+    const incomingStoragePath = String(req.body?.storage_path || '').trim();
+    const incomingStorageUrl = String(req.body?.storage_url || '').trim();
+
+    if (
+      incomingStoragePath &&
+      incomingStorageUrl &&
+      isValidSupabaseStorageUrl(incomingStorageUrl) &&
+      !incomingStoragePath.includes('..')
+    ) {
+      storagePath = incomingStoragePath.slice(0, 400);
+      storageUrl = incomingStorageUrl.slice(0, 1500);
+      pdfOriginalName = String(req.body?.pdf_original_name || 'chapter-book.pdf').trim().slice(0, 250);
+      fileSizeBytes = Math.max(0, Math.round(Number(req.body?.file_size_bytes || 0)));
+      fileHash = String(req.body?.file_hash || '').trim().toLowerCase().slice(0, 128);
+      mimeType = /\.png$/i.test(pdfOriginalName)
+        ? 'image/png'
+        : /\.webp$/i.test(pdfOriginalName)
+          ? 'image/webp'
+          : /\.jpe?g$/i.test(pdfOriginalName)
+            ? 'image/jpeg'
+            : 'application/pdf';
+    } else if (req.body?.uploaded_filename) {
+      const pre = resolveUploadedClass10Pdf(req.body.uploaded_filename);
+      if (!pre) {
+        res.status(400).json({ error: 'अपलोड की गई फ़ाइल सत्यापित नहीं हुई। कृपया दोबारा प्रयास करें।' });
+        return;
+      }
+      const diskPath = path.resolve(UPLOAD_PDF_DIR, pre.filename);
+      const buf = fs.readFileSync(diskPath);
+      const uploaded = await uploadChapterFileToSupabasePdfsBucket({
+        classLevel: '10',
+        subject,
+        chapterNumber: chRow.chapter_number,
+        buffer: buf,
+        ext: '.pdf',
+        mimeType: 'application/pdf',
+      });
+      storagePath = uploaded.storagePath;
+      storageUrl = uploaded.publicUrl;
+      pdfOriginalName = String(req.body?.pdf_original_name || pre.filename).trim().slice(0, 250);
+      fileSizeBytes = buf.length;
+      fileHash = String(req.body?.file_hash || crypto.createHash('sha256').update(buf).digest('hex'))
+        .trim()
+        .toLowerCase()
+        .slice(0, 128);
+      // Clean temporary staged chunk file once safely persisted in Supabase
+      try {
+        if (fs.existsSync(diskPath)) fs.unlinkSync(diskPath);
+      } catch {
+        // non-fatal
+      }
+    } else if (req.file) {
+      const buf = req.file.buffer;
+      const isPdfMagic = buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-';
+      let ext = '.pdf';
+      if (isPdfMagic) {
+        ext = '.pdf';
+        mimeType = 'application/pdf';
+      } else {
+        const imgInfo = detectChapterBookImageMagic(buf);
+        if (!imgInfo) {
+          res.status(400).json({ error: 'अमान्य फ़ाइल फ़ॉर्मेट। कृपया असली PDF या JPG/PNG/WebP Photo अपलोड करें।' });
+          return;
+        }
+        ext = imgInfo.ext;
+        mimeType = imgInfo.mime;
+      }
+      const uploaded = await uploadChapterFileToSupabasePdfsBucket({
+        classLevel: '10',
+        subject,
+        chapterNumber: chRow.chapter_number,
+        buffer: buf,
+        ext,
+        mimeType,
+      });
+      storagePath = uploaded.storagePath;
+      storageUrl = uploaded.publicUrl;
+      pdfOriginalName = path.basename(String(req.file.originalname || `chapter-${chRow.chapter_number}${ext}`)).slice(0, 250);
+      fileSizeBytes = buf.length;
+      fileHash = crypto.createHash('sha256').update(buf).digest('hex');
+    } else {
+      res.status(400).json({ error: 'कृपया PDF या Photo फ़ाइल चुनें।' });
+      return;
+    }
+
+    const incomingYearRaw = req.body?.year ?? req.body?.exam_year;
+    const examYear =
+      incomingYearRaw !== undefined &&
+      incomingYearRaw !== null &&
+      String(incomingYearRaw).trim() !== '' &&
+      Number.isFinite(Number(incomingYearRaw)) &&
+      Number(incomingYearRaw) >= 2016 &&
+      Number(incomingYearRaw) <= 2030
+        ? Math.round(Number(incomingYearRaw))
+        : null;
+    const chapterLabel = `${chRow.chapter_number} - ${chRow.title_hi || chRow.title_en}`;
+    const uploadedNewBucketPath =
+      !incomingStoragePath && storagePath ? storagePath : null;
+
+    // 1. Authoritative insert into Supabase 'pdfs' table (exact 7 fields) with rollback on error
+    const sbRow = await insertPdfIntoSupabaseTable(
+      {
+        class_level: '10',
+        subject,
+        chapter: chapterLabel,
+        year: examYear,
+        file_name: pdfOriginalName,
+        file_url: storageUrl,
+        storage_provider: 'supabase',
+      },
+      uploadedNewBucketPath
+    );
+
+    // 2. Mirror locally in SQLite WITHOUT deleting any other chapter's PDF.
+    const info = db
+      .prepare(
+        `INSERT INTO cms_pdfs (
+          title, title_en, description, subject, chapter_id, chapter, exam_year, content_type,
+          storage_provider, pdf_filename, pdf_original_name, storage_path, storage_url,
+          file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by,
+          is_admin_uploaded, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'book', 'supabase', NULL, ?, ?, ?, ?, ?, ?, 1, 'Supabase pdfs table', 1, 'MR, RITESH BABU', 1, datetime('now'))`
+      )
+      .run(
+        title,
+        title,
+        `${chRow.title_hi || chRow.title_en} — Admin Uploaded Chapter PDF / Photo`,
+        subject,
+        chRow.id,
+        chRow.title_hi || chRow.title_en,
+        examYear,
+        pdfOriginalName,
+        storagePath,
+        storageUrl,
+        fileSizeBytes,
+        fileHash,
+        isPremium
+      );
+
+    invalidateChapterPdfSyncCache();
+    const createdId = Number(info.lastInsertRowid);
+    const createdRow = db
+      .prepare('SELECT p.*, c.chapter_number as chapter_number, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.id = ?')
+      .get(createdId);
+
+    res.status(201).json({
+      ok: true,
+      id: createdId,
+      supabasePdfId: sbRow.id,
+      file_url: storageUrl,
+      storage_provider: 'supabase',
+      savedToSupabaseBucket: true,
+      savedInSupabaseTable: true,
+      pdf: serializeCmsPdfRow(createdRow, { hasPremium: true, isAdmin: true }),
+    });
+  } catch (err: any) {
+    res.status(502).json({ error: err?.message || 'PDF / Photo Supabase में सेव करने में त्रुटि आई।' });
+  }
+});
+
+// Admin Delete PDF (Deletes exact row from Supabase 'pdfs' table + exact file from 'pdfs' bucket + local mirror)
+app.delete('/api/admin/pdfs/:id', requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'अमान्य PDF ID।' });
+    return;
+  }
+  const existing = db
+    .prepare('SELECT storage_provider, pdf_filename, storage_path, storage_url FROM cms_pdfs WHERE id = ?')
+    .get(id) as
+    | { storage_provider: string; pdf_filename: string | null; storage_path: string | null; storage_url: string | null }
     | undefined;
   if (!existing) {
     res.status(404).json({ error: 'PDF नहीं मिला।' });
     return;
   }
-  if (existing.pdf_filename) {
-    const filePath = path.resolve(UPLOAD_PDF_DIR, existing.pdf_filename);
-    if (filePath.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
+
+  if (existing.storage_provider === 'supabase' && (existing.storage_path || existing.storage_url)) {
+    const sbDel = await deletePdfFromSupabaseTableAndBucket({
+      fileUrl: existing.storage_url,
+      storagePath: existing.storage_path,
+    });
+    if (!sbDel.ok) {
+      res.status(502).json({ error: `Supabase delete fail hua: ${sbDel.error || 'Unknown error'}` });
+      return;
     }
   }
+
   db.prepare('DELETE FROM cms_pdfs WHERE id = ?').run(id);
+
+  if (existing.pdf_filename) {
+    const stillUsedLocal = db
+      .prepare('SELECT 1 FROM cms_pdfs WHERE pdf_filename = ? LIMIT 1')
+      .get(existing.pdf_filename);
+    if (!stillUsedLocal) {
+      cleanupCmsPdfLocalAssets({ pdf_filename: existing.pdf_filename });
+    }
+  }
+  if (existing.storage_url && existing.storage_url.startsWith('/api/chapter-media/')) {
+    const stillUsedMedia = db
+      .prepare('SELECT 1 FROM cms_pdfs WHERE storage_url = ? LIMIT 1')
+      .get(existing.storage_url);
+    if (!stillUsedMedia) {
+      cleanupCmsPdfLocalAssets({ storage_url: existing.storage_url });
+    }
+  }
+
+  invalidateChapterPdfSyncCache();
   res.json({ ok: true, storage_path: existing.storage_path || null });
 });
 
@@ -19555,7 +21313,15 @@ app.get('/api/supabase/test', async (_req, res) => {
 // KAMI NO. 4: Idempotent additive fill for Class 10 Drawing/Art before Free/Premium locks
 seedDrawingKami4(db);
 
+// Synchronously ensure all Hindi subject chapters (starting with Ch 1 Mitrata) are strictly Hindi-only
+ensureHindiOnlyChapters(db);
+
+// Ensure attached Hindi Ch 1 (Mitrata) textbook PDF is wired and free
+ensureHindiChapter1TextbookPdf();
+
 // Register Class 12 UP Board tables, seeding & server-gated routes (keeps Class 10 untouched)
+enforceClass10FreePremiumRules();
+ensureClass10SubjectMockTests(db);
 enforceClass10FreePremiumRules();
 registerClass12Routes(app, db, requireStudent, requireAdmin, (userId) => {
   void syncStudentToSupabaseSafely(userId);
@@ -19592,6 +21358,22 @@ app.use('/api', (err: any, _req: Request, res: Response, next: NextFunction) => 
 // VITE DEV MIDDLEWARE / PRODUCTION STATIC HOSTING
 // ============================================================================
 async function startServer() {
+  // Ensure every Class 10 chapter has 20 Laghu / 20 Madhyam / 15 Dirgh Q&As, 20 MCQs, and pure Hindi-only Hindi chapters
+  try {
+    await ensureClass10QaCounts(db);
+    await ensureClass10McqCounts(db);
+    ensureHindiOnlyChapters(db);
+    ensureHindiChapter1TextbookPdf();
+    enforceClass10FreePremiumRules();
+    ensureClass10SubjectMockTests(db);
+    enforceClass10FreePremiumRules();
+  } catch (err) {
+    console.error('[Auto-Seed] Failed during startup:', err);
+  }
+
+  configureChapterPdfSync(getSupabaseServerAdminClient);
+  void syncChapterPdfsFromSupabase(db, { force: true });
+
   const httpServer = http.createServer(app);
   let viteServer: Awaited<ReturnType<typeof createViteServer>> | null = null;
 

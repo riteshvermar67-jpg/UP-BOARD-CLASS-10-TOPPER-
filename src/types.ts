@@ -869,6 +869,7 @@ export interface CmsPdfItem {
   description: string;
   subject: SubjectId;
   chapter_id: number | null;
+  chapter_number?: number | null;
   chapter: string;
   chapter_title_en?: string;
   exam_year: number | null;
@@ -885,6 +886,7 @@ export interface CmsPdfItem {
   file_hash: string;
   is_premium: number;
   published: boolean;
+  is_admin_uploaded?: boolean;
   source: string;
   verified: boolean;
   uploaded_by: string;

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Crown,
+  FileText,
   Hash,
   Image as ImageIcon,
   Layers,
@@ -26,6 +27,7 @@ import type {
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, buildPdfUrl, t } from '../lib/api.ts';
 import { PaperPhotoViewerModal } from './PaperPhotoViewerModal.tsx';
+import { PdfViewerModal } from './PdfViewerModal.tsx';
 import { AdminInlinePyqYearControls } from './AdminInlinePyqYearControls.tsx';
 
 const PAPER_YEARS = [2026, 2025, 2024, 2023, 2022] as const;
@@ -71,6 +73,12 @@ export function UpmspPapersSection({
     photos: string[];
     title: string;
     initialIndex: number;
+  } | null>(null);
+
+  // In-app real PDF viewer state
+  const [pdfViewer, setPdfViewer] = useState<{
+    filename: string;
+    title: string;
   } | null>(null);
 
   const [subjectPyqs, setSubjectPyqs] = useState<PyqQuestionItem[]>([]);
@@ -269,6 +277,11 @@ export function UpmspPapersSection({
   const subMeta = paperToDisplay ? SUBJECT_MAP[paperToDisplay.subject] : SUBJECT_MAP[selectedSubject];
   const freePaperCount = papers.filter((p) => !p.locked).length;
   const hasRealPhotos = Boolean(paperToDisplay && !paperToDisplay.locked && paperToDisplay.photo_urls && paperToDisplay.photo_urls.length > 0);
+  const activePdfFilename = paperToDisplay && !paperToDisplay.locked
+    ? lang === 'en'
+      ? paperToDisplay.pdf_filename_en || paperToDisplay.pdf_filename_hi
+      : paperToDisplay.pdf_filename_hi || paperToDisplay.pdf_filename_en
+    : null;
   const answerKeyPairs = useMemo(() => {
     const raw = paperToDisplay?.answer_key || '';
     if (!raw.trim()) return [];
@@ -296,8 +309,8 @@ export function UpmspPapersSection({
             <p className="mt-2 max-w-3xl text-xs leading-relaxed text-[#C7C4B8] sm:text-sm">
               {t(
                 lang,
-                '2022 से 2026 तक सभी 6 विषयों के 30 बोर्ड पेपर। 2026 हिन्दी (Code 801 (FA)) का असली 8-पेज फोटो पेपर एवं Answer Key उपलब्ध है; बाकी 29 पेपर के 20 साफ़ प्रश्न-उत्तर नीचे टेक्स्ट में दिए गए हैं।',
-                'All 30 board papers from 2022 to 2026 across 6 subjects. Real 8-page original photo paper and Answer Key are live for 2026 Hindi (Code 801 (FA)); the other 29 papers provide 20 clean text Q&As below.'
+                '2022 से 2026 तक सभी 6 विषयों के 30 बोर्ड पेपर — PDF, पेपर फोटो व प्रश्न-उत्तर सहित। 2026 हिन्दी (Code 801 (FA)) का 8-पेज ओरिजिनल पेपर एवं Answer Key FREE है; बाकी 29 पेपर ₹49 प्रीमियम में अनलॉक होते हैं।',
+                'All 30 board papers from 2022 to 2026 across 6 subjects with PDF, page photos, and Q&As. 2026 Hindi (Code 801 (FA)) 8-page original paper and Answer Key are FREE; the remaining 29 papers unlock with ₹49 Premium.'
               )}
             </p>
           </div>
@@ -451,8 +464,8 @@ export function UpmspPapersSection({
           <div className="flex flex-wrap gap-2">
             {PAPER_YEARS.map((yr) => {
               const isSelected = selectedYear === yr;
-              const isFreeYear = yr === 2025 || yr === 2026;
-              const yearLocked = !isFreeYear && !papers.some((p) => p.year === yr && !p.locked) && papers.length > 0;
+              const isFreeYear = papers.some((p) => p.year === yr && !p.locked);
+              const yearLocked = !isFreeYear && papers.length > 0;
               return (
                 <button
                   key={yr}
@@ -653,7 +666,7 @@ export function UpmspPapersSection({
                 </div>
               </div>
 
-              {/* Action Buttons (ZERO fake PDF buttons!) */}
+              {/* Action Buttons */}
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {paperToDisplay.locked ? (
                   <button
@@ -668,16 +681,37 @@ export function UpmspPapersSection({
                         : t(lang, 'यह प्रीमियम है, ₹49 में खुलेगा', 'This is Premium — unlocks for ₹49')}
                     </span>
                   </button>
-                ) : hasRealPhotos ? (
+                ) : (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenPhotoViewer(paperToDisplay, 0)}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-5 py-2.5 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
-                    >
-                      <ImageIcon className="h-4 w-4" />
-                      <span>{t(lang, 'पेपर देखें', 'View Paper')}</span>
-                    </button>
+                    {activePdfFilename && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPdfViewer({
+                            filename: activePdfFilename,
+                            title: `UPMSP ${paperToDisplay.year} · ${subMeta ? t(lang, subMeta.name_hi, subMeta.name_en) : paperToDisplay.subject} (${paperToDisplay.paper_code})`,
+                          })
+                        }
+                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-5 py-2.5 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
+                      >
+                        <FileText className="h-4 w-4" />
+                        <span>{t(lang, 'PDF खोलें', 'Open PDF')}</span>
+                      </button>
+                    )}
+                    {hasRealPhotos && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPhotoViewer(paperToDisplay, 0)}
+                        className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold ${
+                          activePdfFilename
+                            ? 'border border-[#D9A93E]/60 bg-[#071124] text-[#F6DC8C] hover:bg-[#14284C]'
+                            : 'bg-[#D9A93E] text-[#071124] hover:bg-[#E8BE59]'
+                        }`}
+                      >
+                        <ImageIcon className="h-4 w-4" />
+                        <span>{t(lang, 'पेपर देखें', 'View Paper')}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleScrollToQa}
@@ -687,15 +721,6 @@ export function UpmspPapersSection({
                       <span>{t(lang, 'प्रश्न-उत्तर देखें', 'View Q&A')}</span>
                     </button>
                   </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleScrollToQa}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-5 py-2.5 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
-                  >
-                    <BookOpen className="h-4 w-4" />
-                    <span>{t(lang, 'प्रश्न-उत्तर देखें', 'View Q&A')}</span>
-                  </button>
                 )}
               </div>
             </div>
@@ -1035,6 +1060,15 @@ export function UpmspPapersSection({
           photos={photoViewer.photos}
           initialIndex={photoViewer.initialIndex}
           onClose={() => setPhotoViewer(null)}
+        />
+      )}
+
+      {pdfViewer && (
+        <PdfViewerModal
+          filename={pdfViewer.filename}
+          title={pdfViewer.title}
+          lang={lang}
+          onClose={() => setPdfViewer(null)}
         />
       )}
     </div>

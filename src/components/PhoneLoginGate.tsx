@@ -4,6 +4,11 @@ import type { Language, UserProfile } from '../types.ts';
 import { APP_BRAND } from '../data/syllabus.ts';
 import { apiRequest, setAuthToken, t } from '../lib/api.ts';
 import { BrandLogo } from './BrandLogo.tsx';
+import {
+  captureReferralCodeFromUrl,
+  clearSavedReferralCode,
+  normalizeReferralCode,
+} from '../lib/referral.ts';
 
 interface Props {
   lang: Language;
@@ -54,20 +59,8 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
     }
     return '';
   });
-  const [classLevel, setClassLevel] = useState<'10' | '12'>(() => {
-    try {
-      const savedClass = window.localStorage.getItem('topper_selected_class');
-      if (savedClass === '12') return '12';
-      const saved = window.localStorage.getItem('topper_local_student_profile');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed?.class_name === 'Class 12') return '12';
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return '10';
-  });
+  const [referralCode, setReferralCode] = useState(() => captureReferralCodeFromUrl());
+  const classLevel: '10' = '10';
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -77,7 +70,7 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
 
     const cleanName = name.trim();
     const rawDigits = phone.replace(/\D/g, '');
-    const className = classLevel === '12' ? 'Class 12' : 'Class 10';
+    const className = 'Class 10';
 
     if (cleanName.length < 3) {
       setError(
@@ -103,6 +96,7 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
     const deviceKey = getOrCreateDeviceKey();
     setLoading(true);
     try {
+      const cleanRef = normalizeReferralCode(referralCode);
       const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/phone-login', {
         method: 'POST',
         body: JSON.stringify({
@@ -110,8 +104,10 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
           phone: rawDigits,
           class_name: className,
           device_key: deviceKey,
+          ...(cleanRef ? { referral_code: cleanRef } : {}),
         }),
       });
+      if (cleanRef) clearSavedReferralCode();
       try {
         window.localStorage.setItem(
           'topper_local_student_profile',
@@ -176,8 +172,8 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
           <p className="text-xs leading-5 text-[#C7C4B8] sm:text-sm">
             {t(
               lang,
-              'पढ़ाई शुरू करने के लिए अपना नाम, मोबाइल नंबर और कक्षा चुनें।',
-              'Enter your Name, Mobile Number, and Class to start studying.'
+              'पढ़ाई शुरू करने के लिए अपना नाम और मोबाइल नंबर डालें।',
+              'Enter your Name and Mobile Number to start studying.'
             )}
           </p>
         </div>
@@ -217,27 +213,23 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
             />
           </label>
 
-          <div className="space-y-1.5">
-            <span className="block text-xs font-semibold text-[#F6DC8C]">
-              {t(lang, 'अपनी कक्षा चुनें (Class 10 / 12)', 'Select Your Class (10 / 12)')}
-            </span>
-            <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="Select Class">
-              {(['10', '12'] as const).map((cls) => (
-                <button
-                  key={cls}
-                  type="button"
-                  onClick={() => setClassLevel(cls)}
-                  className={`min-h-[46px] rounded-xl border text-sm font-bold transition-colors ${
-                    classLevel === cls
-                      ? 'border-[#D9A93E] bg-[#D9A93E] text-[#071124]'
-                      : 'border-[#1E3766] bg-[#071124] text-[#C7C4B8] hover:border-[#D9A93E]/60 hover:text-white'
-                  }`}
-                >
-                  {cls === '10' ? t(lang, 'कक्षा 10 (Class 10)', 'Class 10') : t(lang, 'कक्षा 12 (Class 12)', 'Class 12')}
-                </button>
-              ))}
-            </div>
+          <div className="rounded-xl border border-[#D9A93E]/45 bg-[#071124] px-4 py-2.5 text-center text-xs font-bold text-[#F6DC8C]">
+            {t(lang, 'कक्षा 10 · UP Board', 'Class 10 · UP Board')}
           </div>
+
+          <label className="block space-y-1">
+            <span className="text-[11px] font-semibold text-[#C7C4B8]">
+              {t(lang, 'Referral Code (वैकल्पिक / Optional)', 'Referral Code (Optional)')}
+            </span>
+            <input
+              type="text"
+              maxLength={20}
+              value={referralCode}
+              onChange={(e) => setReferralCode(normalizeReferralCode(e.target.value))}
+              placeholder={t(lang, 'जैसे: TOP7K4M9', 'e.g. TOP7K4M9')}
+              className="min-h-[40px] w-full rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 font-mono text-xs uppercase tracking-wider text-[#F4F1E8] placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-[#6B7694] focus:border-[#D9A93E] focus:outline-none"
+            />
+          </label>
 
           {error && (
             <div

@@ -1457,14 +1457,27 @@ export function TestsView({
                     );
                   })()}
 
-                  {(item.explanation_hi || item.explanation_en) && (
-                    <div className="mt-3 rounded-xl border border-[#1E3766] bg-[#071124] p-3.5 text-xs leading-6 text-[#D9D6CA]">
-                      <span className="font-bold text-[#E8BE59]">
-                        {t(lang, 'व्याख्या:', 'Explanation:')}{' '}
-                      </span>
-                      <span>{t(lang, item.explanation_hi, item.explanation_en)}</span>
-                    </div>
-                  )}
+                  {(() => {
+                    const explanationText =
+                      lang === 'hi'
+                        ? item.explanation_hi || item.explanation_en
+                        : item.explanation_en || item.explanation_hi;
+                    return (
+                      <div className="mt-3 rounded-xl border border-[#1E3766] bg-[#071124] p-3.5 text-xs leading-6 text-[#D9D6CA]">
+                        <span className="font-bold text-[#E8BE59]">
+                          {t(lang, 'व्याख्या / समझ:', 'Explanation:')}{' '}
+                        </span>
+                        <span>
+                          {explanationText ||
+                            t(
+                              lang,
+                              `सही विकल्प ${item.correct_option} है।`,
+                              `The correct option is ${item.correct_option}.`
+                            )}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}

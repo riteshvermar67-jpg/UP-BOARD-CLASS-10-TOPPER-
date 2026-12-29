@@ -25,7 +25,9 @@ import {
 } from '../data/class12/bookCatalog.ts';
 import { apiRequest, t } from '../lib/api.ts';
 import { Class12PdfReaderModal } from './Class12PdfReaderModal.tsx';
+import { PdfViewerModal } from './PdfViewerModal.tsx';
 import { AdminInlinePyqYearControls } from './AdminInlinePyqYearControls.tsx';
+import { AdminInlineChapterPdfControls } from './AdminInlineChapterPdfControls.tsx';
 
 interface Props {
   lang: Language;
@@ -61,6 +63,10 @@ export function Class12SubjectView({
   const [bookMeta, setBookMeta] = useState<Class12BookMeta>(() => getClass12BookMeta(subject.id));
   const [selectedChapterId, setSelectedChapterId] = useState<number | null>(null);
   const [readerChapterId, setReaderChapterId] = useState<number | null>(null);
+  const [uploadedPdfModal, setUploadedPdfModal] = useState<{
+    externalUrl: string;
+    title: string;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, string>>({});
   const [completedSet, setCompletedSet] = useState<Set<number>>(() => new Set(completedChapterIds));
@@ -112,7 +118,11 @@ export function Class12SubjectView({
       }
     };
     window.addEventListener('topper:pyq-updated', onPyqUpdated);
-    return () => window.removeEventListener('topper:pyq-updated', onPyqUpdated);
+    window.addEventListener('topper:chapter-pdf-updated', onPyqUpdated);
+    return () => {
+      window.removeEventListener('topper:pyq-updated', onPyqUpdated);
+      window.removeEventListener('topper:chapter-pdf-updated', onPyqUpdated);
+    };
   }, [loadData]);
 
   const handleToggleDone = async (chapterId: number) => {
@@ -140,6 +150,14 @@ export function Class12SubjectView({
   const handleReadPdf = (chapterId: number, isLocked: boolean) => {
     if (isLocked) {
       onOpenPremium();
+      return;
+    }
+    const ch = chapters.find((c) => c.id === chapterId);
+    if (ch?.uploaded_pdf?.url) {
+      setUploadedPdfModal({
+        externalUrl: ch.uploaded_pdf.url,
+        title: ch.uploaded_pdf.title_hi || ch.title_hi,
+      });
       return;
     }
     setReaderChapterId(chapterId);
@@ -416,9 +434,40 @@ export function Class12SubjectView({
                           }`}
                         >
                           {locked ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <span aria-hidden="true">📖</span>}
-                          <span className="truncate">{t(lang, 'PDF खोलो / पढ़ो', 'Open / Read PDF')}</span>
+                          <span className="truncate">
+                            {ch.uploaded_pdf
+                              ? t(lang, 'Book PDF Kholo', 'Open Book PDF')
+                              : t(lang, 'PDF खोलो / पढ़ो', 'Open / Read PDF')}
+                          </span>
                         </button>
                       </div>
+                      {ch.uploaded_pdf && (
+                        <p className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>{t(lang, 'PDF उपलब्ध', 'PDF Available')}</span>
+                        </p>
+                      )}
+                      {isAdmin && (
+                        <AdminInlineChapterPdfControls
+                          isAdmin={isAdmin}
+                          classLevel="12"
+                          subjectId={subject.id}
+                          chapterId={ch.id}
+                          chapterNumber={ch.chapter_number}
+                          chapterTitle={lang === 'en' ? ch.title_en : ch.title_hi}
+                          existingPdf={
+                            ch.uploaded_pdf
+                              ? {
+                                  id: ch.uploaded_pdf.id,
+                                  title: ch.uploaded_pdf.title_hi,
+                                  filename: ch.uploaded_pdf.filename,
+                                  storage_url: ch.uploaded_pdf.url,
+                                }
+                              : null
+                          }
+                          onChanged={() => void loadData()}
+                        />
+                      )}
                     </div>
                   </div>
                 );
@@ -736,9 +785,10 @@ export function Class12SubjectView({
               )}
 
               {bookItems.map((item) => {
+                const matchedCh = chapters.find((c) => c.id === item.chapter_id) || null;
                 const isLocked = Boolean(item.locked) || ((item.chapter_number || 0) > 1 && !hasPremium12);
                 const pageRange =
-                  chapters.find((c) => c.id === item.chapter_id)?.page_range ||
+                  matchedCh?.page_range ||
                   getClass12ChapterPageRange(subject.id, item.chapter_number || 1).label;
                 return (
                   <div
@@ -754,7 +804,7 @@ export function Class12SubjectView({
                           {`Ch ${item.chapter_number || ''}: ${lang === 'en' ? item.chapter_title_en || item.title_en : item.chapter_title_hi || item.title_hi}`}
                         </h3>
                         <p className="text-xs font-semibold text-emerald-400">
-                          {`${t(lang, 'पृष्ठ संख्या', 'Pages')}: ${pageRange} · ${isLocked ? 'Premium ₹49' : 'FREE'}`}
+                          {`${t(lang, 'पृष्ठ संख्या', 'Pages')}: ${pageRange} · ${isLocked ? 'Premium ₹49' : 'FREE'}${matchedCh?.uploaded_pdf ? ' · PDF उपलब्ध' : ''}`}
                         </p>
                       </div>
                     </div>
@@ -772,10 +822,33 @@ export function Class12SubjectView({
                         <span>
                           {isLocked
                             ? t(lang, '₹49 में PDF खोलो / पढ़ो', 'Unlock & Read PDF (₹49)')
-                            : t(lang, 'PDF खोलो / पढ़ो', 'Open / Read PDF')}
+                            : matchedCh?.uploaded_pdf
+                              ? t(lang, 'Book PDF Kholo', 'Open Book PDF')
+                              : t(lang, 'PDF खोलो / पढ़ो', 'Open / Read PDF')}
                         </span>
                       </button>
                     </div>
+                    {isAdmin && (
+                      <AdminInlineChapterPdfControls
+                        isAdmin={isAdmin}
+                        classLevel="12"
+                        subjectId={subject.id}
+                        chapterId={item.chapter_id}
+                        chapterNumber={item.chapter_number || matchedCh?.chapter_number || 1}
+                        chapterTitle={lang === 'en' ? item.chapter_title_en || item.title_en : item.chapter_title_hi || item.title_hi}
+                        existingPdf={
+                          matchedCh?.uploaded_pdf
+                            ? {
+                                id: matchedCh.uploaded_pdf.id,
+                                title: matchedCh.uploaded_pdf.title_hi,
+                                filename: matchedCh.uploaded_pdf.filename,
+                                storage_url: matchedCh.uploaded_pdf.url,
+                              }
+                            : null
+                        }
+                        onChanged={() => void loadData()}
+                      />
+                    )}
                     {isLocked ? (
                       <p className="rounded-xl border border-amber-500/60 bg-amber-950/90 px-4 py-3 text-xs font-semibold leading-relaxed text-amber-50">
                         {t(lang, 'यह प्रीमियम है, ₹49 में खुलेगा।', 'This is Premium — unlocks for ₹49.')}
@@ -1061,6 +1134,15 @@ export function Class12SubjectView({
         onClose={() => setReaderChapterId(null)}
         onOpenPremium={onOpenPremium}
       />
+
+      {uploadedPdfModal && (
+        <PdfViewerModal
+          externalUrl={uploadedPdfModal.externalUrl}
+          title={uploadedPdfModal.title}
+          lang={lang}
+          onClose={() => setUploadedPdfModal(null)}
+        />
+      )}
     </div>
   );
 }

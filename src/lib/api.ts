@@ -81,6 +81,7 @@ export async function apiRequest<T = any>(
     url,
     {
       credentials: 'same-origin',
+      cache: 'no-store',
       ...options,
       headers,
     },

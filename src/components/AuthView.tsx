@@ -26,6 +26,10 @@ import type { Language, UserProfile } from '../types.ts';
 import { APP_BRAND, APP_BRAND_OWNER, APP_TAGLINE } from '../data/syllabus.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { apiRequest, setAuthToken, setManualAuthInProgress, t } from '../lib/api.ts';
+import {
+  clearSavedReferralCode,
+  getSavedReferralCode,
+} from '../lib/referral.ts';
 import { auth, googleProvider } from '../firebase.ts';
 import { formatFirebaseAuthError } from '../lib/firebaseAuthErrors.ts';
 import {
@@ -126,10 +130,16 @@ export function AuthView({
       const idToken = await cred.user.getIdToken();
       let res: { token: string; user: UserProfile };
       try {
+        const savedRefCode = getSavedReferralCode();
         res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/firebase-session', {
           method: 'POST',
-          body: JSON.stringify({ idToken, mode: 'student' }),
+          body: JSON.stringify({
+            idToken,
+            mode: 'student',
+            ...(savedRefCode ? { referral_code: savedRefCode } : {}),
+          }),
         });
+        if (savedRefCode) clearSavedReferralCode();
       } catch (sessionErr: any) {
         if (sessionErr?.status === 401 || sessionErr?.status === 403) {
           await signOut(auth).catch(() => {});
@@ -220,6 +230,7 @@ export function AuthView({
       const idToken = await fbUser.getIdToken(true);
       let res: { token: string; user: UserProfile };
       try {
+        const savedRefCode = getSavedReferralCode();
         res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/firebase-session', {
           method: 'POST',
           body: JSON.stringify({
@@ -227,8 +238,10 @@ export function AuthView({
             mode: 'student',
             name: mode === 'signup' ? cleanName : undefined,
             phone: mode === 'signup' && cleanPhone ? cleanPhone : undefined,
+            ...(savedRefCode ? { referral_code: savedRefCode } : {}),
           }),
         });
+        if (savedRefCode) clearSavedReferralCode();
       } catch (sessionErr: any) {
         if (sessionErr?.status === 401 || sessionErr?.status === 403) {
           await signOut(auth).catch(() => {});
@@ -390,6 +403,7 @@ export function AuthView({
       const idToken = await cred.user.getIdToken();
       let res: { token: string; user: UserProfile };
       try {
+        const savedRefCode = getSavedReferralCode();
         res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/firebase-session', {
           method: 'POST',
           body: JSON.stringify({
@@ -397,8 +411,10 @@ export function AuthView({
             mode: 'student',
             name: cleanName.length >= 2 ? cleanName : undefined,
             phone: cred.user.phoneNumber || otpSentTo,
+            ...(savedRefCode ? { referral_code: savedRefCode } : {}),
           }),
         });
+        if (savedRefCode) clearSavedReferralCode();
       } catch (sessionErr: any) {
         if (sessionErr?.status === 401 || sessionErr?.status === 403) {
           await signOut(auth).catch(() => {});

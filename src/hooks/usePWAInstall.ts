@@ -65,7 +65,7 @@ function notifySubscribers() {
 
 export function detectInAppBrowserFromUA(ua: string): InAppBrowserName {
   const uaLower = (ua || '').toLowerCase();
-  if (/instagram/.test(uaLower)) {
+  if (/instagram|ig_android|ig_ios|barcelona/.test(uaLower)) {
     return 'Instagram';
   }
   if (/whatsapp|\bw4b\b/.test(uaLower)) {
@@ -80,8 +80,11 @@ export function detectInAppBrowserFromUA(ua: string): InAppBrowserName {
   if (/snapchat/.test(uaLower)) {
     return 'Snapchat';
   }
-  // Generic Android / social WebView (e.g., "; wv)" or Version/x.x Chrome/...)
-  if (/;\s*wv\)/.test(uaLower) || (/android/.test(uaLower) && /version\/\d+\.\d+/.test(uaLower) && /chrome\//.test(uaLower))) {
+  // Generic Android / social WebView (e.g., "; wv)", WeChat, LINE, or Version/x.x Chrome/...)
+  if (
+    /;\s*wv\)|micromessenger|\bline\//.test(uaLower) ||
+    (/android/.test(uaLower) && /version\/\d+\.\d+/.test(uaLower) && /chrome\//.test(uaLower))
+  ) {
     return 'WebView';
   }
   return null;

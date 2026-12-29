@@ -45,6 +45,21 @@ export interface Class12ChapterItem {
   page_range?: string;
   book_name_hi?: string;
   book_name_en?: string;
+  uploaded_pdf?: Class12UploadedPdfInfo | null;
+}
+
+export interface Class12UploadedPdfInfo {
+  id: number;
+  category: string;
+  title_hi: string;
+  title_en: string;
+  filename: string | null;
+  original_name: string;
+  mime_type: string;
+  size_bytes: number;
+  is_premium: number;
+  locked: boolean;
+  url: string | null;
 }
 
 export interface Class12MaterialItem {

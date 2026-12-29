@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, ClipboardCheck, Clock, HelpCircle, Lock, RotateCcw, XCircle } from 'lucide-react';
 import type { Language } from '../types.ts';
 import type { Class12McqItem, Class12SubjectId, Class12SubjectMeta } from '../data/class12/types.ts';
@@ -78,6 +78,10 @@ export function Class12TestsPanel({
     }>
   >([]);
 
+  const [activeChapterId, setActiveChapterId] = useState<number | null>(presetChapterId);
+  const autoSubmittedRef = useRef(false);
+  const submitTestRef = useRef<() => Promise<void>>(async () => {});
+
   useEffect(() => {
     let active = true;
     void apiRequest<{ tests: typeof publishedTests }>('/api/class12/online-tests')
@@ -101,19 +105,31 @@ export function Class12TestsPanel({
   }, [presetChapterId]);
 
   useEffect(() => {
-    if (phase !== 'running' || secondsLeft <= 0) return;
+    if (phase !== 'running') return;
     const id = window.setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
-          void submitTest();
+          window.clearInterval(id);
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, secondsLeft]);
+  }, [phase]);
+
+  useEffect(() => {
+    if (
+      phase === 'running' &&
+      secondsLeft === 0 &&
+      questions.length > 0 &&
+      !busy &&
+      !autoSubmittedRef.current
+    ) {
+      autoSubmittedRef.current = true;
+      void submitTestRef.current();
+    }
+  }, [phase, secondsLeft, questions.length, busy]);
 
   const startTest = async (
     targetSubject: Class12SubjectId | 'all' = subjectId,
@@ -135,6 +151,8 @@ export function Class12TestsPanel({
           count,
         }),
       });
+      autoSubmittedRef.current = false;
+      setActiveChapterId(chapterId);
       setTestTitle(res.test_title);
       setQuestions(res.questions || []);
       setAnswers({});
@@ -142,6 +160,7 @@ export function Class12TestsPanel({
       setStartedAt(Date.now());
       setResult(null);
       setPhase('running');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
       if (err?.status === 403) {
         onOpenPremium();
@@ -155,6 +174,7 @@ export function Class12TestsPanel({
   const submitTest = async () => {
     if (busy || questions.length === 0) return;
     setBusy(true);
+    setErrorMsg('');
     try {
       const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
       const res = await apiRequest<TestResult>('/api/class12/tests/submit', {
@@ -162,7 +182,7 @@ export function Class12TestsPanel({
         body: JSON.stringify({
           test_title: testTitle,
           subject_id: subjectId,
-          chapter_id: presetChapterId,
+          chapter_id: activeChapterId,
           question_ids: questions.map((q) => q.id),
           answers,
           duration_seconds: elapsed,
@@ -170,6 +190,7 @@ export function Class12TestsPanel({
       });
       setResult(res);
       setPhase('result');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       onCompleted?.();
     } catch (err: any) {
       if (err?.status === 403) {
@@ -180,6 +201,8 @@ export function Class12TestsPanel({
       setBusy(false);
     }
   };
+
+  submitTestRef.current = submitTest;
 
   const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const ss = String(secondsLeft % 60).padStart(2, '0');
@@ -263,10 +286,10 @@ export function Class12TestsPanel({
     const obtainedMarks = result.obtained_marks ?? result.correct_count;
     const getOptionText = (r: ReviewItem, letter: string) => {
       const k = letter.toUpperCase();
-      if (k === 'A') return (lang === 'en' ? r.option_a_en : r.option_a_hi) || '';
-      if (k === 'B') return (lang === 'en' ? r.option_b_en : r.option_b_hi) || '';
-      if (k === 'C') return (lang === 'en' ? r.option_c_en : r.option_c_hi) || '';
-      if (k === 'D') return (lang === 'en' ? r.option_d_en : r.option_d_hi) || '';
+      if (k === 'A') return (lang === 'en' ? r.option_a_en || r.option_a_hi : r.option_a_hi || r.option_a_en) || '';
+      if (k === 'B') return (lang === 'en' ? r.option_b_en || r.option_b_hi : r.option_b_hi || r.option_b_en) || '';
+      if (k === 'C') return (lang === 'en' ? r.option_c_en || r.option_c_hi : r.option_c_hi || r.option_c_en) || '';
+      if (k === 'D') return (lang === 'en' ? r.option_d_en || r.option_d_hi : r.option_d_hi || r.option_d_en) || '';
       return '';
     };
 
@@ -329,7 +352,10 @@ export function Class12TestsPanel({
             const selectedText = r.selected ? getOptionText(r, r.selected) : '';
             const correctText = getOptionText(r, r.correct_option);
             const hasOptionTexts = optionKeys.some((k) => Boolean(getOptionText(r, k)));
-            const explanationText = lang === 'en' ? r.explanation_en : r.explanation_hi;
+            const explanationText =
+              lang === 'en'
+                ? r.explanation_en || r.explanation_hi
+                : r.explanation_hi || r.explanation_en;
             return (
               <div
                 key={r.id}
@@ -337,7 +363,7 @@ export function Class12TestsPanel({
               >
                 <div className="flex items-start justify-between gap-3">
                   <p className="min-w-0 font-sans text-sm font-bold leading-7 text-[#F4F1E8] break-words">
-                    {`Q${i + 1}. ${lang === 'en' ? r.question_en : r.question_hi}`}
+                    {`Q${i + 1}. ${lang === 'en' ? r.question_en || r.question_hi : r.question_hi || r.question_en}`}
                   </p>
                   {r.status === 'correct' ? (
                     <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-emerald-300">
@@ -414,14 +440,19 @@ export function Class12TestsPanel({
                   </span>
                 </div>
 
-                {explanationText && (
-                  <div className="rounded-xl border border-[#1E3766] bg-[#071124] p-3 text-xs leading-relaxed text-[#D9D6CA] break-words">
-                    <span className="font-bold text-[#E8BE59]">
-                      {`${t(lang, 'व्याख्या:', 'Explanation:')} `}
-                    </span>
-                    <span>{explanationText}</span>
-                  </div>
-                )}
+                <div className="rounded-xl border border-[#1E3766] bg-[#071124] p-3 text-xs leading-relaxed text-[#D9D6CA] break-words">
+                  <span className="font-bold text-[#E8BE59]">
+                    {`${t(lang, 'व्याख्या / समझ:', 'Explanation:')} `}
+                  </span>
+                  <span>
+                    {explanationText ||
+                      t(
+                        lang,
+                        `सही विकल्प ${r.correct_option} है।`,
+                        `The correct option is ${r.correct_option}.`
+                      )}
+                  </span>
+                </div>
               </div>
             );
           })}

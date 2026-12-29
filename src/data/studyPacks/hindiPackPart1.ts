@@ -8,17 +8,12 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       'लेखक: आचार्य रामचन्द्र शुक्ल (निबंध संग्रह: चिन्तामणि)।\n\n' +
       'पाठ का मुख्य सार:\n' +
       'आचार्य शुक्ल ने बताया है कि युवावस्था में मित्र का चुनाव अत्यंत सोच-समझकर करना चाहिए क्योंकि संगति का गहरा प्रभाव चरित्र और भविष्य पर पड़ता है। सच्चा मित्र पथ-प्रदर्शक, विश्वासपात्र, सहानुभूति रखने वाला और हमें कुमार्ग से बचाकर सन्मार्ग पर ले जाने वाला होता है। कुसंग (बुरी संगति) सबसे भयानक ज्वर के समान है जो नीति, सद्वृत्ति और बुद्धि का नाश कर देती है। मित्रता के लिए समान स्वभाव होना आवश्यक नहीं — जैसे राम (धीर-शांत) व लक्ष्मण (उग्र-उद्धत) तथा कर्ण व दुर्योधन की मित्रता प्रसिद्ध है।',
-    notes_en:
-      'Author: Acharya Ramchandra Shukla (Essay from Chintamani).\n' +
-      'Summary: Choosing friends wisely in youth shapes character and destiny. A trustworthy friend acts as a life-giving medicine and guide, whereas bad company (kusang) is a deadly fever destroying morality and intellect. Identical temperament is unnecessary for deep friendship (e.g., Ram and Lakshman).',
+    notes_en: '',
     definitions_hi:
       '• संदर्भ लेखन सूत्र: पाठ्य-पुस्तक हिन्दी (गद्य-खण्ड), पाठ "मित्रता", लेखक आचार्य रामचन्द्र शुक्ल।\n' +
       '• कुसंग का ज्वर: बुरी संगति का विनाशकारी प्रभाव जो विवेक व चरित्र नष्ट करता है।\n' +
       '• प्रमुख रचनाएँ: चिन्तामणि, हिन्दी साहित्य का इतिहास, रस-मीमांसा, त्रिवेणी।',
-    definitions_en:
-      '• Context citation: Textbook Hindi Prose, essay "Mitrata", Acharya Ramchandra Shukla.\n' +
-      '• Kusang ka Jwar: Metaphor for destructive bad company.\n' +
-      '• Major Works: Chintamani, Hindi Sahitya ka Itihas, Ras-Mimansa.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'आचार्य शुक्ल के अनुसार सच्चे मित्र में कौन-कौन से गुण होने चाहिए?',
@@ -100,7 +95,7 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'मित्रता से गद्यांश व्याख्या और आचार्य शुक्ल का जीवन-परिचय बोर्ड के सर्वाधिक महत्वपूर्ण प्रश्नों में हैं।',
-    summary_en: 'Extract analysis from Mitrata and Acharya Shukla’s biography are top UP Board Hindi topics.',
+    summary_en: '',
   },
 
   {
@@ -110,16 +105,12 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       'लेखक: जयशंकर प्रसाद (ऐतिहासिक कहानी)।\n\n' +
       'कहानी का सार:\n' +
       'रोहतास दुर्ग के मंत्री चूड़ामणि की विधवा पुत्री ममता अत्यंत स्वाभिमानी, धार्मिक और कर्त्तव्यपरायण नारी है। जब चूड़ामणि शेरशाह से उत्कोच (रिश्वत) के रूप में स्वर्ण-मुद्राएँ लाते हैं, तो ममता उसे "परमपिता की इच्छा के विरुद्ध" कहकर ठुकरा देती है। शेरशाह के आक्रमण के बाद वह काशी के उत्तर में बौद्ध विहार के खंडहरों में झोपड़ी बनाकर रहती है। चौसा के युद्ध में पराजित मुगल सम्राट हुमायूँ रात में शरण माँगता है। भारतीय अतिथि-धर्म का पालन करते हुए ममता उसे आश्रय देती है। बाद में अकबर ने उस स्थान पर अष्टकोण मंदिर बनवाया।',
-    notes_en:
-      'Author: Jaishankar Prasad (Historical Story).\n' +
-      'Summary: Mamta, widowed daughter of Rohtas minister Chudamani, rejects bribed gold from Sher Shah. Later living near Sarnath ruins, she upholds "Atithi Devo Bhava" by sheltering defeated Mughal emperor Humayun.',
+    notes_en: '',
     definitions_hi:
       '• उत्कोच: रिश्वत / घूस।\n' +
       '• अतिथि-धर्म: शरण में आए अतिथि की निष्पक्ष रक्षा।\n' +
       '• जयशंकर प्रसाद की कृतियाँ: कामायनी (महाकाव्य), चन्द्रगुप्त, स्कन्दगुप्त, ध्रुवस्वामिनी, कंकाल, तितली, आकाशदीप।',
-    definitions_en:
-      '• Utkoch: Bribe.\n' +
-      '• Major Works: Kamayani, Chandragupta, Skandagupta, Dhruvswamini, Akashdeep.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'ममता ने स्वर्ण के थाल को क्यों अस्वीकार कर दिया?',
@@ -201,7 +192,7 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'ममता का स्वाभिमान, हुमायूँ को आश्रय और जयशंकर प्रसाद का जीवन-परिचय बोर्ड के महत्वपूर्ण प्रश्न हैं।',
-    summary_en: 'Mamta’s integrity, sheltering Humayun, and Prasad’s biography are key exam areas.',
+    summary_en: '',
   },
 
   {
@@ -211,14 +202,11 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       'लेखक: पदुमलाल पुन्नालाल बख्शी (ललित निबंध)।\n\n' +
       'पाठ का सार:\n' +
       'लेखक को "दूर के ढोल सुहावने होते हैं" और "समाज सुधार" दो विषयों पर निबंध लिखना है। वे ए.जी. गार्डिनर का उल्लेख करते हैं कि निबंध के लिए स्वाभाविक मानसिक स्थिति आवश्यक है। व्यंग्यात्मक व सरस शैली में बताते हैं कि दूर से ढोल की कर्कशता मधुर लगती है। इसी प्रकार वृद्ध अतीत के गौरव का और तरुण भविष्य के स्वप्नों का आकर्षण महसूस करते हैं — इसी असंतोष से रूढ़ियाँ टूटती हैं और समाज में निरंतर सुधार होता है।',
-    notes_en:
-      'Author: Padumlal Punnalal Bakshi (Lalit Essay).\n' +
-      'Summary: Reflects on "distant drums sound sweet" and "social reform", explaining how elders idealise the past while youth dream of the future—both fueling continuous social progress.',
+    notes_en: '',
     definitions_hi:
       '• दूर के ढोल सुहावने: दूरी के कारण कर्कशता छिपकर मधुर प्रतीत होना।\n' +
       '• पदुमलाल पुन्नालाल बख्शी: "सरस्वती" पत्रिका के संपादक; रचनाएँ — पंचपात्र, प्रबंध पारिजात, झलमला।',
-    definitions_en:
-      '• Bakshi edited "Saraswati" and authored Panchpatra and Jhalmala.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'दूर के ढोल सुहावने क्यों लगते हैं?',
@@ -299,7 +287,7 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'ललित निबंध शैली, दूर के ढोल सुहावने का भाव और समाज सुधार में युवा-वृद्ध दृष्टिकोण मुख्य बिंदु हैं।',
-    summary_en: 'Humorous personal essay style explaining social change via youth-elder perspectives.',
+    summary_en: '',
   },
 
   {
@@ -309,15 +297,11 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       'लेखक: डॉ. राजेन्द्र प्रसाद (भारत के प्रथम राष्ट्रपति; विचारात्मक निबंध)।\n\n' +
       'पाठ का सार:\n' +
       'डॉ. राजेन्द्र प्रसाद ने भारत की भौगोलिक, भाषाई, धार्मिक और सांस्कृतिक विविधता के भीतर छिपी "अनेकता में एकता" को दर्शाया है। हिमालय से कन्याकुमारी तक भिन्न जलवायु, भाषा और रहन-सहन के बावजूद एक साझा नैतिक व आध्यात्मिक सूत्र पूरे भारत को जोड़ता है। भारतीय संस्कृति का प्राणतत्त्व "अहिंसा, त्याग और समन्वय" है। विज्ञान की अद्भुत शक्ति का उपयोग भी अहिंसा और मानव-कल्याण के लिए होना चाहिए।',
-    notes_en:
-      'Author: Dr. Rajendra Prasad (First President of India).\n' +
-      'Summary: Highlights India’s "Unity in Diversity" anchored in non-violence (ahimsa), moral consciousness, and synthesis, urging that modern scientific power serve humanity ethically.',
+    notes_en: '',
     definitions_hi:
       '• भारतीय संस्कृति का प्राण: अहिंसा, त्याग व नैतिक चेतना।\n' +
       '• प्रमुख रचनाएँ: भारतीय शिक्षा, गाँधी जी की देन, शिक्षा और संस्कृति, मेरी आत्मकथा, बापू के कदमों में।',
-    definitions_en:
-      '• Core ethos: Ahimsa, sacrifice, and unity in diversity.\n' +
-      '• Works: Meri Atmakatha, Shiksha aur Sanskriti, Bharatiya Shiksha.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'भारतीय संस्कृति का प्राणतत्त्व क्या है?',
@@ -399,7 +383,7 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'अनेकता में एकता, अहिंसा व विज्ञान का समन्वय तथा डॉ. राजेन्द्र प्रसाद का जीवन-परिचय बोर्ड के महत्वपूर्ण भाग हैं।',
-    summary_en: 'Unity in diversity, ethics in science, and Dr. Rajendra Prasad’s biography.',
+    summary_en: '',
   },
 
   {
@@ -409,16 +393,12 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       'लेखक: रामधारी सिंह "दिनकर" (मनोवैज्ञानिक निबंध; संग्रह: अर्धनारीश्वर)।\n\n' +
       'पाठ का सार:\n' +
       'ईर्ष्यालु व्यक्ति अपने सुखों का आनंद न लेकर दूसरों की उन्नति से जलता है। लेखक ने ईर्ष्या की बड़ी बेटी का नाम "निन्दा" बताया है। नीत्शे और ईश्वरचन्द्र विद्यासागर के उदाहरण देते हुए दिनकर जी बताते हैं कि निन्दकों की परवाह किए बिना अपने कार्य में लगे रहना चाहिए। ईर्ष्या से मुक्ति का सर्वश्रेष्ठ उपाय "मानसिक अनुशासन" और रचनात्मक कार्यों में संलग्न रहना है।',
-    notes_en:
-      'Author: Ramdhari Singh "Dinkar".\n' +
-      'Summary: Analyses jealousy—burning at others’ success while ignoring one’s own blessings. Its elder daughter is slander (ninda). Mental discipline and constructive engagement are the true cure.',
+    notes_en: '',
     definitions_hi:
       '• ईर्ष्या की बड़ी बेटी: निन्दा।\n' +
       '• उपाय: मानसिक अनुशासन।\n' +
       '• दिनकर की रचनाएँ: उर्वशी (ज्ञानपीठ), कुरुक्षेत्र, रश्मिरथी, संस्कृति के चार अध्याय, अर्धनारीश्वर।',
-    definitions_en:
-      '• Elder daughter of jealousy: Ninda (slander).\n' +
-      '• Works of Dinkar: Urvashi (Jnanpith), Rashmirathi, Kurukshetra.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'ईर्ष्या की बड़ी बेटी किसे कहा गया है और क्यों?',
@@ -500,7 +480,7 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'ईर्ष्या का मनोविज्ञान, निन्दा का प्रसंग और मानसिक अनुशासन का संदेश प्रमुख हैं।',
-    summary_en: 'Psychology of envy, slander, and mental discipline.',
+    summary_en: '',
   },
 
   {
@@ -510,16 +490,12 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       'लेखक: भगवतशरण उपाध्याय (कला व पुरातत्त्व निबंध)।\n\n' +
       'पाठ का सार:\n' +
       'महाराष्ट्र (औरंगाबाद) की पहाड़ियों को काटकर बनाई गई अजन्ता की गुफाएँ स्थापत्य, मूर्तिकला और चित्रकला का अनुपम संगम हैं। पहाड़ का सीना काटकर चैत्य व विहार बनाए गए और दीवारों-छतों पर भगवान बुद्ध के जीवन व जातक कथाओं (महाकपि जातक, षड्दन्त जातक, यशोधरा-राहुल को भिक्षा) का जीवंत चित्रण हुआ। सहस्रों वर्ष बाद भी इसके प्राकृतिक रंग चमक रहे हैं।',
-    notes_en:
-      'Author: Bhagwatsharan Upadhyay.\n' +
-      'Summary: Celebrates Maharashtra’s rock-cut Ajanta Caves uniting architecture, sculpture, and painting through vivid frescoes of Buddha and Jataka tales.',
+    notes_en: '',
     definitions_hi:
       '• जातक कथाएँ: भगवान बुद्ध के पूर्वजन्मों की कथाएँ।\n' +
       '• चैत्य व विहार: बौद्ध प्रार्थना गृह व भिक्षु निवास।\n' +
       '• उपाध्याय जी की कृतियाँ: ठूँठा आम, खून के छींटे, इतिहास साक्षी है।',
-    definitions_en:
-      '• Jataka Tales: Stories of Buddha’s previous births.\n' +
-      '• Works: Thootha Aam, Khoon ke Chhinte.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'अजन्ता की गुफाएँ कहाँ हैं और इनकी विशेषता क्या है?',
@@ -601,7 +577,7 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'अजन्ता की त्रिवेणी कला, जातक कथाएँ और उपाध्याय जी का परिचय प्रमुख हैं।',
-    summary_en: 'Ajanta’s heritage, Jataka art, and Upadhyay’s profile.',
+    summary_en: '',
   },
 
   {
@@ -611,15 +587,11 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       'लेखक: जयप्रकाश भारती (वैज्ञानिक निबंध)।\n\n' +
       'पाठ का सार:\n' +
       'कभी मनुष्य पानी की थाली में चंदा देखकर चकित होता था, आज विज्ञान के बल पर सीधे चन्द्रमा पर पहुँच गया है। स्पुतनिक-1 (1957) से आरंभ हुई अंतरिक्ष दौड़ में 20 जुलाई 1969 को अपोलो-11 द्वारा नील आर्मस्ट्रांग (साथी: एडविन एल्ड्रिन व माइकल कॉलिन्स) ने चन्द्रमा पर पहला कदम रखा। पाठ में चन्द्रमा की वायुमंडल-विहीन स्थिति, पृथ्वी का 1/6 गुरुत्वाकर्षण और वैज्ञानिक जिज्ञासा की विजय का रोचक वर्णन है।',
-    notes_en:
-      'Author: Jaiprakash Bharti (Science Essay).\n' +
-      'Summary: Traces humanity’s leap from childhood moon-gazing to Apollo 11 (July 1969, Neil Armstrong), explaining lunar gravity (1/6th Earth) and absence of atmosphere.',
+    notes_en: '',
     definitions_hi:
       '• अपोलो-11 (20 जुलाई 1969): प्रथम मानवयुक्त चन्द्र अभियान।\n' +
       '• जयप्रकाश भारती: बाल पत्रिका "नन्दन" के संपादक; रचनाएँ — हिमालय की पुकार, बर्फ की गुड़िया, विज्ञान की विभूतियाँ।',
-    definitions_en:
-      '• Apollo 11 (1969): First crewed moon landing.\n' +
-      '• Bharti edited "Nandan" and wrote Himalaya ki Pukar, Barf ki Gudiya.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'चन्द्रमा पर पहला कदम किसने और कब रखा?',
@@ -701,7 +673,7 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'चन्द्र अभियान, वैज्ञानिक चेतना और जयप्रकाश भारती का परिचय सरलता से पूरे अंक दिलाते हैं।',
-    summary_en: 'Lunar mission facts and Jaiprakash Bharti’s biography.',
+    summary_en: '',
   },
 
   {
@@ -714,16 +686,12 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       '2. "किलकत कान्ह घुटुरुवनि आवत": बालकृष्ण की मनमोहक बाल-लीला (वात्सल्य रस)।\n' +
       '3. "ऊधौ मोहि ब्रज बिसरत नाहीं" व "ऊधौ मन न भए दस बीस": मथुरा में कृष्ण को ब्रज की स्मृति; गोपियों द्वारा उद्धव के निर्गुण योग का खंडन और सगुण प्रेम की विजय।\n' +
       '4. "निरगुन कौन देश को बासी": गोपियाँ निर्गुण ब्रह्म का परिचय पूछकर ज्ञानी उद्धव को मौन कर देती हैं।',
-    notes_en:
-      'Poet: Surdas (Bhaktikal — Krishna Bhakti; Sursagar; Brajbhasha).\n' +
-      'Summary: Praise of Krishna’s lotus feet, Vatsalya depiction of child Krishna, and Bhramargeet verses asserting Saguna devotion over Uddhava’s Nirguna yoga.',
+    notes_en: '',
     definitions_hi:
       '• वात्सल्य सम्राट: महाकवि सूरदास; गुरु: वल्लभाचार्य (अष्टछाप के प्रमुख कवि)।\n' +
       '• काव्य-सौन्दर्य: ब्रजभाषा, गेय पद, रूपक ("चरण-कमल"), अनुप्रास अलंकार।\n' +
       '• तीन ग्रंथ: सूरसागर, सूरसारावली, साहित्य लहरी।',
-    definitions_en:
-      '• Guru: Vallabhacharya; Emperor of Vatsalya Ras.\n' +
-      '• Three works: Sursagar, Sursaravali, Sahitya Lahari.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: '"चरण-कमल बन्दौं हरि राई" में अलंकार व अर्थ लिखिए।',
@@ -805,7 +773,7 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'सूरदास का जीवन-परिचय, चरण-कमल पद और भ्रमरगीत प्रसंग बोर्ड के सबसे महत्वपूर्ण प्रश्न हैं।',
-    summary_en: 'Surdas’s biography, Charan-Kamal, and Bhramargeet are top board staples.',
+    summary_en: '',
   },
 
   {
@@ -817,16 +785,12 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       'सीता स्वयंवर में श्रीराम द्वारा शिव-धनुष तोड़ने का ओजस्वी वर्णन ("उदित उदयगिरि मंच पर, रघुबर बाल पतंग")।\n\n' +
       '2. वन पथ पर (कवितावली — अयोध्याकाण्ड; ब्रजभाषा; सवैया):\n' +
       'वन जाते समय सुकुमार सीता की थकान देख श्रीराम व्याकुल होते हैं ("पुर तें निकसी रघुबीर बधू...")। ग्रामवधुओं के पूछने पर सीता लज्जापूर्वक संकेत से राम को अपना पति बताती हैं।',
-    notes_en:
-      'Poet: Goswami Tulsidas (Ram Bhakti).\n' +
-      '1. Dhanush Bhang (Ramcharitmanas, Awadhi): Breaking of Shiva’s bow.\n' +
-      '2. Van Path Par (Kavitavali, Brajbhasha Savaiya): Sita’s tender fatigue on the forest path and village women’s admiration.',
+    notes_en: '',
     definitions_hi:
       '• धनुष भंग: अवधी, दोहा-चौपाई (रामचरितमानस)।\n' +
       '• वन पथ पर: ब्रजभाषा, सवैया (कवितावली)।\n' +
       '• प्रमुख ग्रंथ: रामचरितमानस, विनयपत्रिका, कवितावली, गीतावली, दोहावली।',
-    definitions_en:
-      '• Master of both Awadhi (Ramcharitmanas) and Brajbhasha (Kavitavali, Vinaypatrika).',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: '"उदित उदयगिरि मंच पर, रघुबर बाल पतंग" में कौन-सा अलंकार है?',
@@ -908,7 +872,7 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'तुलसीदास का जीवन-परिचय, धनुष भंग और वन पथ पर सवैये बोर्ड के सर्वाधिक पूछे जाने वाले अंश हैं।',
-    summary_en: 'Tulsidas’s biography, Dhanush Bhang, and Van Path Par Savaiyas.',
+    summary_en: '',
   },
 
   {
@@ -921,14 +885,11 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       '2. "धूरि भरे अति शोभित स्याम जू...": बालकृष्ण के हाथ से मक्खन-रोटी छीन ले जाने वाले कौए के भाग्य की सराहना।\n' +
       '3. "या लकुटी अरु कामरिया पर...": कृष्ण की लाठी व कम्बल पर तीनों लोकों का राज्य न्योछावर।\n' +
       '4. "गोरज बिराजै भाल..." (कवित्त): गोधूलि बेला में वन से लौटते कृष्ण का सौन्दर्य।',
-    notes_en:
-      'Poet: Raskhan (Syed Ibrahim; Brajbhasha Savaiya & Kavitt).\n' +
-      'Summary: Deep longing to be reborn in Braj near Krishna in any form, and prizing Krishna’s staff and blanket above the three worlds.',
+    notes_en: '',
     definitions_hi:
       '• मूल नाम: सैयद इब्राहिम; गुरु: गोस्वामी विट्ठलनाथ।\n' +
       '• प्रमुख रचनाएँ: सुजान रसखान, प्रेमवाटिका; छन्द: सवैया, कवित्त।',
-    definitions_en:
-      '• Real name: Syed Ibrahim; Guru: Vitthalnath; Works: Sujan Raskhan, Premvatika.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'रसखान अगले जन्म में मनुष्य, पशु, पत्थर और पक्षी रूप में कहाँ बसना चाहते हैं?',
@@ -1010,6 +971,6 @@ export const HINDI_STUDY_PACK_PART1: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'रसखान का ब्रज-प्रेम, मानुष हौं सवैया और जीवन-परिचय बोर्ड के महत्वपूर्ण भाग हैं।',
-    summary_en: 'Raskhan’s Braj devotion, Savaiya verses, and biography.',
+    summary_en: '',
   },
 ];

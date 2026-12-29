@@ -6,6 +6,16 @@ import type Database from 'better-sqlite3';
 import multer from 'multer';
 import type { Class12SubjectId } from './src/data/class12/types.ts';
 import { resolveUploadedClass12File } from './serverChunkedUpload.ts';
+import {
+  deletePdfFromSupabaseTableAndBucket,
+  extractPdfsBucketPath,
+  insertPdfIntoSupabaseTable,
+  invalidateChapterPdfSyncCache,
+  streamSupabasePdfInline,
+  syncChapterPdfsFromSupabase,
+  uploadChapterFileToSupabasePdfsBucket,
+  verifyPdfExistsInSupabaseTable,
+} from './serverChapterPdfSync.ts';
 
 type Middleware = (req: Request, res: Response, next: NextFunction) => void;
 
@@ -75,6 +85,22 @@ function saveUploadedFile(file: Express.Multer.File, forcedKind?: 'pdf' | 'image
   }
   if (kind === 'image' && file.size > 250 * 1024 * 1024) {
     throw new Error('Photo 250 MB se chhoti honi chahiye.');
+  }
+  const buf = file.buffer;
+  if (kind === 'pdf') {
+    if (!buf || buf.length < 5 || buf.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      throw new Error('Invalid PDF file header.');
+    }
+  } else if (kind === 'image') {
+    const isJpeg = buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    const isPng = buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    const isWebp =
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP';
+    if (!isJpeg && !isPng && !isWebp) {
+      throw new Error('Invalid photo file header. Only JPG, PNG, or WebP allowed.');
+    }
   }
   const ext = kind === 'pdf' ? '.pdf' : path.extname(file.originalname).toLowerCase().replace(/[^.a-z0-9]/g, '') || '.jpg';
   const safeExt = ['.pdf', '.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : kind === 'pdf' ? '.pdf' : '.jpg';
@@ -195,6 +221,9 @@ export function initClass12AdminTables(db: Database.Database): void {
     "ALTER TABLE c12_pyqs ADD COLUMN pdf_filename TEXT DEFAULT ''",
     "ALTER TABLE c12_pyqs ADD COLUMN pdf_original_name TEXT DEFAULT ''",
     "ALTER TABLE c12_pyqs ADD COLUMN pdf_url TEXT DEFAULT ''",
+    "ALTER TABLE c12_pdfs ADD COLUMN storage_path TEXT DEFAULT ''",
+    "ALTER TABLE c12_pdfs ADD COLUMN storage_provider TEXT DEFAULT 'server'",
+    "ALTER TABLE c12_pdfs ADD COLUMN file_hash TEXT DEFAULT ''",
   ]) {
     try {
       db.exec(colDef);
@@ -830,11 +859,57 @@ export function registerClass12AdminRoutes(
     }
   }
 
-  app.post('/api/admin/class12/pdfs', requireAdmin, c12Upload.single('pdf'), (req, res) => {
+  // Serve Class 12 Chapter Book PDF / Photo stored in private Supabase 'pdfs' bucket
+  app.get('/api/class12/supabase-pdfs/:id/view', async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid PDF ID.' });
+      return;
+    }
+    await syncChapterPdfsFromSupabase(db);
+    const rec = db
+      .prepare('SELECT id, storage_path, storage_url, storage_provider, mime_type, original_name, is_premium FROM c12_pdfs WHERE id = ? LIMIT 1')
+      .get(id) as
+      | {
+          id: number;
+          storage_path: string | null;
+          storage_url: string | null;
+          storage_provider: string | null;
+          mime_type: string | null;
+          original_name: string | null;
+          is_premium: number;
+        }
+      | undefined;
+    if (!rec || rec.storage_provider !== 'supabase' || (!rec.storage_path && !rec.storage_url)) {
+      res.status(404).json({ error: 'File not found.' });
+      return;
+    }
+    const hasPrem = hasClass12PremiumFn(db, (req as any).authCtx);
+    if (rec.is_premium === 1 && !hasPrem) {
+      res.status(403).json({ error: 'Yeh premium content hai. Class 12 ₹49 plan ke baad khulega.' });
+      return;
+    }
+    const stillInTable = await verifyPdfExistsInSupabaseTable({
+      fileUrl: rec.storage_url,
+      storagePath: rec.storage_path,
+    });
+    if (!stillInTable) {
+      res.status(404).json({ error: 'Yeh PDF ab Supabase pdfs table me nahi hai.' });
+      return;
+    }
+    await streamSupabasePdfInline(
+      res,
+      rec.storage_path || rec.storage_url || '',
+      rec.mime_type || 'application/pdf',
+      rec.original_name || 'chapter-book.pdf'
+    );
+  });
+
+  app.post('/api/admin/class12/pdfs', requireAdmin, c12Upload.single('pdf'), async (req, res) => {
     try {
       const file = req.file;
       const incomingPdfUrl = sanitizeText(req.body?.pdf_url || req.body?.storage_url, 1500);
-      if (!file && !incomingPdfUrl) {
+      if (!file && !incomingPdfUrl && !req.body?.uploaded_filename) {
         res.status(400).json({ error: 'Kripya PDF file chunein.' });
         return;
       }
@@ -859,18 +934,87 @@ export function registerClass12AdminRoutes(
         return;
       }
 
+      const safeChapterId = chapterIdRaw && Number.isInteger(chapterIdRaw) && chapterIdRaw > 0 ? chapterIdRaw : null;
+      let chapterNumber = 0;
+      let chapterTitle = '';
+      if (safeChapterId) {
+        const chRow = db
+          .prepare('SELECT chapter_number, title_hi, title_en FROM c12_chapters WHERE id = ? LIMIT 1')
+          .get(safeChapterId) as { chapter_number: number; title_hi: string; title_en: string } | undefined;
+        if (chRow) {
+          chapterNumber = Number(chRow.chapter_number || 0);
+          chapterTitle = String(chRow.title_hi || chRow.title_en || '');
+        }
+      }
+
       let filename = '';
       let originalName = origName;
       let mimeType = 'application/pdf';
       let sizeBytes = Math.max(0, Math.round(Number(req.body?.size_bytes || 0)));
       let storageUrl = '';
+      let storagePath = sanitizeText(req.body?.storage_path, 400);
+      let storageProvider: 'server' | 'supabase' = 'server';
+      let fileHash = sanitizeText(req.body?.file_hash, 128).toLowerCase();
       let responseUrl = '';
 
       const uploadedPre = req.body?.uploaded_filename
         ? resolveUploadedClass12File(req.body.uploaded_filename)
         : null;
 
-      if (uploadedPre) {
+      if (category === 'book' && (file || uploadedPre)) {
+        let buf: Buffer;
+        let ext = '.pdf';
+        if (file) {
+          buf = file.buffer;
+          const isPdfMagic = buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-';
+          if (isPdfMagic) {
+            ext = '.pdf';
+            mimeType = 'application/pdf';
+          } else if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+            ext = '.jpg';
+            mimeType = 'image/jpeg';
+          } else if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+            ext = '.png';
+            mimeType = 'image/png';
+          } else if (
+            buf.length >= 12 &&
+            buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+            buf.subarray(8, 12).toString('ascii') === 'WEBP'
+          ) {
+            ext = '.webp';
+            mimeType = 'image/webp';
+          } else {
+            res.status(400).json({ error: 'Invalid file format. Sirf asli PDF ya JPG/PNG/WebP Photo upload karein.' });
+            return;
+          }
+          originalName = sanitizeText(file.originalname || `chapter-${chapterNumber}${ext}`, 200);
+        } else {
+          const diskPath = path.resolve(C12_UPLOAD_DIR, uploadedPre!.filename);
+          buf = fs.readFileSync(diskPath);
+          ext = path.extname(uploadedPre!.filename).toLowerCase() || '.pdf';
+          mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'application/pdf';
+          originalName = sanitizeText(origName || uploadedPre!.filename, 200);
+          try {
+            if (fs.existsSync(diskPath)) fs.unlinkSync(diskPath);
+          } catch {
+            // non-fatal
+          }
+        }
+        sizeBytes = buf.length;
+        fileHash = crypto.createHash('sha256').update(buf).digest('hex');
+
+        const uploaded = await uploadChapterFileToSupabasePdfsBucket({
+          classLevel: '12',
+          subject: subjectId,
+          chapterNumber,
+          buffer: buf,
+          ext,
+          mimeType,
+        });
+        storagePath = uploaded.storagePath;
+        storageUrl = uploaded.publicUrl;
+        storageProvider = 'supabase';
+      } else if (uploadedPre) {
         filename = uploadedPre.filename;
         sizeBytes = uploadedPre.sizeBytes;
         responseUrl = `/api/class12/files/${encodeURIComponent(uploadedPre.filename)}`;
@@ -890,9 +1034,12 @@ export function registerClass12AdminRoutes(
         } else {
           storageUrl = incomingPdfUrl;
           responseUrl = incomingPdfUrl;
+          if (storagePath && incomingPdfUrl.includes('supabase.')) {
+            storageProvider = 'supabase';
+          }
         }
       } else if (file) {
-        const saved = saveUploadedFile(file, 'pdf');
+        const saved = saveUploadedFile(file);
         filename = saved.filename;
         originalName = saved.originalName;
         mimeType = saved.mimeType;
@@ -900,14 +1047,47 @@ export function registerClass12AdminRoutes(
         responseUrl = saved.url;
       }
 
+      const uploadedNewBucketPath = storageProvider === 'supabase' && storagePath && (file || uploadedPre) ? storagePath : null;
+      const incomingYearRaw = req.body?.year ?? req.body?.exam_year;
+      const examYear =
+        incomingYearRaw !== undefined &&
+        incomingYearRaw !== null &&
+        String(incomingYearRaw).trim() !== '' &&
+        Number.isFinite(Number(incomingYearRaw)) &&
+        Number(incomingYearRaw) >= 2016 &&
+        Number(incomingYearRaw) <= 2030
+          ? Math.round(Number(incomingYearRaw))
+          : null;
+      const chapterLabel =
+        chapterNumber > 0 && chapterTitle
+          ? `${chapterNumber} - ${chapterTitle}`
+          : chapterTitle || String(chapterNumber || '');
+
+      if (storageProvider === 'supabase' && storageUrl) {
+        await insertPdfIntoSupabaseTable(
+          {
+            class_level: '12',
+            subject: subjectId,
+            chapter: chapterLabel,
+            year: examYear,
+            file_name: originalName,
+            file_url: storageUrl,
+            storage_provider: 'supabase',
+          },
+          uploadedNewBucketPath
+        );
+      }
+
+      // Never auto-delete any previous or other chapter's PDF on upload.
+      // Deletion ONLY happens when Admin explicitly clicks DELETE -> Haan on that exact chapter.
       const info = db
         .prepare(
-          `INSERT INTO c12_pdfs (subject_id, chapter_id, category, title_hi, title_en, filename, original_name, mime_type, size_bytes, is_premium, storage_url)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO c12_pdfs (subject_id, chapter_id, category, title_hi, title_en, filename, original_name, mime_type, size_bytes, is_premium, storage_url, storage_path, storage_provider, file_hash)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           subjectId,
-          chapterIdRaw && Number.isInteger(chapterIdRaw) && chapterIdRaw > 0 ? chapterIdRaw : null,
+          safeChapterId,
           category,
           titleHi,
           titleEn,
@@ -916,24 +1096,68 @@ export function registerClass12AdminRoutes(
           mimeType,
           sizeBytes,
           isPremium,
-          storageUrl
+          storageUrl,
+          storagePath || extractPdfsBucketPath(storageUrl) || '',
+          storageProvider,
+          fileHash
         );
-      logClass12Activity(db, null, 'Admin', 'pdf_upload', `Uploaded Class 12 PDF: ${titleHi}`);
-      res.json({ ok: true, id: Number(info.lastInsertRowid), url: responseUrl });
+
+      const newId = Number(info.lastInsertRowid);
+      if (storageProvider === 'supabase' && (storagePath || storageUrl)) {
+        responseUrl = `/api/class12/supabase-pdfs/${newId}/view`;
+      }
+      invalidateChapterPdfSyncCache();
+      logClass12Activity(db, null, 'Admin', 'pdf_upload', `Uploaded Class 12 PDF/Photo: ${titleHi}`);
+      res.json({
+        ok: true,
+        id: newId,
+        url: responseUrl,
+        file_url: storageUrl,
+        storage_provider: storageProvider,
+        mime_type: mimeType,
+        original_name: originalName,
+        title_hi: titleHi,
+        savedToSupabaseBucket: storageProvider === 'supabase',
+      });
     } catch (err: any) {
-      res.status(400).json({ error: err?.message || 'PDF upload fail hua.' });
+      res.status(400).json({ error: err?.message || 'PDF / Photo upload fail hua.' });
     }
   });
 
-  app.delete('/api/admin/class12/pdfs/:id', requireAdmin, (req, res) => {
+  app.delete('/api/admin/class12/pdfs/:id', requireAdmin, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       res.status(400).json({ error: 'Invalid PDF ID.' });
       return;
     }
-    const row = db.prepare('SELECT filename FROM c12_pdfs WHERE id = ?').get(id) as { filename: string } | undefined;
-    if (row) removeUploadedFile(row.filename);
+    const row = db
+      .prepare('SELECT filename, storage_path, storage_url, storage_provider FROM c12_pdfs WHERE id = ?')
+      .get(id) as
+      | { filename: string; storage_path?: string; storage_url?: string; storage_provider?: string }
+      | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'PDF not found.' });
+      return;
+    }
+
+    if (row.storage_provider === 'supabase' && (row.storage_path || row.storage_url)) {
+      const sbDel = await deletePdfFromSupabaseTableAndBucket({
+        fileUrl: row.storage_url,
+        storagePath: row.storage_path,
+      });
+      if (!sbDel.ok) {
+        res.status(502).json({ error: `Supabase delete fail hua: ${sbDel.error || 'Unknown error'}` });
+        return;
+      }
+    }
+
     db.prepare('DELETE FROM c12_pdfs WHERE id = ?').run(id);
+
+    if (row.filename) {
+      const stillUsed = db.prepare('SELECT 1 FROM c12_pdfs WHERE filename = ? LIMIT 1').get(row.filename);
+      if (!stillUsed) removeUploadedFile(row.filename);
+    }
+    invalidateChapterPdfSyncCache();
     logClass12Activity(db, null, 'Admin', 'pdf_delete', `Deleted Class 12 PDF ID ${id}`);
     res.json({ ok: true });
   });

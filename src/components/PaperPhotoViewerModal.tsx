@@ -8,7 +8,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { Language } from '../types.ts';
-import { t } from '../lib/api.ts';
+import { getAuthToken, t } from '../lib/api.ts';
 
 interface Props {
   lang: Language;
@@ -40,6 +40,34 @@ export function PaperPhotoViewerModal({
 
   const total = photos.length;
   const currentUrl = photos[index] || '';
+  const [resolvedSrc, setResolvedSrc] = useState<string>(currentUrl);
+
+  useEffect(() => {
+    const isProtected = currentUrl.includes('/assets/pyq-uploads/upmsp-');
+    if (!isProtected) {
+      setResolvedSrc(currentUrl);
+      return;
+    }
+    let cancelled = false;
+    let blobUrl: string | null = null;
+    const headers = new Headers();
+    const token = getAuthToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    fetch(currentUrl, { credentials: 'same-origin', headers })
+      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((blob) => {
+        blobUrl = URL.createObjectURL(blob);
+        if (!cancelled) setResolvedSrc(blobUrl);
+        else URL.revokeObjectURL(blobUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setResolvedSrc(currentUrl);
+      });
+    return () => {
+      cancelled = true;
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+    };
+  }, [currentUrl]);
 
   const goPrev = useCallback(() => {
     setIndex((prev) => {
@@ -213,7 +241,7 @@ export function PaperPhotoViewerModal({
             }`}
           >
             <img
-              src={currentUrl}
+              src={resolvedSrc}
               alt={`${title} - Page ${index + 1}/${total}`}
               draggable={false}
               className="select-none rounded-md shadow-2xl transition-all duration-150 object-contain"

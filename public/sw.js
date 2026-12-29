@@ -1,11 +1,13 @@
 // UP Board Class 10 Topper — Standalone PWA Service Worker (Network-First Freshness)
-const CACHE_NAME = 'topper-pwa-v4';
+const CACHE_NAME = 'topper-pwa-v10';
 const FONT_CACHE_NAME = 'topper-fonts-v1';
 
 const PRECACHE_URLS = [
   '/',
   '/offline.html',
   '/manifest.json',
+  '/manifest.webmanifest',
+  '/icons/favicon-32x32.png',
   '/icons/icon-192x192.png',
   '/icons/icon-512x512.png',
   '/icons/icon-maskable-192x192.png',
@@ -128,20 +130,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // App navigation requests: network-first (no-store) with cached shell / offline fallback
+  // App navigation requests: network-first (no-store), cache every visited page so it reopens offline
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req, { cache: 'no-store' })
         .then((response) => {
           if (response && response.ok) {
-            const copy = response.clone();
+            const pageCopy = response.clone();
+            const rootCopy = response.clone();
             caches.open(CACHE_NAME).then((cache) => {
-              cache.put('/', copy).catch(() => {});
+              cache.put(req, pageCopy).catch(() => {});
+              cache.put('/', rootCopy).catch(() => {});
             });
           }
           return response;
         })
         .catch(async () => {
+          const cachedExact = await caches.match(req);
+          if (cachedExact) return cachedExact;
+          const cachedPath = await caches.match(url.pathname, { ignoreSearch: true });
+          if (cachedPath) return cachedPath;
           const cachedHome = await caches.match('/', { ignoreSearch: true });
           if (cachedHome) return cachedHome;
           const offline = await caches.match('/offline.html', { ignoreSearch: true });
@@ -174,7 +182,7 @@ self.addEventListener('fetch', (event) => {
           }
           return fresh;
         } catch {
-          const cached = await cache.match(req);
+          const cached = (await cache.match(req)) || (await cache.match(req, { ignoreSearch: true }));
           return cached || Response.error();
         }
       })
@@ -192,7 +200,7 @@ self.addEventListener('fetch', (event) => {
         }
         return fresh;
       } catch {
-        const cached = await cache.match(req);
+        const cached = (await cache.match(req)) || (await cache.match(req, { ignoreSearch: true }));
         return cached || Response.error();
       }
     })

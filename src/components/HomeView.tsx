@@ -272,34 +272,43 @@ export function HomeView({
   const mcqCountFor = (subjectId: SubjectId) =>
     stats?.mcqsBySubject.find((s) => s.subject_id === subjectId)?.count ?? 0;
 
-  const { isInstalled, isStandalone, isInAppBrowser, promptInstall, openInstalledApp } =
-    usePWAInstall();
+  const {
+    isInstallable,
+    isInstalled,
+    isStandalone,
+    isIOS,
+    isInAppBrowser,
+    promptInstall,
+    openInstalledApp,
+  } = usePWAInstall();
 
   const handleDownloadButtonClick = async () => {
     await promptInstall();
   };
 
+  const canShowInstallBtn = !isInAppBrowser && !isInstalled && (isInstallable || isIOS);
+
   return (
     <div className="space-y-12 pb-12">
-      {/* Top Green App Download Button (Visible to All Students — Free & Premium) */}
-      <div>
-        {isInstalled && !isInAppBrowser ? (
+      {/* Top Green App Install Button (Shown ONLY when install is available; never false Already Installed in Instagram) */}
+      {isInstalled && !isInAppBrowser && !isStandalone ? (
+        <div>
           <div className="flex min-h-[52px] w-full flex-wrap items-center justify-center gap-3 rounded-2xl border border-emerald-500/50 bg-emerald-950/40 px-5 py-3 text-center text-sm font-extrabold text-emerald-300 sm:text-base">
             <span className="inline-flex items-center gap-2">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
               <span>App Install Hai</span>
             </span>
-            {!isStandalone && (
-              <button
-                type="button"
-                onClick={openInstalledApp}
-                className="inline-flex cursor-pointer items-center justify-center rounded-xl bg-emerald-600 px-4 py-1.5 text-sm font-extrabold text-white shadow transition-colors hover:bg-emerald-500"
-              >
-                App Kholo
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={openInstalledApp}
+              className="inline-flex cursor-pointer items-center justify-center rounded-xl bg-emerald-600 px-4 py-1.5 text-sm font-extrabold text-white shadow transition-colors hover:bg-emerald-500"
+            >
+              App Kholo
+            </button>
           </div>
-        ) : (
+        </div>
+      ) : canShowInstallBtn ? (
+        <div>
           <button
             type="button"
             onClick={() => void handleDownloadButtonClick()}
@@ -308,8 +317,8 @@ export function HomeView({
             <Download className="h-5 w-5 shrink-0" />
             <span>App Install Karo</span>
           </button>
-        )}
-      </div>
+        </div>
+      ) : null}
 
       {/* Live Official Announcements Strip (Only shown when Admin publishes real announcements) */}
       {announcements.length > 0 && (

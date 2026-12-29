@@ -9,9 +9,11 @@ import {
   ClipboardCheck,
   Home,
   LayoutDashboard,
+  Lock,
   Mail,
   Menu,
   Search,
+  X,
 } from 'lucide-react';
 import type {
   AdminPdfUploadPreset,
@@ -79,6 +81,11 @@ import {
   saveClassLevel,
   type ClassLevel,
 } from './lib/classLevel.ts';
+import {
+  captureReferralCodeFromUrl,
+  clearSavedReferralCode,
+  getSavedReferralCode,
+} from './lib/referral.ts';
 
 type AppPage =
   | 'home'
@@ -209,7 +216,18 @@ export default function App() {
   const [premiumModalOpen, setPremiumModalOpen] = useState(false);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [class12LockedModalOpen, setClass12LockedModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const isAdminUser = user?.role === 'admin';
+
+  useEffect(() => {
+    if (authChecked && !isAdminUser && page !== 'admin' && (selectedClass !== '10' || classPickerOpen)) {
+      saveClassLevel('10');
+      setC12InitialPage('home');
+      setSelectedClass('10');
+      setClassPickerOpen(false);
+    }
+  }, [authChecked, isAdminUser, selectedClass, classPickerOpen, page]);
   const [secretAdminOpen, setSecretAdminOpen] = useState(false);
   const secretTapTimestampsRef = useRef<number[]>([]);
   const overviewReqIdRef = useRef(0);
@@ -364,6 +382,11 @@ export default function App() {
     loadOverview();
   }, [loadOverview]);
 
+  // Capture referral code from ?ref= query param on first visit so it persists through login/signup
+  useEffect(() => {
+    captureReferralCodeFromUrl();
+  }, []);
+
   // Restore permanent Firebase Auth session across reloads if local session token is absent
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
@@ -377,16 +400,22 @@ export default function App() {
       }
       try {
         const idToken = await fbUser.getIdToken();
+        const savedRefCode = getSavedReferralCode();
         const res = await apiRequest<{ token: string | null; user: UserProfile | null; requiresAdminLogin?: boolean }>(
           '/api/auth/firebase-session',
           {
             method: 'POST',
-            body: JSON.stringify({ idToken, mode: 'auto' }),
+            body: JSON.stringify({
+              idToken,
+              mode: 'auto',
+              ...(savedRefCode ? { referral_code: savedRefCode } : {}),
+            }),
           }
         );
         if (!res.token || !res.user || res.user.role === 'admin' || res.requiresAdminLogin) {
           return;
         }
+        if (savedRefCode) clearSavedReferralCode();
         setAuthToken(res.token);
         setUser(res.user);
         void ensureStudentDocInFirestore(fbUser).catch(() => {});
@@ -682,6 +711,9 @@ export default function App() {
   }
 
   const handleSelectClassLevel = (level: ClassLevel) => {
+    if (level === '12' && !isAdminUser) {
+      return;
+    }
     saveClassLevel(level);
     setC12InitialPage('home');
     setSelectedClass(level);
@@ -690,6 +722,9 @@ export default function App() {
   };
 
   const handleInstantSwitchClass = (level: ClassLevel) => {
+    if (level === '12' && !isAdminUser) {
+      return;
+    }
     saveClassLevel(level);
     setC12InitialPage('home');
     setSelectedClass(level);
@@ -716,12 +751,13 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Class Picker right after Splash (or whenever student taps "Class Badlo" in Setting or Dashboard)
-  if (!showSplash && (classPickerOpen || (selectedClass === null && page !== 'admin'))) {
+  // Class Picker is Admin-only; students stay directly on Class 10
+  if (!showSplash && isAdminUser && (classPickerOpen || (selectedClass === null && page !== 'admin'))) {
     return (
       <ClassPickerScreen
         currentClass={selectedClass}
         onSelect={handleSelectClassLevel}
+        isAdmin={isAdminUser}
       />
     );
   }
@@ -746,8 +782,14 @@ export default function App() {
           lang={lang}
           onLangChange={setLang}
           onSuccess={(loggedInUser, chosenClass) => {
-            if (chosenClass === '10' || chosenClass === '12') {
-              setSelectedClass(chosenClass);
+            if (loggedInUser.role === 'admin') {
+              if (chosenClass === '10' || chosenClass === '12') {
+                saveClassLevel(chosenClass);
+                setSelectedClass(chosenClass);
+              }
+            } else {
+              saveClassLevel('10');
+              setSelectedClass('10');
             }
             setUser(loggedInUser);
             void loadOverview();
@@ -761,8 +803,8 @@ export default function App() {
     );
   }
 
-  // Class 12th full workspace (exact same Theme, Dark Mode, Bottom Bar, Admin Mode, Gmail, WhatsApp, ₹49 Modal)
-  if (selectedClass === '12') {
+  // Class 12th full workspace (Admin only while Class 12 is Coming Soon)
+  if (selectedClass === '12' && isAdminUser) {
     return (
       <>
         <SplashScreen lang={lang} visible={showSplash} onFinish={handleSplashFinish} />
@@ -1070,10 +1112,14 @@ export default function App() {
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
         classLevel="10"
-        onChangeClass={() => {
-          setPremiumModalOpen(false);
-          setClassPickerOpen(true);
-        }}
+        onChangeClass={
+          isAdminUser
+            ? () => {
+                setPremiumModalOpen(false);
+                setClassPickerOpen(true);
+              }
+            : undefined
+        }
         onLogout={requestLogout}
       />
       <OfflineIndicator lang={lang} />
@@ -1356,11 +1402,15 @@ export default function App() {
               onOpenSubscription={openPaymentPopup}
               onOpenAuth={() => openAuth('login', false)}
               onLogout={requestLogout}
-              onChangeClass={() => {
-                setPremiumModalOpen(false);
-                setClassPickerOpen(true);
-              }}
-              onSwitchClass={handleInstantSwitchClass}
+              onChangeClass={
+                isAdminUser
+                  ? () => {
+                      setPremiumModalOpen(false);
+                      setClassPickerOpen(true);
+                    }
+                  : undefined
+              }
+              onSwitchClass={isAdminUser ? handleInstantSwitchClass : undefined}
               onUserUpdated={(updated) => {
                 setUser(updated);
                 void loadOverview();
@@ -1565,6 +1615,46 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {class12LockedModalOpen && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Class 12 Coming Soon"
+          onClick={() => setClass12LockedModalOpen(false)}
+        >
+          <div
+            className="relative w-full max-w-sm space-y-4 rounded-2xl border-2 border-[#E8BE59]/75 bg-[#0B1830] p-6 text-center shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setClass12LockedModalOpen(false)}
+              aria-label="Close"
+              className="absolute top-3 right-3 inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#959BB0] hover:bg-[#14284C] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border-2 border-[#E8BE59]/70 bg-[#071124] text-[#F6DC8C]">
+              <Lock className="h-7 w-7" />
+            </div>
+            <h2 className="font-display text-2xl font-extrabold text-[#F6DC8C]">
+              Class 12 Coming Soon
+            </h2>
+            <p className="text-sm leading-relaxed text-[#C7C4B8]">
+              Abhi Class 12 par kaam chal raha hai. Tab tak Class 10 padhein.
+            </p>
+            <button
+              type="button"
+              onClick={() => setClass12LockedModalOpen(false)}
+              className="min-h-[44px] w-full rounded-xl bg-[#D9A93E] px-4 py-2.5 text-sm font-extrabold text-[#071124] hover:bg-[#E8BE59]"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -8,14 +8,11 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       'कवि: महाकवि बिहारीलाल (रीतिकाल — रीतिसिद्ध धारा; एकमात्र ग्रंथ: "बिहारी सतसई" — 719 दोहे; भाषा: ब्रजभाषा)।\n\n' +
       '1. भक्ति के दोहे: "मेरी भव बाधा हरौ..." (राधा वन्दना, श्लेष अलंकार), "सोहत ओढ़े पीतु पटु स्याम सलौने गात। मनौ नीलमनि सैल पर आतपु परयौ प्रभात" (उत्प्रेक्षा अलंकार), "जपमाला छापा तिलक सरै न एकौ काम" (बाह्याडम्बर का विरोध)।\n' +
       '2. नीति के दोहे: "नर की अरु नल नीर की गति एकै करि जोइ" (विनम्रता की महिमा), "कनक कनक तें सौगुनी मादकता अधिकाय" (यमक अलंकार — सोना व धतूरा)।',
-    notes_en:
-      'Poet: Biharilal (Ritikal; single masterpiece "Bihari Satsai" with 719 Brajbhasha couplets — famed for "packing an ocean into a pitcher"). Covers Bhakti and Neeti couplets with classic Utpreksha, Shlesh, and Yamak examples.',
+    notes_en: '',
     definitions_hi:
       '• गागर में सागर भरना: छोटे दोहे में गहन अर्थ भरना (बिहारी की पहचान)।\n' +
       '• "सोहत ओढ़े पीतु पटु...": उत्प्रेक्षा अलंकार; "कनक कनक तें सौगुनी...": यमक अलंकार।',
-    definitions_en:
-      '• Gagar mein Sagar: Vast meaning in brief couplets.\n' +
-      '• Key Alankars: Utpreksha and Yamak.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'बिहारी ने मनुष्य और नल के जल की गति को एक समान क्यों कहा है?',
@@ -97,7 +94,7 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'बिहारी के दोहे, यमक-उत्प्रेक्षा अलंकार और जीवन-परिचय बोर्ड में बार-बार पूछे जाते हैं।',
-    summary_en: 'Bihari’s couplets, Yamak/Utpreksha devices, and biography.',
+    summary_en: '',
   },
 
   {
@@ -107,14 +104,11 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       'कवि: पं. रामनरेश त्रिपाठी (द्विवेदी युग; संग्रह: "स्वप्न"; भाषा: खड़ीबोली; रस: वीर रस)।\n\n' +
       'कविता का सार:\n' +
       'मातृभूमि के प्रति अनन्य प्रेम और त्याग की प्रेरणा। भारत का अतीत गौरवशाली है और प्राकृतिक सौन्दर्य स्वर्ग समान है। कवि कहते हैं — "सच्चा प्रेम वही है जिसकी तृप्ति आत्मबलि पर हो निर्भर। त्याग बिना निष्प्राण प्रेम है।" विषुवत रेखा व ध्रुव प्रदेश के निवासी भी अपनी कठोर जन्मभूमि से प्रेम करते हैं, अतः हमें भी राष्ट्र पर सर्वस्व न्योछावर करने को तत्पर रहना चाहिए।',
-    notes_en:
-      'Poet: Ramnaresh Tripathi (from "Swapna"; Veer Ras).\n' +
-      'Summary: Celebrates India’s heritage and declares that true patriotism requires self-sacrifice, noting how even equatorial and polar inhabitants cherish their native lands.',
+    notes_en: '',
     definitions_hi:
       '• प्रमुख खण्डकाव्य: मिलन, पथिक, स्वप्न, मानसी।\n' +
       '• प्रमुख रस: वीर रस, ओज गुण।',
-    definitions_en:
-      '• Major Works: Milan, Pathik, Swapna, Mansi.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'कवि ने सच्चे प्रेम की क्या कसौटी बताई है?',
@@ -196,7 +190,7 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'वीर रस, देशभक्ति और आत्मबलिदान का संदेश इस कविता का प्राण है।',
-    summary_en: 'Patriotic courage and sacrifice define "Swadesh Prem".',
+    summary_en: '',
   },
 
   {
@@ -206,14 +200,11 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       'कवि: राष्ट्रकवि मैथिलीशरण गुप्त (द्विवेदी युग; भाषा: खड़ीबोली)।\n\n' +
       'कविता का सार:\n' +
       'भारत को एक पवित्र "समता का मंदिर" बताया गया है जहाँ किसी जाति, धर्म या वर्ग का भेदभाव नहीं और सबका कल्याण निहित है। यहाँ राम, रहीम, बुद्ध और ईसा सभी का एक समान तीर्थ है। कवि सभी देशवासियों से प्रेम, सद्भाव और राष्ट्रीय एकता का आह्वान करते हैं।',
-    notes_en:
-      'Poet: Rashtrakavi Maithilisharan Gupt.\n' +
-      'Summary: Portrays India as a temple of equality where Ram, Rahim, Buddha, and Christ receive equal honour, urging universal brotherhood and national unity.',
+    notes_en: '',
     definitions_hi:
       '• राष्ट्रकवि उपाधि: महात्मा गाँधी द्वारा ("भारत-भारती" हेतु)।\n' +
       '• प्रमुख रचनाएँ: साकेत (महाकाव्य), यशोधरा, भारत-भारती, पंचवटी, जयद्रथ-वध।',
-    definitions_en:
-      '• Title "Rashtrakavi" given by Mahatma Gandhi. Works: Saket, Yashodhara, Bharat-Bharati.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'भारतमाता के मंदिर की मुख्य विशेषताएँ क्या हैं?',
@@ -296,7 +287,7 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'राष्ट्रीय एकता, सर्वधर्म समभाव और राष्ट्रकवि मैथिलीशरण गुप्त का जीवन-परिचय मुख्य बिंदु हैं।',
-    summary_en: 'Secular unity and Maithilisharan Gupt’s literary legacy.',
+    summary_en: '',
   },
 
   {
@@ -306,15 +297,11 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       'कवयित्री: महादेवी वर्मा ("आधुनिक युग की मीरा"; छायावाद स्तंभ; संग्रह: सान्ध्यगीत)।\n\n' +
       '1. हिमालय से: हिमालय को "चिर महान" कहकर उसकी अडिग दृढ़ता, बर्फीले शिखर पर स्वर्ण-किरणों की शोभा, भीतर की करुणा (नदियों का उद्गम) और विनम्रता का गुणगान किया गया है।\n' +
       '2. वर्षा सुन्दरी के प्रति: वर्षा ऋतु का मानवीकरण एक रूपवती सुन्दरी के रूप में (काले बादल केश, बिजली आभूषण, मेघ-गर्जन नूपुर)।',
-    notes_en:
-      'Poetess: Mahadevi Verma ("Modern Meera").\n' +
-      '1. Himalaya Se: Extols Himalayan resilience paired with tender compassion.\n' +
-      '2. Varsha Sundari ke Prati: Personifies the monsoon as a radiant maiden.',
+    notes_en: '',
     definitions_hi:
       '• मानवीकरण अलंकार: प्रकृति पर मानवीय रूप व भावों का आरोप।\n' +
       '• रचनाएँ: नीहार, रश्मि, नीरजा, सान्ध्यगीत, यामा (ज्ञानपीठ 1982), दीपशिखा, अतीत के चलचित्र।',
-    definitions_en:
-      '• Key device: Personification. Major Works: Yama (Jnanpith 1982), Sandhyageet, Deepashikha.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'हिमालय को "चिर महान" क्यों कहा गया है?',
@@ -396,7 +383,7 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'महादेवी वर्मा का जीवन-परिचय और "हिमालय से" का मानवीकरण सौन्दर्य बोर्ड में अत्यंत उपयोगी हैं।',
-    summary_en: 'Mahadevi Verma’s biography and personification in "Himalaya Se".',
+    summary_en: '',
   },
 
   {
@@ -406,15 +393,11 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       'कवि: सुमित्रानंदन पंत ("प्रकृति के सुकुमार कवि"; छायावाद)।\n\n' +
       '1. चींटी (युगवाणी): छोटी-सी चींटी सामाजिक प्राणी, श्रमजीवी और अनुशासित सुनागरिक है — वह बिना थके श्रम, एकता व निर्भीकता का संदेश देती है।\n' +
       '2. चन्द्रलोक में प्रथम बार: 1969 के मानव चन्द्र-अवतरण का गौरवगान करते हुए कवि कामना करते हैं कि विज्ञान की अपार शक्ति युद्ध में नहीं बल्कि विश्व-शांति और "वसुधैव कुटुम्बकम्" के लिए लगे।',
-    notes_en:
-      'Poet: Sumitranandan Pant ("Delicate Poet of Nature").\n' +
-      '1. Cheenti: Praises the tiny ant as a tireless, disciplined social citizen.\n' +
-      '2. Chandralok Mein Pratham Bar: Celebrates the 1969 Moon landing and prays for peaceful use of science.',
+    notes_en: '',
     definitions_hi:
       '• प्रथम हिन्दी ज्ञानपीठ पुरस्कार (1968): "चिदम्बरा" (पंत)।\n' +
       '• रचनाएँ: वीणा, पल्लव, गुंजन, युगवाणी, ग्राम्या, लोकायतन, चिदम्बरा।',
-    definitions_en:
-      '• First Hindi Jnanpith winner (Chidambara, 1968). Works: Pallav, Gunjan, Yugvani.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'चींटी को "सुनागरिक" क्यों कहा गया है?',
@@ -496,7 +479,7 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'पंत जी का परिचय, चींटी से परिश्रम की सीख व विज्ञान-शांति का संदेश प्रमुख हैं।',
-    summary_en: 'Pant’s biography, diligence from the ant, and peaceful science.',
+    summary_en: '',
   },
 
   {
@@ -506,16 +489,12 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       'कवि: पं. माखनलाल चतुर्वेदी ("एक भारतीय आत्मा"; संग्रह: युगचरण व हिमकिरीटिनी)।\n\n' +
       '1. पुष्प की अभिलाषा: फूल सुरबाला के गहनों, प्रेमी-माला, सम्राटों के शव या देवों के सिर पर चढ़ने के बजाय देशभक्त वीरों के बलिदान-पथ पर बिछने की कामना करता है।\n' +
       '2. जवानी: युवाओं को आलस्य त्यागकर अन्याय के विरुद्ध साहस व बलिदान के लिए ललकारा गया है।',
-    notes_en:
-      'Poet: Makhanlal Chaturvedi ("Ek Bharatiya Atma").\n' +
-      '1. Pushp ki Abhilasha: The flower rejects glamour and crowns, wishing only to lie under the footsteps of patriotic heroes.\n' +
-      '2. Jawani: A fiery call to youth for courage and national sacrifice.',
+    notes_en: '',
     definitions_hi:
       '• उपनाम: "एक भारतीय आत्मा"।\n' +
       '• प्रथम हिन्दी साहित्य अकादमी पुरस्कार (1955): "हिमतरंगिनी" पर।\n' +
       '• रचनाएँ: हिमकिरीटिनी, हिमतरंगिनी, युगचरण, माता, समर्पण; पत्रिकाएँ — प्रभा, कर्मवीर।',
-    definitions_en:
-      '• Pen name: "Ek Bharatiya Atma"; First Hindi Sahitya Akademi Award (Himtarangini, 1955).',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'पुष्प वनमाली से क्या प्रार्थना करता है?',
@@ -597,7 +576,7 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'पुष्प की अभिलाषा का देशभक्ति संदेश और माखनलाल चतुर्वेदी का परिचय मुख्य बिंदु हैं।',
-    summary_en: 'Patriotic sacrifice in Pushp ki Abhilasha and Chaturvedi’s biography.',
+    summary_en: '',
   },
 
   {
@@ -607,14 +586,11 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       'कवयित्री: सुभद्रा कुमारी चौहान (राष्ट्रीय काव्यधारा; संग्रह: त्रिधारा/मुकुल; भाषा: सरल ओजस्वी खड़ीबोली; रस: वीर व करुण)।\n\n' +
       'कविता का सार:\n' +
       'ग्वालियर में स्थित वीरांगना रानी लक्ष्मीबाई की समाधि को देखकर कवयित्री भावविभोर होकर उन्हें श्रद्धांजलि अर्पित करती हैं। यह छोटी-सी समाधि स्वतंत्रता की प्रथम चिंगारी और अदम्य बलिदान की प्रतीक है। रानी ने 1857 के संग्राम में अंतिम साँस तक अंग्रेजों से युद्ध कर विजयमाला की भाँति वीरगति पाई। अन्य महाकवियों की गाथाओं से भी अधिक अमर और प्रेरक यह समाधि है।',
-    notes_en:
-      'Poetess: Subhadra Kumari Chauhan.\n' +
-      'Summary: A moving tribute at Rani Lakshmibai’s memorial in Gwalior, honouring her fearless 1857 martyrdom as an undying spark of Indian freedom.',
+    notes_en: '',
     definitions_hi:
       '• प्रमुख रचनाएँ: मुकुल, त्रिधारा (काव्य); बिखरे मोती, उन्मादिनी (कहानी)।\n' +
       '• प्रसिद्ध कविताएँ: झाँसी की रानी, झाँसी की रानी की समाधि पर, वीरों का कैसा हो वसन्त।',
-    definitions_en:
-      '• Works: Mukul, Tridhara, Bikhre Moti; famed for "Jhansi ki Rani".',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'रानी लक्ष्मीबाई की समाधि को कवयित्री ने क्या बताया है?',
@@ -696,7 +672,7 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'वीरांगना रानी लक्ष्मीबाई के प्रति श्रद्धांजलि और सुभद्रा कुमारी चौहान की ओजस्वी काव्य-शैली मुख्य बिंदु हैं।',
-    summary_en: 'Homage to Rani Lakshmibai’s valour by Subhadra Kumari Chauhan.',
+    summary_en: '',
   },
 
   {
@@ -706,14 +682,11 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       'कवि: श्याम नारायण पाण्डेय (वीर रस के प्रसिद्ध कवि; महाकाव्य: "हल्दीघाटी"; भाषा: ओजपूर्ण खड़ीबोली)।\n\n' +
       'कविता का सार:\n' +
       'हल्दीघाटी के ऐतिहासिक युद्ध में महाराणा प्रताप और उनके स्वामिभक्त अश्व "चेतक" के अद्भुत पराक्रम का सजीव व ओजस्वी वर्णन है। "रणबीच चौकड़ी भर-भर कर, चेतक बन गया निराला था। राणा प्रताप के घोड़े से, पड़ गया हवा का पाला था।" प्रताप के भाले और तलवार की चमक से शत्रु सेना में खलबली मच जाती है। यह कविता मातृभूमि के स्वाभिमान और अदम्य वीरता की अमर गाथा है।',
-    notes_en:
-      'Poet: Shyam Narayan Pandey (from epic "Haldighati"; Veer Ras).\n' +
-      'Summary: Vividly portrays Maharana Pratap and his legendary steed Chetak charging like wind and lightning across the Haldighati battlefield.',
+    notes_en: '',
     definitions_hi:
       '• महाकाव्य: हल्दीघाटी, जौहर; अन्य रचनाएँ: तुमुल, त्रेता के दो वीर, आरती।\n' +
       '• काव्य-सौन्दर्य: वीर रस, ओज गुण, अतिशयोक्ति व अनुप्रास अलंकार।',
-    definitions_en:
-      '• Epics: Haldighati, Jauhar; Style: Veer Ras, Oja Guna, Hyperbole (Atishayokti).',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'कवि ने महाराणा प्रताप के घोड़े चेतक की तीव्र गति का वर्णन कैसे किया है?',
@@ -794,7 +767,7 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'हल्दीघाटी युद्ध, चेतक की वीरता, वीर रस व अतिशयोक्ति अलंकार मुख्य परीक्षा बिंदु हैं।',
-    summary_en: 'Valour of Maharana Pratap and Chetak in Veer Ras with hyperbole.',
+    summary_en: '',
   },
 
   {
@@ -804,14 +777,11 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       'कवि: केदारनाथ सिंह (नयी कविता / तीसरा सप्तक; ज्ञानपीठ पुरस्कार 2013; मुक्त छन्द)।\n\n' +
       'कविता का सार:\n' +
       'कवि ने "नदी" को हमारी भारतीय संस्कृति, जीवन-प्रवाह और लोक-संवेदना का जीवंत प्रतीक बनाया है। यदि हम धीरे-से चलें तो नदी हमारे साथ चलती है, पर यदि तेज दौड़ें (आधुनिक यांत्रिक भागदौड़) तो नदी पीछे छूट जाती है। नदी को साथ रखने के लिए शांत, संवेदनशील मन चाहिए। वह हमारी व्यस्त दुनिया में भी चुपचाप जीवनदायिनी धारा की तरह बहती रहती है — हमें अपनी जड़ों और प्रकृति से जुड़े रहने का संदेश देती है।',
-    notes_en:
-      'Poet: Kedarnath Singh (Jnanpith Award 2013; Free Verse).\n' +
-      'Summary: Portrays the river as a gentle symbol of cultural roots and life-flow—it walks beside us when we pause mindfully, but gets left behind in frantic modern haste.',
+    notes_en: '',
     definitions_hi:
       '• सम्मान: "अकाल में सारस" पर साहित्य अकादमी (1989) तथा 2013 में ज्ञानपीठ पुरस्कार।\n' +
       '• प्रमुख रचनाएँ: अभी बिल्कुल अभी, ज़मीन पक रही है, यहाँ से देखो, अकाल में सारस, उत्तर कबीर, बाघ।',
-    definitions_en:
-      '• Honours: Sahitya Akademi (Akaal Mein Saras) and Jnanpith (2013). Works: Zameen Pak Rahi Hai, Bagh.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'कविता में "नदी" किस बात का प्रतीक है?',
@@ -894,7 +864,7 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'नदी का सांस्कृतिक प्रतीक, आधुनिक भागदौड़ पर टिप्पणी और केदारनाथ सिंह का परिचय मुख्य बिंदु हैं।',
-    summary_en: 'Symbolism of the river and Kedarnath Singh’s modern poetic voice.',
+    summary_en: '',
   },
 
   {
@@ -904,15 +874,11 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       'कवि: अशोक वाजपेयी (समकालीन हिन्दी कवि व कला-समीक्षक; साहित्य अकादमी 1994 — "कहीं नहीं वहीं")।\n\n' +
       '1. युवा जंगल: हरे-भरे नए जंगल की पुकार के माध्यम से प्रकृति के सृजनशील सौन्दर्य, पर्यावरण-संरक्षण और युवा ऊर्जा का स्वागत किया गया है।\n' +
       '2. भाषा एकमात्र अनन्त है: मनुष्य, फूल, बच्चे और जीवन नश्वर हैं, किंतु "भाषा" (शब्द और कविता) अमर व अनन्त है। पीढ़ियाँ बदलती हैं, पर भाषा के माध्यम से मानवीय संवेदनाएँ और संस्कृति युगों तक जीवित रहती हैं।',
-    notes_en:
-      'Poet: Ashok Vajpeyi (Sahitya Akademi 1994).\n' +
-      '1. Yuva Jungle: Celebrates vibrant young forests, nature’s renewal, and ecological care.\n' +
-      '2. Bhasha Ekmatra Anant Hai: While people and flowers pass away, language and words remain immortal carriers of human culture.',
+    notes_en: '',
     definitions_hi:
       '• प्रमुख रचनाएँ: शहर अब भी संभावना है, एक पतंग अनन्त में, तत्पुरुष, कहीं नहीं वहीं (साहित्य अकादमी), बहुरि अकेला।\n' +
       '• संपादन: समवेत, पूर्वग्रह, बहुवचन।',
-    definitions_en:
-      '• Works: Shahar Ab Bhi Sambhavna Hai, Kahin Nahin Wahin (Sahitya Akademi), Ek Patang Anant Mein.',
+    definitions_en: '',
     short_2m: [
       {
         q_hi: 'कवि ने भाषा को "एकमात्र अनन्त" क्यों कहा है?',
@@ -994,6 +960,6 @@ export const HINDI_STUDY_PACK_PART2: ChapterStudyPack[] = [
       },
     ],
     summary_hi: 'पर्यावरण-चेतना (युवा जंगल), भाषा की अमरता और अशोक वाजपेयी की रचनाएँ इस अध्याय के मुख्य बिंदु हैं।',
-    summary_en: 'Ecological renewal, immortality of language, and Ashok Vajpeyi’s works.',
+    summary_en: '',
   },
 ];

@@ -11,6 +11,7 @@ import {
   getFirestore,
   initializeFirestore,
   type Firestore,
+  type FirestoreSettings,
 } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseAppletConfig from '../firebase-applet-config.json';
@@ -72,8 +73,12 @@ export const FIREBASE_STORAGE_BUCKET = resolvedFirebaseConfig.storageBucket || '
 
 export const app = getApps().length > 0 ? getApp() : initializeApp(resolvedFirebaseConfig);
 function createFirestoreInstance(): Firestore {
-  const settings = {
+  const settings: FirestoreSettings & { useFetchStreams?: boolean } = {
+    // Force XHR long-polling instead of Fetch streaming to avoid WebChannel
+    // aborts (code=unavailable) inside preview iframes and buffering proxies.
     experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: { timeoutSeconds: 20 },
+    useFetchStreams: false,
     ignoreUndefinedProperties: true,
   };
   try {
@@ -194,12 +199,37 @@ export async function getFirebaseAuthRoleClaims(forceRefresh = false): Promise<F
 let connectionTested = false;
 let connectionTestInFlight: Promise<boolean> | null = null;
 let onlineRetryAttached = false;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryAttempts = 0;
+const MAX_CONNECTION_RETRIES = 3;
+
+function clearScheduledRetry(): void {
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+}
+
+function scheduleConnectionRetry(): void {
+  if (connectionTested || retryTimer !== null || retryAttempts >= MAX_CONNECTION_RETRIES) return;
+  if (typeof window === 'undefined') return;
+  retryAttempts += 1;
+  const delayMs = 2000 * retryAttempts;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    if (!connectionTested && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      void testConnection();
+    }
+  }, delayMs);
+}
 
 function scheduleConnectionRetryOnOnline(): void {
   if (onlineRetryAttached || typeof window === 'undefined') return;
   onlineRetryAttached = true;
   window.addEventListener('online', () => {
     if (!connectionTested) {
+      retryAttempts = 0;
+      clearScheduledRetry();
       void testConnection();
     }
   });
@@ -217,6 +247,8 @@ export async function testConnection(): Promise<boolean> {
     try {
       await getDocFromServer(doc(db, 'test', 'connection'));
       connectionTested = true;
+      retryAttempts = 0;
+      clearScheduledRetry();
       return true;
     } catch (error) {
       const code =
@@ -231,15 +263,20 @@ export async function testConnection(): Promise<boolean> {
         message.includes('the client is offline') ||
         message.includes('could not reach cloud firestore')
       ) {
-        console.warn(
-          '[Firebase] Cloud Firestore is temporarily unreachable; operating in offline mode until connectivity returns.'
-        );
+        if (retryAttempts === 0) {
+          console.warn(
+            '[Firebase] Cloud Firestore is temporarily unreachable; retrying connection automatically in the background.'
+          );
+        }
         scheduleConnectionRetryOnOnline();
+        scheduleConnectionRetry();
         return false;
       }
 
       // Missing document (not-found) or permission-denied still confirms live server reachability
       connectionTested = true;
+      retryAttempts = 0;
+      clearScheduledRetry();
       return true;
     } finally {
       connectionTestInFlight = null;

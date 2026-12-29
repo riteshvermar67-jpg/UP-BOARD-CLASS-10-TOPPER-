@@ -852,7 +852,11 @@ export function BookLibraryView({
       )}
 
       {/* Full Interactive Official Textbook Catalogue (UPMSP & NCERT Authorized Links) */}
-      <OfficialTextbookCatalogSection lang={lang} subjects={subjects} />
+      <OfficialTextbookCatalogSection
+        lang={lang}
+        subjects={subjects}
+        isAdmin={user?.role === 'admin'}
+      />
 
       {/* Dedicated Separate 5-Year Previous Year Questions (2022–2026) Quick Launcher */}
       {onOpenPyq && (

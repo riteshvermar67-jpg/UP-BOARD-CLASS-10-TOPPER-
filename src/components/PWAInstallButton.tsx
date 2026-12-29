@@ -8,7 +8,8 @@ interface PWAInstallButtonProps {
 }
 
 export function PWAInstallButton({ lang }: PWAInstallButtonProps) {
-  const { isInstalled, isInAppBrowser, promptInstall, openInChrome } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, isInAppBrowser, promptInstall, openInChrome } =
+    usePWAInstall();
 
   // Only hide when the browser truly confirmed the app is installed outside in-app browsers
   if (isInstalled && !isInAppBrowser) return null;
@@ -27,6 +28,9 @@ export function PWAInstallButton({ lang }: PWAInstallButtonProps) {
       </button>
     );
   }
+
+  // Show Install App button ONLY when installation is actually available (beforeinstallprompt or iOS Safari)
+  if (!isInstallable && !isIOS) return null;
 
   const handleClick = async () => {
     await promptInstall();
