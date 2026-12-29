@@ -206,6 +206,9 @@ export function BookLibraryView({
     );
   }, [summaries]);
 
+  const hasPremiumBookAccess =
+    user?.role === 'admin' || user?.subscription_status === 'active';
+
   const handleLockedClick = () => {
     if (!user) onOpenAuth();
     else onOpenSubscription();
@@ -385,7 +388,16 @@ export function BookLibraryView({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 border-t border-[#1E3766] pt-2.5">
-                      {chapterPdf && !chapterPdf.locked ? (() => {
+                      {chapterPdf && (chapterPdf.locked || (!hasPremiumBookAccess && ch.chapter_number !== 1)) ? (
+                        <button
+                          type="button"
+                          onClick={handleLockedClick}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>{t(lang, 'अनलॉक PDF', 'Unlock PDF')}</span>
+                        </button>
+                      ) : chapterPdf ? (() => {
                         const pickedChapterPdf = pickPdfForLang(chapterPdf, lang);
                         const openUrl =
                           (pickedChapterPdf.externalUrl
@@ -423,7 +435,7 @@ export function BookLibraryView({
                             )}
                           </>
                         );
-                      })() : !chapterPdf ? (
+                      })() : (
                         <button
                           type="button"
                           disabled
@@ -432,7 +444,7 @@ export function BookLibraryView({
                           <BookOpen className="h-3.5 w-3.5 text-amber-300" />
                           <span>{t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}</span>
                         </button>
-                      ) : null}
+                      )}
                       <button
                         type="button"
                         onClick={() => onOpenSubjectTab(ch.subject_id, 'books', ch.id)}
@@ -562,23 +574,34 @@ export function BookLibraryView({
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {canOpenOfficial && (
-                                  <a
-                                    href={book.officialPortalUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-md px-2.5 text-[10px] font-bold transition-colors ${
-                                      book.officialPdfAvailable
-                                        ? 'bg-[#D9A93E]/90 text-[#071124] hover:bg-[#E8BE59]'
-                                        : 'border border-[#D9A93E]/45 bg-[#071124] text-[#F6DC8C] hover:bg-[#14284C]'
-                                    }`}
-                                  >
-                                    <span>
-                                      {book.officialPdfAvailable
-                                        ? t(lang, 'Open Official Book', 'Open Official Book')
-                                        : t(lang, 'UPMSP पोर्टल', 'UPMSP Official')}
-                                    </span>
-                                    <ExternalLink className="h-3 w-3" />
-                                  </a>
+                                  book.officialPdfAvailable && !hasPremiumBookAccess ? (
+                                    <button
+                                      type="button"
+                                      onClick={handleLockedClick}
+                                      className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#D9A93E]/90 px-2.5 text-[10px] font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
+                                    >
+                                      <Lock className="h-3 w-3" />
+                                      <span>{t(lang, 'Open Official Book', 'Open Official Book')}</span>
+                                    </button>
+                                  ) : (
+                                    <a
+                                      href={book.officialPortalUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className={`inline-flex min-h-[34px] items-center gap-1 rounded-md px-2.5 text-[10px] font-bold transition-colors ${
+                                        book.officialPdfAvailable
+                                          ? 'bg-[#D9A93E]/90 text-[#071124] hover:bg-[#E8BE59]'
+                                          : 'border border-[#D9A93E]/45 bg-[#071124] text-[#F6DC8C] hover:bg-[#14284C]'
+                                      }`}
+                                    >
+                                      <span>
+                                        {book.officialPdfAvailable
+                                          ? t(lang, 'Open Official Book', 'Open Official Book')
+                                          : t(lang, 'UPMSP पोर्टल', 'UPMSP Official')}
+                                      </span>
+                                      <ExternalLink className="h-3 w-3" />
+                                    </a>
+                                  )
                                 )}
                                 <span className="font-mono-tabular text-[10px] text-[#959BB0]">
                                   {book.chapters.filter((c) => c.available).length}/{book.chapters.length}{' '}
@@ -665,7 +688,7 @@ export function BookLibraryView({
                             {pickedCb.title}
                           </p>
                           <div className="flex flex-wrap items-center gap-2">
-                            {cb.locked ? (
+                            {cb.locked || !hasPremiumBookAccess ? (
                               <button
                                 type="button"
                                 onClick={handleLockedClick}
@@ -701,20 +724,31 @@ export function BookLibraryView({
                         {t(lang, 'संपूर्ण पुस्तक PDF उपलब्ध', 'Complete Book PDF Ready')}
                       </p>
                       <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPdfModal({
-                              filename: '',
-                              externalUrl: unifiedBookPdfUrl,
-                              title: t(lang, subject.book_title_hi, subject.book_title_en),
-                            })
-                          }
-                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59] whitespace-nowrap"
-                        >
-                          <BookOpen className="h-3.5 w-3.5" />
-                          <span>{t(lang, 'Complete Book - PDF Kholo', 'Complete Book - Open PDF')}</span>
-                        </button>
+                        {!hasPremiumBookAccess ? (
+                          <button
+                            type="button"
+                            onClick={handleLockedClick}
+                            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 text-xs font-bold text-[#071124]"
+                          >
+                            <Lock className="h-3.5 w-3.5" />
+                            <span>{user ? t(lang, '₹49 अनलॉक पुस्तक', 'Unlock Book ₹49') : t(lang, 'लॉगिन करें', 'Login')}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPdfModal({
+                                filename: '',
+                                externalUrl: unifiedBookPdfUrl,
+                                title: t(lang, subject.book_title_hi, subject.book_title_en),
+                              })
+                            }
+                            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59] whitespace-nowrap"
+                          >
+                            <BookOpen className="h-3.5 w-3.5" />
+                            <span>{t(lang, 'Complete Book - PDF Kholo', 'Complete Book - Open PDF')}</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   ) : chapterBookCount > 0 ? (
@@ -856,6 +890,8 @@ export function BookLibraryView({
         lang={lang}
         subjects={subjects}
         isAdmin={user?.role === 'admin'}
+        hasPremium={user?.subscription_status === 'active'}
+        onLockedClick={handleLockedClick}
       />
 
       {/* Dedicated Separate 5-Year Previous Year Questions (2022–2026) Quick Launcher */}

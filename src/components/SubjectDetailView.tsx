@@ -1914,11 +1914,17 @@ export function SubjectDetailView({
                                   <span>{t(lang, 'अध्याय खोलें', 'Open Chapter')}</span>
                                 </button>
 
-                                {chUploadedPdf && (
+                                {chUploadedPdf && (() => {
+                                  const isChBookLocked =
+                                    Boolean(chUploadedPdf.locked) ||
+                                    (user?.role !== 'admin' &&
+                                      user?.subscription_status !== 'active' &&
+                                      ch.chapter_number !== 1);
+                                  return (
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      if (chUploadedPdf.locked) {
+                                      if (isChBookLocked) {
                                         handleLockedPremiumClick();
                                         return;
                                       }
@@ -1942,18 +1948,19 @@ export function SubjectDetailView({
                                     }}
                                     className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 py-1.5 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
                                   >
-                                    {chUploadedPdf.locked ? (
+                                    {isChBookLocked ? (
                                       <Lock className="h-3.5 w-3.5 shrink-0" />
                                     ) : (
                                       <BookOpen className="h-3.5 w-3.5 shrink-0" />
                                     )}
                                     <span>
-                                      {chUploadedPdf.locked
+                                      {isChBookLocked
                                         ? t(lang, 'अनलॉक PDF', 'Unlock PDF')
                                         : t(lang, 'Book PDF Kholo', 'Book PDF Kholo')}
                                     </span>
                                   </button>
-                                )}
+                                  );
+                                })()}
 
                                 <button
                                   type="button"
@@ -2148,6 +2155,7 @@ export function SubjectDetailView({
                   uploadedPdfs={cmsPdfs}
                   chapters={chapters}
                   isAdmin={user?.role === 'admin'}
+                  hasPremium={user?.subscription_status === 'active'}
                   onOpenPdf={setPdfModal}
                   onLockedClick={handleLockedPremiumClick}
                 />
@@ -2258,7 +2266,9 @@ export function SubjectDetailView({
                   <div className="space-y-2.5 border-t border-[#1E3766] pt-3">
                     {completeBookPdfs.map((cb) => {
                       const pickedCb = pickPdfForLang(cb, lang);
-                      const locked = Boolean(cb.locked);
+                      const locked =
+                        Boolean(cb.locked) ||
+                        (user?.role !== 'admin' && user?.subscription_status !== 'active');
                       return (
                         <div
                           key={`sub-cb-${cb.id}`}
@@ -2430,7 +2440,10 @@ export function SubjectDetailView({
                           {/* Action Buttons: Clean 2-per-row compact grid — zero overlap or cutoff */}
                           <div className="grid w-full grid-cols-2 gap-2 lg:w-[320px] shrink-0">
                             {primaryBookPdf ? (
-                              primaryBookPdf.locked ? (
+                              primaryBookPdf.locked ||
+                              (user?.role !== 'admin' &&
+                                user?.subscription_status !== 'active' &&
+                                ch.chapter_number !== 1) ? (
                                 <button
                                   type="button"
                                   onClick={handleLockedPremiumClick}
@@ -2474,7 +2487,10 @@ export function SubjectDetailView({
                                 );
                               })()
                             ) : legacyBookItem ? (
-                              legacyBookItem.locked ? (
+                              legacyBookItem.locked ||
+                              (user?.role !== 'admin' &&
+                                user?.subscription_status !== 'active' &&
+                                ch.chapter_number !== 1) ? (
                                 <button
                                   type="button"
                                   onClick={handleLockedPremiumClick}

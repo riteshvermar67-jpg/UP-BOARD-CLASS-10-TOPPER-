@@ -18059,7 +18059,7 @@ app.get('/api/book-library/summary', (req, res) => {
     );
     const latestCompleteBook = serializedCompleteBooks[0] || null;
     const legacyBookUrl =
-      legacyCompleteBooks.length > 0 && legacyCompleteBooks[0].pdf_filename
+      (hasPremium || isAdmin) && legacyCompleteBooks.length > 0 && legacyCompleteBooks[0].pdf_filename
         ? `/api/pdfs/${legacyCompleteBooks[0].pdf_filename}?mode=view`
         : null;
     const unifiedBookPdfUrl = latestCompleteBook?.bookPdfUrl || legacyBookUrl || null;
