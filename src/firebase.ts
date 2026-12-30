@@ -16,19 +16,16 @@ import {
 import { getStorage } from 'firebase/storage';
 import firebaseAppletConfig from '../firebase-applet-config.json';
 
-const readEnv = (key: string): string => {
-  const val = (import.meta.env as Record<string, unknown>)[key];
-  return typeof val === 'string' ? val.trim() : '';
-};
+const cleanEnv = (val: unknown): string => (typeof val === 'string' ? val.trim() : '');
 
-const envApiKey = readEnv('VITE_FIREBASE_API_KEY');
-const envAuthDomain = readEnv('VITE_FIREBASE_AUTH_DOMAIN');
-const envProjectId = readEnv('VITE_FIREBASE_PROJECT_ID');
-const envStorageBucket = readEnv('VITE_FIREBASE_STORAGE_BUCKET');
-const envMessagingSenderId = readEnv('VITE_FIREBASE_MESSAGING_SENDER_ID');
-const envAppId = readEnv('VITE_FIREBASE_APP_ID');
-const envMeasurementId = readEnv('VITE_FIREBASE_MEASUREMENT_ID');
-const envDatabaseId = readEnv('VITE_FIREBASE_DATABASE_ID');
+const envApiKey = cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY);
+const envAuthDomain = cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN);
+const envProjectId = cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID);
+const envStorageBucket = cleanEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
+const envMessagingSenderId = cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
+const envAppId = cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID);
+const envMeasurementId = cleanEnv(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID);
+const envDatabaseId = cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID);
 
 const hasAnyCustomEnv = Boolean(envApiKey || envAuthDomain || envProjectId || envAppId);
 const hasCustomEnvConfig = Boolean(envApiKey && envAuthDomain && envProjectId && envAppId);

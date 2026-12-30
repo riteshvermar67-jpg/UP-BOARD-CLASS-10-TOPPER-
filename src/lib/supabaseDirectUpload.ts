@@ -1,6 +1,10 @@
 import * as tus from 'tus-js-client';
 import { apiRequest, getAuthToken } from './api.ts';
 import { ensureSupabaseClient } from './supabase.ts';
+import {
+  resolvePublicSupabaseKey,
+  resolvePublicSupabaseUrl,
+} from './supabaseConfig.ts';
 
 export type DirectUploadKind = 'pdf' | 'photo';
 export type DirectUploadBucket = 'pdfs' | 'Photo';
@@ -258,11 +262,10 @@ async function resolvePublicSupabaseConfig(): Promise<{
   url: string;
   publishableKey: string;
 } | null> {
-  const env = import.meta.env as Record<string, unknown>;
-  const envUrl = typeof env.VITE_SUPABASE_URL === 'string' ? env.VITE_SUPABASE_URL.trim().replace(/\/+$/, '') : '';
-  const envKey = String(env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY || '').trim();
-  if (envUrl && envKey && !envKey.toLowerCase().startsWith('sb_secret_') && !envKey.toLowerCase().includes('service_role')) {
-    return { url: envUrl, publishableKey: envKey };
+  const resolvedUrl = resolvePublicSupabaseUrl(import.meta.env.VITE_SUPABASE_URL);
+  const resolvedKey = resolvePublicSupabaseKey(import.meta.env.VITE_SUPABASE_ANON_KEY);
+  if (resolvedUrl && resolvedKey) {
+    return { url: resolvedUrl, publishableKey: resolvedKey };
   }
 
   try {

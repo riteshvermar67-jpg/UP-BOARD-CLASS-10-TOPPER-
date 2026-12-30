@@ -1,4 +1,8 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import {
+  resolvePublicSupabaseKey,
+  resolvePublicSupabaseUrl,
+} from './supabaseConfig.ts';
 
 export interface SupabaseConfigStatus {
   configured: boolean;
@@ -10,14 +14,8 @@ export interface SupabaseConfigStatus {
   reason?: string;
 }
 
-const readEnv = (key: string): string => {
-  const val = (import.meta.env as Record<string, unknown>)[key];
-  return typeof val === 'string' ? val.trim() : '';
-};
-
-const envSupabaseUrl = readEnv('VITE_SUPABASE_URL');
-const envPublishableKey =
-  readEnv('VITE_SUPABASE_ANON_KEY') || readEnv('VITE_SUPABASE_PUBLISHABLE_KEY');
+const envSupabaseUrl = resolvePublicSupabaseUrl(import.meta.env.VITE_SUPABASE_URL);
+const envPublishableKey = resolvePublicSupabaseKey(import.meta.env.VITE_SUPABASE_ANON_KEY);
 
 function validateSupabaseUrl(url: string): boolean {
   if (!url) return false;

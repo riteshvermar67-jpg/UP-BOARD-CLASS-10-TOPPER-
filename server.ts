@@ -57,6 +57,10 @@ import {
   getAllImportableOfficialChapterSpecs,
   OFFICIAL_TEXTBOOK_CATALOG,
 } from './src/data/textbookCatalog.ts';
+import {
+  resolvePublicSupabaseKey,
+  resolvePublicSupabaseUrl,
+} from './src/lib/supabaseConfig.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -21087,14 +21091,9 @@ app.get('/api/admin/activity-reports', requireAdmin, (req, res) => {
 // SUPABASE RUNTIME CONFIGURATION & CONNECTION DIAGNOSTICS (PUBLIC KEYS ONLY)
 // ============================================================================
 function resolveRuntimeSupabaseConfig() {
-  const url = String(process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-  const publishableKey = String(
-    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-      process.env.SUPABASE_PUBLISHABLE_KEY ||
-      process.env.VITE_SUPABASE_ANON_KEY ||
-      process.env.SUPABASE_ANON_KEY ||
-      ''
-  ).trim();
+  const url = resolvePublicSupabaseUrl(process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL);
+  const rawLegacyEnvKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '';
+  const publishableKey = resolvePublicSupabaseKey(rawLegacyEnvKey);
 
   let urlValid = false;
   let isSupabaseHost = false;
@@ -21128,29 +21127,23 @@ function resolveRuntimeSupabaseConfig() {
     hasExtraPath,
     publishableKeySet,
     publishableKeySafe,
-    keyFormat: publishableKey.startsWith('sb_publishable_')
-      ? 'sb_publishable'
-      : publishableKey.split('.').length === 3
-        ? 'jwt'
-        : publishableKeySet
-          ? 'other'
-          : 'none',
+    keyFormat: publishableKey.split('.').length === 3
+      ? 'jwt'
+      : publishableKeySet
+        ? 'other'
+        : 'none',
     url: configured ? normalizedOrigin : '',
     publishableKey: configured ? publishableKey : '',
     urlEnvName: process.env.VITE_SUPABASE_URL
       ? 'VITE_SUPABASE_URL'
       : process.env.SUPABASE_URL
         ? 'SUPABASE_URL'
-        : null,
-    keyEnvName: process.env.VITE_SUPABASE_PUBLISHABLE_KEY
-      ? 'VITE_SUPABASE_PUBLISHABLE_KEY'
-      : process.env.SUPABASE_PUBLISHABLE_KEY
-        ? 'SUPABASE_PUBLISHABLE_KEY'
-        : process.env.VITE_SUPABASE_ANON_KEY
-          ? 'VITE_SUPABASE_ANON_KEY'
-          : process.env.SUPABASE_ANON_KEY
-            ? 'SUPABASE_ANON_KEY'
-            : null,
+        : 'supabaseConfig.ts',
+    keyEnvName: process.env.VITE_SUPABASE_ANON_KEY
+      ? 'VITE_SUPABASE_ANON_KEY'
+      : process.env.SUPABASE_ANON_KEY
+        ? 'SUPABASE_ANON_KEY'
+        : 'supabaseConfig.ts',
   };
 }
 
