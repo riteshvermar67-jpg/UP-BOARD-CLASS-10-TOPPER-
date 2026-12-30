@@ -5,8 +5,10 @@ import {
   ChevronUp,
   FileText,
   ImagePlus,
+  List,
   Loader2,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Trash2,
@@ -28,11 +30,13 @@ import {
   deleteQuickItemFromFirestore,
   listAnnouncementsForAdminFromFirestore,
   listChaptersForAdminFromFirestore,
+  listCmsPdfsForAdminFromFirestore,
+  listDeletedKeysForAdminFromFirestore,
   listQuickItemsForAdminFromFirestore,
   markItemDeletedInFirestore,
   saveChapterDirectlyToFirestore,
 } from '../lib/firestoreAdminContent.ts';
-import { deleteChapterFromFirestore } from '../lib/firestoreSync.ts';
+import { deleteChapterFromFirestore, deleteCmsPdfFromFirestore } from '../lib/firestoreSync.ts';
 
 type QuickItemType =
   | 'custom'
@@ -42,6 +46,66 @@ type QuickItemType =
   | 'material'
   | 'mock_test'
   | 'chapter';
+
+type MyUploadCategory =
+  | 'custom'
+  | 'announcement'
+  | 'material'
+  | 'mcq'
+  | 'pyq_paper'
+  | 'cms_pdf'
+  | 'mock_test'
+  | 'chapter';
+
+interface MyUploadRow {
+  key: string;
+  id: number;
+  type: MyUploadCategory;
+  title: string;
+  subtitle: string;
+  photo_count?: number;
+  created_at?: string;
+}
+
+const MY_UPLOAD_LABELS: Record<MyUploadCategory, { hi: string; en: string }> = {
+  custom: { hi: 'Front Page Card', en: 'Front Page Card' },
+  announcement: { hi: 'Notice', en: 'Notice' },
+  material: { hi: 'Notes', en: 'Notes' },
+  mcq: { hi: 'MCQ', en: 'MCQ' },
+  pyq_paper: { hi: 'PYQ Photo', en: 'PYQ Photo' },
+  cms_pdf: { hi: 'PDF', en: 'PDF' },
+  mock_test: { hi: 'Mock Test', en: 'Mock Test' },
+  chapter: { hi: 'Chapter', en: 'Chapter' },
+};
+
+const MY_UPLOAD_ORDER: MyUploadCategory[] = [
+  'custom',
+  'announcement',
+  'cms_pdf',
+  'material',
+  'mcq',
+  'pyq_paper',
+  'mock_test',
+  'chapter',
+];
+
+function formatUploadDate(raw?: string, lang: Language = 'hi'): string {
+  if (!raw) return '—';
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(raw)
+    ? `${raw.replace(' ', 'T')}Z`
+    : raw;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return raw.slice(0, 10);
+  try {
+    return d.toLocaleDateString(lang === 'hi' ? 'hi-IN' : 'en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return raw.slice(0, 10);
+  }
+}
 
 interface QuickBoxRow {
   id: number;
@@ -103,7 +167,7 @@ function FrontPageQuickBoxInner({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const [expanded, setExpanded] = useState(compactBar ? false : defaultExpanded);
-  const [mode, setMode] = useState<'add' | 'delete'>('add');
+  const [mode, setMode] = useState<'add' | 'delete' | 'my_uploads'>('add');
   const [itemType, setItemType] = useState<QuickItemType>(defaultItemType);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -179,6 +243,14 @@ function FrontPageQuickBoxInner({
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
+  // Unified "Mere Uploads Dekho" state (Admin only)
+  const [myUploads, setMyUploads] = useState<MyUploadRow[]>([]);
+  const [myUploadsLoading, setMyUploadsLoading] = useState(false);
+  const [myUploadsFilter, setMyUploadsFilter] = useState<'all' | MyUploadCategory>('all');
+  const [myUploadsSearch, setMyUploadsSearch] = useState('');
+  const [confirmMyUploadKey, setConfirmMyUploadKey] = useState<string | null>(null);
+  const [deletingMyUploadKey, setDeletingMyUploadKey] = useState<string | null>(null);
+
   const fetchChapters = useCallback(async (sub: SubjectId) => {
     try {
       const res = await apiRequest<{ chapters: ChapterOption[] }>(
@@ -253,6 +325,107 @@ function FrontPageQuickBoxInner({
     }
   }, [lang]);
 
+  const fetchMyUploads = useCallback(async () => {
+    setMyUploadsLoading(true);
+    setErrorMsg('');
+    try {
+      const [deletedKeys, fsCardsRes, fsNoticesRes, fsPdfsRes, fsChaptersRes, srvRes] =
+        await Promise.all([
+          listDeletedKeysForAdminFromFirestore().catch(() => new Set<string>()),
+          listQuickItemsForAdminFromFirestore('').catch(() => []),
+          listAnnouncementsForAdminFromFirestore('').catch(() => []),
+          listCmsPdfsForAdminFromFirestore().catch(() => []),
+          listChaptersForAdminFromFirestore(undefined, '').catch(() => []),
+          apiRequest<{
+            items: Array<{
+              id: number;
+              type: 'cms_pdf' | 'pyq_paper' | 'material' | 'mcq' | 'mock_test' | 'chapter';
+              title: string;
+              subtitle: string;
+              photo_count?: number;
+              created_at?: string;
+            }>;
+          }>(`/api/admin/my-uploads?t=${Date.now()}`, { cache: 'no-store' }).catch(() => ({
+            items: [],
+          })),
+        ]);
+
+      const merged = new Map<string, MyUploadRow>();
+
+      const addRow = (row: MyUploadRow) => {
+        if (deletedKeys.has(`${row.type}:${row.id}`)) return;
+        if (!merged.has(row.key)) merged.set(row.key, row);
+      };
+
+      for (const c of fsCardsRes) {
+        addRow({
+          key: `custom:${c.id}`,
+          id: c.id,
+          type: 'custom',
+          title: c.title,
+          subtitle: c.section_label || 'Front Page Card',
+          created_at: c.created_at,
+        });
+      }
+      for (const n of fsNoticesRes) {
+        addRow({
+          key: `announcement:${n.id}`,
+          id: n.id,
+          type: 'announcement',
+          title: n.title_hi,
+          subtitle: n.priority || 'Notice',
+          created_at: n.updated_at || n.created_at,
+        });
+      }
+      for (const p of fsPdfsRes) {
+        addRow({
+          key: `cms_pdf:${p.id}`,
+          id: p.id,
+          type: 'cms_pdf',
+          title: p.title,
+          subtitle: p.subtitle,
+          created_at: p.created_at,
+        });
+      }
+      for (const ch of fsChaptersRes) {
+        addRow({
+          key: `chapter:${ch.id}`,
+          id: ch.id,
+          type: 'chapter',
+          title: `${ch.chapter_number}. ${ch.title_hi}`,
+          subtitle: `${ch.subject_id} · ${ch.unit_hi}`,
+        });
+      }
+      for (const s of srvRes.items || []) {
+        addRow({
+          key: `${s.type}:${s.id}`,
+          id: s.id,
+          type: s.type,
+          title: s.title,
+          subtitle: s.subtitle,
+          photo_count: s.photo_count,
+          created_at: s.created_at,
+        });
+      }
+
+      const sorted = Array.from(merged.values()).sort((a, b) => {
+        const ta = a.created_at
+          ? new Date(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(a.created_at) ? `${a.created_at.replace(' ', 'T')}Z` : a.created_at).getTime()
+          : 0;
+        const tb = b.created_at
+          ? new Date(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(b.created_at) ? `${b.created_at.replace(' ', 'T')}Z` : b.created_at).getTime()
+          : 0;
+        return tb - ta;
+      });
+      setMyUploads(sorted);
+    } catch (err: any) {
+      setErrorMsg(err?.message || t(lang, 'Uploads list load nahi ho saki.', 'Failed to load uploads list.'));
+      setMyUploads([]);
+    } finally {
+      setMyUploadsLoading(false);
+    }
+  }, [lang]);
+
   useEffect(() => {
     if (itemType === 'mcq' || itemType === 'material') {
       void fetchChapters(subjectId);
@@ -264,6 +437,12 @@ function FrontPageQuickBoxInner({
       void fetchList(itemType, searchQuery);
     }
   }, [mode, itemType, searchQuery, fetchList]);
+
+  useEffect(() => {
+    if (expanded && mode === 'my_uploads') {
+      void fetchMyUploads();
+    }
+  }, [expanded, mode, fetchMyUploads]);
 
   const showSuccess = (msg: string) => {
     setErrorMsg('');
@@ -589,6 +768,45 @@ function FrontPageQuickBoxInner({
     }
   };
 
+  const handleDeleteMyUpload = async (row: MyUploadRow) => {
+    setDeletingMyUploadKey(row.key);
+    setErrorMsg('');
+    try {
+      if (row.type === 'custom') {
+        await deleteQuickItemFromFirestore(row.id);
+        await markItemDeletedInFirestore('quick_item', row.id).catch(() => {});
+        onQuickItemDeleted?.(row.id);
+      } else if (row.type === 'announcement') {
+        await deleteAnnouncementFromFirestoreLive(row.id);
+        await markItemDeletedInFirestore('announcement', row.id).catch(() => {});
+      } else if (row.type === 'chapter') {
+        await deleteChapterFromFirestore(row.id);
+        await markItemDeletedInFirestore('chapter', row.id).catch(() => {});
+        await apiRequest(`/api/admin/chapters/${row.id}`, { method: 'DELETE' }).catch(() => {});
+      } else if (row.type === 'cms_pdf') {
+        await apiRequest(`/api/admin/pdfs/${row.id}`, { method: 'DELETE' }).catch(() => {});
+        await deleteCmsPdfFromFirestore(row.id).catch(() => {});
+        await markItemDeletedInFirestore('cms_pdf', row.id).catch(() => {});
+      } else {
+        const endpointMap: Record<'pyq_paper' | 'mcq' | 'material' | 'mock_test', string> = {
+          pyq_paper: `/api/admin/upmsp-papers/${row.id}`,
+          mcq: `/api/admin/mcqs/${row.id}`,
+          material: `/api/admin/materials/${row.id}`,
+          mock_test: `/api/admin/online-tests/${row.id}`,
+        };
+        await apiRequest(endpointMap[row.type], { method: 'DELETE' });
+      }
+      setConfirmMyUploadKey(null);
+      setMyUploads((prev) => prev.filter((item) => item.key !== row.key));
+      showSuccess(t(lang, 'Upload safely DELETE ho gaya!', 'Upload deleted safely!'));
+      onDataChanged();
+    } catch (err: any) {
+      setErrorMsg(err?.message || t(lang, 'Delete करने में समस्या आई।', 'Failed to delete upload.'));
+    } finally {
+      setDeletingMyUploadKey(null);
+    }
+  };
+
   const handleClearPaperPhotos = async (paperId: number) => {
     setDeletingId(paperId);
     setErrorMsg('');
@@ -603,6 +821,18 @@ function FrontPageQuickBoxInner({
       setDeletingId(null);
     }
   };
+
+  const visibleMyUploads = myUploads.filter((row) => {
+    if (myUploadsFilter !== 'all' && row.type !== myUploadsFilter) return false;
+    const q = myUploadsSearch.trim().toLowerCase();
+    if (!q) return true;
+    const typeLabel = MY_UPLOAD_LABELS[row.type].hi.toLowerCase();
+    return (
+      row.title.toLowerCase().includes(q) ||
+      row.subtitle.toLowerCase().includes(q) ||
+      typeLabel.includes(q)
+    );
+  });
 
   return (
     <section className="rounded-2xl border-2 border-[#D9A93E]/60 bg-gradient-to-br from-[#0B1830] via-[#09152B] to-[#071124] shadow-xl">
@@ -693,6 +923,29 @@ function FrontPageQuickBoxInner({
 
       {expanded && (
         <div className="space-y-4 border-t border-[#1E3766] p-4 sm:p-6">
+          {/* Top Button inside Admin Quick Add / Delete Box */}
+          <button
+            type="button"
+            onClick={() => {
+              setErrorMsg('');
+              setConfirmDeleteId(null);
+              setConfirmMyUploadKey(null);
+              if (mode === 'my_uploads') {
+                void fetchMyUploads();
+              } else {
+                setMode('my_uploads');
+              }
+            }}
+            className={`inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border px-4 text-sm font-extrabold transition-colors ${
+              mode === 'my_uploads'
+                ? 'border-[#E8BE59] bg-[#D9A93E] text-[#071124]'
+                : 'border-[#D9A93E]/70 bg-[#14284C] text-[#F6DC8C] hover:bg-[#1B3461]'
+            }`}
+          >
+            <List className="h-4 w-4 shrink-0" />
+            <span>Mere Uploads Dekho</span>
+          </button>
+
           {/* Top Switch: ADD KARO / DELETE KARO + Section Selector */}
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <div className="grid grid-cols-2 gap-2.5 sm:max-w-sm">
@@ -1316,6 +1569,150 @@ function FrontPageQuickBoxInner({
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                               <span>Delete</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ======================== MERE UPLOADS DEKHO (ADMIN ONLY) ======================== */}
+          {mode === 'my_uploads' && (
+            <div className="space-y-3 rounded-xl border border-[#D9A93E]/45 bg-[#071124]/85 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#F6DC8C]">
+                    Mere Uploads ({visibleMyUploads.length})
+                  </h3>
+                  <p className="text-[11px] text-[#959BB0]">
+                    Sirf Admin ko dikhne wali list — har upload ke saamne Title, Date aur DELETE button.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={myUploadsLoading}
+                  onClick={() => void fetchMyUploads()}
+                  className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#1E3766] bg-[#0B1830] px-3 text-[11px] font-bold text-[#F6DC8C] hover:border-[#D9A93E] disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${myUploadsLoading ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMyUploadsFilter('all')}
+                  className={`min-h-[30px] cursor-pointer rounded-lg px-2.5 text-[11px] font-bold ${
+                    myUploadsFilter === 'all'
+                      ? 'bg-[#D9A93E] text-[#071124]'
+                      : 'border border-[#1E3766] bg-[#0B1830] text-[#C7C4B8] hover:text-white'
+                  }`}
+                >
+                  Sabhi ({myUploads.length})
+                </button>
+                {MY_UPLOAD_ORDER.map((cat) => {
+                  const count = myUploads.filter((u) => u.type === cat).length;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setMyUploadsFilter(cat)}
+                      className={`min-h-[30px] cursor-pointer rounded-lg px-2.5 text-[11px] font-bold ${
+                        myUploadsFilter === cat
+                          ? 'bg-[#D9A93E] text-[#071124]'
+                          : 'border border-[#1E3766] bg-[#0B1830] text-[#C7C4B8] hover:text-white'
+                      }`}
+                    >
+                      {`${MY_UPLOAD_LABELS[cat].hi} (${count})`}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#959BB0]" />
+                <input
+                  type="search"
+                  value={myUploadsSearch}
+                  onChange={(e) => setMyUploadsSearch(e.target.value)}
+                  placeholder="Title ya type se khojein..."
+                  className="min-h-[40px] w-full rounded-xl border border-[#1E3766] bg-[#0B1830] pl-9 pr-3 text-xs text-[#F4F1E8] placeholder:text-[#6E7790] focus:border-[#D9A93E] focus:outline-none sm:text-sm"
+                />
+              </div>
+
+              {myUploadsLoading ? (
+                <div className="flex items-center justify-center gap-2 py-8 text-xs text-[#C7C4B8]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#E8BE59]" />
+                  <span>Uploads list load ho rahi hai...</span>
+                </div>
+              ) : visibleMyUploads.length === 0 ? (
+                <p className="py-6 text-center text-xs text-[#959BB0]">
+                  Is filter me abhi koi upload nahi mila.
+                </p>
+              ) : (
+                <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
+                  {visibleMyUploads.map((row) => {
+                    const confirming = confirmMyUploadKey === row.key;
+                    const deleting = deletingMyUploadKey === row.key;
+                    return (
+                      <div
+                        key={row.key}
+                        className="flex flex-col gap-2 rounded-xl border border-[#1E3766] bg-[#0B1830] p-3 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className="font-bold text-[#E8BE59]">
+                              {MY_UPLOAD_LABELS[row.type].hi}
+                            </span>
+                            <span className="text-[#6E7790]">·</span>
+                            <span className="font-mono-tabular text-[#C7C4B8]">
+                              {formatUploadDate(row.created_at, lang)}
+                            </span>
+                          </div>
+                          <p className="break-words text-xs font-bold text-[#F4F1E8] sm:text-sm">
+                            {row.title}
+                          </p>
+                          {row.subtitle && (
+                            <p className="truncate text-[11px] text-[#959BB0]">{row.subtitle}</p>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          {confirming ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={deleting}
+                                onClick={() => void handleDeleteMyUpload(row)}
+                                className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg bg-rose-600 px-3 text-[11px] font-bold text-white hover:bg-rose-500 disabled:opacity-60"
+                              >
+                                {deleting ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                )}
+                                <span>Pakka Delete</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmMyUploadKey(null)}
+                                className="min-h-[34px] cursor-pointer rounded-lg border border-[#1E3766] bg-[#071124] px-2.5 text-[11px] font-semibold text-[#C7C4B8]"
+                              >
+                                Nahi
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmMyUploadKey(row.key)}
+                              className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border border-rose-500/45 bg-rose-950/35 px-3 text-[11px] font-bold text-rose-200 hover:bg-rose-900/50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>DELETE</span>
                             </button>
                           )}
                         </div>

@@ -11683,6 +11683,120 @@ app.get('/api/admin/quick-box/items', requireAdmin, async (req, res) => {
   res.status(400).json({ error: 'अमान्य प्रकार।' });
 });
 
+// Unified Admin-only uploads list (SQLite content: PDF, PYQ Photo/Paper, Notes, MCQ, Mock Test, Chapter)
+// Front Page Cards & Notices are fetched directly from Firebase Firestore on the client.
+app.get('/api/admin/my-uploads', requireAdmin, (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const pdfRows = db
+      .prepare(
+        `SELECT id, title, subject, content_type, pdf_original_name, is_premium, created_at
+         FROM cms_pdfs
+         ORDER BY id DESC LIMIT 120`
+      )
+      .all() as any[];
+
+    const pyqRows = db
+      .prepare(
+        `SELECT id, year, subject, paper_code, title_hi, photo_urls_json, question_count, is_premium, created_at
+         FROM upmsp_papers
+         ORDER BY id DESC LIMIT 120`
+      )
+      .all() as any[];
+
+    const matRows = db
+      .prepare(
+        `SELECT id, title_hi, subject_id, category, is_premium, created_at
+         FROM study_materials
+         ORDER BY id DESC LIMIT 100`
+      )
+      .all() as any[];
+
+    const mcqRows = db
+      .prepare(
+        `SELECT id, question_hi, subject_id, correct_option, is_premium, created_at
+         FROM mcq_questions
+         ORDER BY id DESC LIMIT 100`
+      )
+      .all() as any[];
+
+    const mockRows = db
+      .prepare(
+        `SELECT id, title, subject, category, duration_minutes, total_marks, is_premium, created_at
+         FROM online_tests
+         ORDER BY id DESC LIMIT 80`
+      )
+      .all() as any[];
+
+    const chRows = db
+      .prepare(
+        `SELECT id, subject_id, chapter_number, title_hi, unit_hi
+         FROM chapters
+         ORDER BY id DESC LIMIT 120`
+      )
+      .all() as any[];
+
+    const items: Array<{
+      id: number;
+      type: 'cms_pdf' | 'pyq_paper' | 'material' | 'mcq' | 'mock_test' | 'chapter';
+      title: string;
+      subtitle: string;
+      photo_count?: number;
+      created_at?: string;
+    }> = [
+      ...pdfRows.map((r) => ({
+        id: Number(r.id),
+        type: 'cms_pdf' as const,
+        title: String(r.title || r.pdf_original_name || `PDF #${r.id}`),
+        subtitle: `${r.subject || ''} · ${r.content_type || 'pdf'} · ${Number(r.is_premium) === 1 ? 'Premium' : 'Free'}`,
+        created_at: r.created_at || undefined,
+      })),
+      ...pyqRows.map((r) => {
+        const photos = parsePaperPhotoUrls(r.photo_urls_json);
+        return {
+          id: Number(r.id),
+          type: 'pyq_paper' as const,
+          title: `${r.year} · ${r.subject} (${r.paper_code || r.title_hi || ''})`,
+          subtitle: `${photos.length} Photo · ${r.question_count || 0} Q&A · ${Number(r.is_premium) === 1 ? 'Premium' : 'Free'}`,
+          photo_count: photos.length,
+          created_at: r.created_at || undefined,
+        };
+      }),
+      ...matRows.map((r) => ({
+        id: Number(r.id),
+        type: 'material' as const,
+        title: String(r.title_hi || `Notes #${r.id}`),
+        subtitle: `${r.subject_id || ''} · ${r.category || 'note'} · ${Number(r.is_premium) === 1 ? 'Premium' : 'Free'}`,
+        created_at: r.created_at || undefined,
+      })),
+      ...mcqRows.map((r) => ({
+        id: Number(r.id),
+        type: 'mcq' as const,
+        title: String(r.question_hi || `MCQ #${r.id}`),
+        subtitle: `${r.subject_id || ''} · Ans: ${r.correct_option || '-'} · ${Number(r.is_premium) === 1 ? 'Premium' : 'Free'}`,
+        created_at: r.created_at || undefined,
+      })),
+      ...mockRows.map((r) => ({
+        id: Number(r.id),
+        type: 'mock_test' as const,
+        title: String(r.title || `Mock Test #${r.id}`),
+        subtitle: `${r.subject || ''} · ${r.duration_minutes || 0}m / ${r.total_marks || 0} marks`,
+        created_at: r.created_at || undefined,
+      })),
+      ...chRows.map((r) => ({
+        id: Number(r.id),
+        type: 'chapter' as const,
+        title: `${r.chapter_number}. ${r.title_hi || `Chapter #${r.id}`}`,
+        subtitle: `${r.subject_id || ''} · ${r.unit_hi || ''}`,
+      })),
+    ];
+
+    res.json({ items });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Uploads list load nahi ho saki.' });
+  }
+});
+
 // ============================================================================
 // APP CONTROL PANEL (Strictly Admin-Only Add / Delete Across App Pages)
 // ============================================================================

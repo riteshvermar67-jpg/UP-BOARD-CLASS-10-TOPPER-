@@ -712,3 +712,43 @@ export function subscribeCmsPdfsFromFirestore(
     }
   );
 }
+
+export async function listCmsPdfsForAdminFromFirestore(): Promise<
+  Array<{ id: number; title: string; subtitle: string; created_at: string }>
+> {
+  await requireOwnerAdminFirebaseUser();
+  const path = 'cmsPdfs';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(150)));
+    return snap.docs
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const id = parseNumericSuffix(d.id, 0);
+        return {
+          id,
+          title: String(data.title || data.pdfOriginalName || `PDF #${id}`),
+          subtitle: `${String(data.subject || '')} · ${String(data.contentType || 'pdf')} · ${data.isPremium === false ? 'Free' : 'Premium'}`,
+          created_at: tsToIso(data.updatedAt),
+        };
+      })
+      .filter((p) => p.id > 0);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listDeletedKeysForAdminFromFirestore(): Promise<Set<string>> {
+  try {
+    const snap = await getDocs(query(collection(db, 'deletedItems'), limit(300)));
+    const next = new Set<string>();
+    for (const d of snap.docs) {
+      const data = d.data() as { itemType?: string; itemId?: string };
+      if (data.itemType && data.itemId) {
+        next.add(`${data.itemType}:${data.itemId}`);
+      }
+    }
+    return next;
+  } catch {
+    return new Set();
+  }
+}

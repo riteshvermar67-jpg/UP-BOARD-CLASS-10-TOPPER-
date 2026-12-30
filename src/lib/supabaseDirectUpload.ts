@@ -1,10 +1,4 @@
-import * as tus from 'tus-js-client';
 import { apiRequest, getAuthToken } from './api.ts';
-import { ensureSupabaseClient } from './supabase.ts';
-import {
-  resolvePublicSupabaseKey,
-  resolvePublicSupabaseUrl,
-} from './supabaseConfig.ts';
 
 export type DirectUploadKind = 'pdf' | 'photo';
 export type DirectUploadBucket = 'pdfs' | 'Photo';
@@ -73,11 +67,7 @@ interface ChunkCompleteResponse {
   fileHash: string;
 }
 
-// 6 MB chunk size is recommended by Supabase TUS resumable uploads.
-const TUS_CHUNK_SIZE = 6 * 1024 * 1024;
-const TUS_RETRY_DELAYS = [0, 2000, 5000, 10000];
-
-// 1 MB raw binary chunk size for server fallback — guaranteed below proxy limits (zero 413!)
+// 1 MB raw binary chunk size for server uploads — guaranteed below proxy limits (zero 413!)
 const SERVER_CHUNK_SIZE = 1 * 1024 * 1024;
 const CHUNK_RETRY_DELAYS_MS = [1000, 2500, 5000, 8000, 12000];
 const CHUNK_SESSION_PREFIX = 'topper_chunk_upload_';
@@ -256,126 +246,6 @@ function clearSavedChunkSession(fingerprint: string): void {
   } catch {
     // ignore storage errors
   }
-}
-
-async function resolvePublicSupabaseConfig(): Promise<{
-  url: string;
-  publishableKey: string;
-} | null> {
-  const resolvedUrl = resolvePublicSupabaseUrl();
-  const resolvedKey = resolvePublicSupabaseKey();
-  if (resolvedUrl && resolvedKey) {
-    return { url: resolvedUrl, publishableKey: resolvedKey };
-  }
-
-  try {
-    await ensureSupabaseClient();
-    const resp = await fetch('/api/supabase/public-config', {
-      credentials: 'same-origin',
-      cache: 'no-store',
-    });
-    if (!resp.ok) return null;
-    const data = (await resp.json()) as {
-      configured?: boolean;
-      url?: string;
-      publishableKey?: string;
-    };
-    if (data.configured && data.url && data.publishableKey) {
-      return { url: data.url.replace(/\/+$/, ''), publishableKey: data.publishableKey };
-    }
-  } catch {
-    // ignore and return null
-  }
-  return null;
-}
-
-function runTusAttempt(params: {
-  file: File;
-  endpoint: string;
-  bucket: DirectUploadBucket;
-  objectPath: string;
-  contentType: string;
-  headers: Record<string, string>;
-  onProgress: (bytesUploaded: number, bytesTotal: number) => void;
-  signal?: AbortSignal;
-}): Promise<void> {
-  const { file, endpoint, bucket, objectPath, contentType, headers, onProgress, signal } = params;
-
-  return new Promise<void>((resolve, reject) => {
-    let settled = false;
-    let uploadRef: tus.Upload | null = null;
-
-    const cleanup = () => {
-      if (signal) signal.removeEventListener('abort', onAbort);
-    };
-
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      if (uploadRef) {
-        void uploadRef.abort().catch(() => {});
-      }
-      reject(new Error('Upload cancel kiya gaya.'));
-    };
-
-    if (signal?.aborted) {
-      onAbort();
-      return;
-    }
-    if (signal) {
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
-
-    uploadRef = new tus.Upload(file, {
-      endpoint,
-      retryDelays: TUS_RETRY_DELAYS,
-      chunkSize: TUS_CHUNK_SIZE,
-      uploadDataDuringCreation: true,
-      removeFingerprintOnSuccess: true,
-      headers: {
-        ...headers,
-        'x-upsert': 'false',
-      },
-      metadata: {
-        bucketName: bucket,
-        objectName: objectPath,
-        contentType,
-        cacheControl: '3600',
-      },
-      onError: (err) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(err instanceof Error ? err : new Error(String(err || 'Upload failed')));
-      },
-      onProgress: (bytesUploaded, bytesTotal) => {
-        if (settled) return;
-        onProgress(bytesUploaded, bytesTotal || file.size || 1);
-      },
-      onSuccess: () => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve();
-      },
-    });
-
-    // Resume interrupted uploads automatically if fingerprint matches.
-    uploadRef
-      .findPreviousUploads()
-      .then((previousUploads) => {
-        if (settled || !uploadRef) return;
-        if (previousUploads.length > 0) {
-          uploadRef.resumeFromPreviousUpload(previousUploads[0]);
-        }
-        uploadRef.start();
-      })
-      .catch(() => {
-        if (settled || !uploadRef) return;
-        uploadRef.start();
-      });
-  });
 }
 
 /**
