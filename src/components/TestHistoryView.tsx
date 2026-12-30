@@ -33,6 +33,7 @@ import type {
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
+import { getSubjectContentLang } from '../lib/langText.ts';
 import { auth } from '../firebase.ts';
 import {
   isFirebaseStudentReady,
@@ -979,7 +980,8 @@ export function TestHistoryView({
               ) : (
                 filteredDetailReview.map((rev, idx) => {
                   const keys: ('A' | 'B' | 'C' | 'D')[] = ['A', 'B', 'C', 'D'];
-                  const opts = lang === 'hi' ? rev.options_hi : rev.options_en;
+                  const revLang = getSubjectContentLang(rev.subject_id, lang);
+                  const opts = revLang === 'hi' ? rev.options_hi : rev.options_en;
                   return (
                     <div
                       key={`${rev.id}-${idx}`}
@@ -1018,7 +1020,7 @@ export function TestHistoryView({
                       </div>
 
                       <p className="mt-2 whitespace-pre-line text-sm font-semibold leading-6 text-[#F4F1E8]">
-                        {t(lang, rev.question_hi, rev.question_en)}
+                        {t(revLang, rev.question_hi, rev.question_en)}
                       </p>
 
                       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1056,7 +1058,7 @@ export function TestHistoryView({
                         const selText = selIdx >= 0 ? opts[selIdx] || '' : '';
                         const corText = corIdx >= 0 ? opts[corIdx] || '' : '';
                         const expText =
-                          lang === 'hi'
+                          revLang === 'hi'
                             ? rev.explanation_hi || rev.explanation_en
                             : rev.explanation_en || rev.explanation_hi;
                         return (

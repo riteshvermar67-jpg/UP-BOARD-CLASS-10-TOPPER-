@@ -40,6 +40,7 @@ import type {
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
+import { getSubjectContentLang } from '../lib/langText.ts';
 import { auth } from '../firebase.ts';
 import {
   isFirebaseStudentReady,
@@ -599,11 +600,12 @@ export function TestsView({
   // PHASE 2: MOBILE-FRIENDLY TIMED ONLINE EXAM RUNNER (30-MINUTE TIMER)
   // =========================================================================
   if (activeSection === 'online' && phase === 'running' && activeQuestion && activeTestMeta) {
+    const activeQLang = getSubjectContentLang(activeQuestion.subject_id, lang);
     const optionEntries: { key: 'A' | 'B' | 'C' | 'D'; text: string }[] = [
-      { key: 'A', text: t(lang, activeQuestion.option_a_hi, activeQuestion.option_a_en) },
-      { key: 'B', text: t(lang, activeQuestion.option_b_hi, activeQuestion.option_b_en) },
-      { key: 'C', text: t(lang, activeQuestion.option_c_hi, activeQuestion.option_c_en) },
-      { key: 'D', text: t(lang, activeQuestion.option_d_hi, activeQuestion.option_d_en) },
+      { key: 'A', text: t(activeQLang, activeQuestion.option_a_hi, activeQuestion.option_a_en) },
+      { key: 'B', text: t(activeQLang, activeQuestion.option_b_hi, activeQuestion.option_b_en) },
+      { key: 'C', text: t(activeQLang, activeQuestion.option_c_hi, activeQuestion.option_c_en) },
+      { key: 'D', text: t(activeQLang, activeQuestion.option_d_hi, activeQuestion.option_d_en) },
     ];
     const progressPercent = Math.round(((currentIndex + 1) / questions.length) * 100);
 
@@ -776,7 +778,7 @@ export function TestsView({
                 </span>
                 {(activeQuestion.chapter_title_hi || activeQuestion.chapter_title_en) && (
                   <span className="hidden text-[#959BB0] sm:inline">
-                    · {t(lang, activeQuestion.chapter_title_hi, activeQuestion.chapter_title_en)}
+                    · {t(activeQLang, activeQuestion.chapter_title_hi, activeQuestion.chapter_title_en)}
                   </span>
                 )}
               </div>
@@ -832,7 +834,7 @@ export function TestsView({
               </div>
 
               <h2 className="whitespace-pre-line text-base font-semibold leading-7 text-[#F4F1E8] sm:text-lg">
-                {t(lang, activeQuestion.question_hi, activeQuestion.question_en)}
+                {t(activeQLang, activeQuestion.question_hi, activeQuestion.question_en)}
               </h2>
             </div>
 
@@ -1294,7 +1296,7 @@ export function TestsView({
                       <span className="truncate font-semibold text-[#F4F1E8]">
                         {result.mode === 'full_syllabus'
                           ? subjectLabel(b.subject_id)
-                          : t(lang, b.chapter_title_hi, b.chapter_title_en) ||
+                          : t(getSubjectContentLang(b.subject_id, lang), b.chapter_title_hi, b.chapter_title_en) ||
                             subjectLabel(b.subject_id)}
                       </span>
                       <span className="shrink-0 font-mono-tabular font-bold text-[#E8BE59]">
@@ -1348,7 +1350,8 @@ export function TestsView({
           <div className="space-y-4">
             {filteredReview.map((item, idx) => {
               const keys: ('A' | 'B' | 'C' | 'D')[] = ['A', 'B', 'C', 'D'];
-              const opts = lang === 'hi' ? item.options_hi : item.options_en;
+              const itemLang = getSubjectContentLang(item.subject_id, lang);
+              const opts = itemLang === 'hi' ? item.options_hi : item.options_en;
               return (
                 <div
                   key={`${item.id}-${idx}`}
@@ -1371,7 +1374,7 @@ export function TestsView({
                       )}
                       {(item.chapter_title_hi || item.chapter_title_en) && (
                         <span className="hidden text-[#959BB0] sm:inline">
-                          · {t(lang, item.chapter_title_hi, item.chapter_title_en)}
+                          · {t(itemLang, item.chapter_title_hi, item.chapter_title_en)}
                         </span>
                       )}
                     </div>
@@ -1394,7 +1397,7 @@ export function TestsView({
                   </div>
 
                   <p className="mt-2.5 whitespace-pre-line text-sm font-semibold leading-6 text-[#F4F1E8]">
-                    {t(lang, item.question_hi, item.question_en)}
+                    {t(itemLang, item.question_hi, item.question_en)}
                   </p>
 
                   <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1459,7 +1462,7 @@ export function TestsView({
 
                   {(() => {
                     const explanationText =
-                      lang === 'hi'
+                      itemLang === 'hi'
                         ? item.explanation_hi || item.explanation_en
                         : item.explanation_en || item.explanation_hi;
                     return (
@@ -1715,7 +1718,7 @@ export function TestsView({
                       ) : (
                         chapters.map((ch) => (
                           <option key={ch.id} value={ch.id}>
-                            {ch.chapter_number}. {t(lang, ch.title_hi, ch.title_en)}
+                            {ch.chapter_number}. {t(getSubjectContentLang(ch.subject_id, lang), ch.title_hi, ch.title_en)}
                           </option>
                         ))
                       )}

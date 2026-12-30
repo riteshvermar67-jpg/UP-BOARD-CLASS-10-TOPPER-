@@ -11,6 +11,7 @@ import type {
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
+import { getSubjectContentLang } from '../lib/langText.ts';
 
 type SubjectDeepTab = 'syllabus' | 'books' | 'notes' | 'qa' | 'mcq' | 'papers';
 
@@ -195,7 +196,7 @@ export function SearchView({
                         {subjectName(ch.subject_id)} · {t(lang, `अध्याय ${ch.chapter_number}`, `Ch ${ch.chapter_number}`)}
                       </p>
                       <p className="mt-1 text-sm font-semibold text-[#F4F1E8]">
-                        {t(lang, ch.title_hi, ch.title_en)}
+                        {t(getSubjectContentLang(ch.subject_id, lang), ch.title_hi, ch.title_en)}
                       </p>
                     </div>
                     <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-[#E8BE59]" />
@@ -237,10 +238,10 @@ export function SearchView({
                       </button>
                     </div>
                     <h3 className="mt-1.5 text-sm font-bold text-[#F4F1E8]">
-                      {t(lang, m.title_hi, m.title_en)}
+                      {t(getSubjectContentLang(m.subject_id, lang), m.title_hi, m.title_en)}
                     </h3>
                     <p className="mt-1 text-xs leading-6 text-[#C7C4B8]">
-                      {t(lang, m.content_hi, m.content_en).slice(0, 220)}
+                      {t(getSubjectContentLang(m.subject_id, lang), m.content_hi, m.content_en).slice(0, 220)}
                     </p>
                     {m.locked && (
                       <button
@@ -286,7 +287,7 @@ export function SearchView({
                       </button>
                     </div>
                     <p className="mt-1 text-sm font-semibold text-[#F4F1E8]">
-                      {t(lang, q.question_hi, q.question_en)}
+                      {t(getSubjectContentLang(q.subject_id, lang), q.question_hi, q.question_en)}
                     </p>
                     {q.locked ? (
                       <button

@@ -32,7 +32,7 @@ import {
   NCERT_CHAPTER_UNIT_TITLES_FIRST_FLIGHT_POEMS,
 } from '../data/textbookCatalog.ts';
 import { apiRequest, buildPdfUrl, getSafeFirebaseStoragePdfUrl, t } from '../lib/api.ts';
-import { pickPdfForLang } from '../lib/langText.ts';
+import { getSubjectContentLang, pickPdfForLang } from '../lib/langText.ts';
 import { SubjectArtwork } from './SubjectArtwork.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
 import { OfficialTextbookCatalogSection } from './OfficialTextbookCatalogSection.tsx';
@@ -380,10 +380,10 @@ export function BookLibraryView({
                         )}
                       </div>
                       <h3 className="mt-1 text-sm font-bold text-[#F4F1E8]">
-                        {t(lang, ch.title_hi, ch.title_en)}
+                        {t(getSubjectContentLang(ch.subject_id, lang), ch.title_hi, ch.title_en)}
                       </h3>
                       <p className="mt-0.5 text-[11px] text-[#959BB0]">
-                        {t(lang, ch.unit_hi, ch.unit_en)}
+                        {t(getSubjectContentLang(ch.subject_id, lang), ch.unit_hi, ch.unit_en)}
                       </p>
                     </div>
 
@@ -424,7 +424,7 @@ export function BookLibraryView({
                                   setPdfModal({
                                     filename: pickedChapterPdf.filename || '',
                                     externalUrl: chapterPdf.bookPdfUrl || pickedChapterPdf.externalUrl,
-                                    title: `${ch.chapter_number}. ${t(lang, ch.title_hi, ch.title_en)}`,
+                                    title: `${ch.chapter_number}. ${t(getSubjectContentLang(ch.subject_id, lang), ch.title_hi, ch.title_en)}`,
                                   })
                                 }
                                 className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"

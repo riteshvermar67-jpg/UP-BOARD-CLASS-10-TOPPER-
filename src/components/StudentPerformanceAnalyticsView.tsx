@@ -32,6 +32,7 @@ import type {
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { t } from '../lib/api.ts';
+import { getSubjectContentLang } from '../lib/langText.ts';
 import { StudentPerformanceGraphs } from './StudentPerformanceGraphs.tsx';
 
 interface OverviewMetrics {
@@ -735,7 +736,7 @@ export function StudentPerformanceAnalyticsView({
                       </span>
                     </div>
                     <p className="truncate text-sm font-bold text-[#F4F1E8]">
-                      {t(lang, ch.title_hi, ch.title_en)}
+                      {t(getSubjectContentLang(ch.subject_id, lang), ch.title_hi, ch.title_en)}
                     </p>
                     <p className="font-mono-tabular text-[11px] text-[#C7C4B8]">
                       {t(lang, 'स्कोर:', 'Score:')}{' '}
@@ -807,7 +808,7 @@ export function StudentPerformanceAnalyticsView({
                       </span>
                     </div>
                     <p className="truncate text-sm font-bold text-[#F4F1E8]">
-                      {t(lang, ch.title_hi, ch.title_en)}
+                      {t(getSubjectContentLang(ch.subject_id, lang), ch.title_hi, ch.title_en)}
                     </p>
                     <p className="font-mono-tabular text-[11px] text-[#C7C4B8]">
                       {ch.reason === 'high_test_score' ? (

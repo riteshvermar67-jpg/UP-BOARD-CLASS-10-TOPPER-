@@ -33,6 +33,7 @@ import type {
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
+import { getSubjectContentLang } from '../lib/langText.ts';
 import { auth } from '../firebase.ts';
 import { isFirebaseStudentReady, syncOnlineTestResultToFirestore } from '../lib/firestoreSync.ts';
 
@@ -1338,7 +1339,7 @@ export function OnlineTestSeriesSection({
             </option>
             {chapters.map((ch) => (
               <option key={ch.id} value={String(ch.id)}>
-                {ch.chapter_number}. {t(lang, ch.title_hi, ch.title_en)}
+                {ch.chapter_number}. {t(getSubjectContentLang(ch.subject_id, lang), ch.title_hi, ch.title_en)}
               </option>
             ))}
           </select>

@@ -19,6 +19,7 @@ import type {
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
+import { getSubjectContentLang } from '../lib/langText.ts';
 
 interface Props {
   lang: Language;
@@ -177,11 +178,14 @@ export function McqBankView({
             <option value="all">
               {t(lang, `सभी ${chapters.length} अध्याय (${mcqs.length} MCQ)`, `All ${chapters.length} Chapters (${mcqs.length} MCQs)`)}
             </option>
-            {chapters.map((ch) => (
-              <option key={ch.id} value={ch.id}>
-                {ch.chapter_number}. {t(lang, ch.title_hi, ch.title_en)} ({ch.mcq_count || 0})
-              </option>
-            ))}
+            {chapters.map((ch) => {
+              const chLang = getSubjectContentLang(ch.subject_id, lang);
+              return (
+                <option key={ch.id} value={ch.id}>
+                  {ch.chapter_number}. {t(chLang, ch.title_hi, ch.title_en)} ({ch.mcq_count || 0})
+                </option>
+              );
+            })}
           </select>
         </div>
 
@@ -225,11 +229,12 @@ export function McqBankView({
         <div className="space-y-4">
           {filteredMcqs.map((q, idx) => {
             const selected = selections[q.id];
+            const contentLang = getSubjectContentLang(q.subject_id, lang);
             const options: { key: 'A' | 'B' | 'C' | 'D'; text: string }[] = [
-              { key: 'A', text: t(lang, q.option_a_hi, q.option_a_en) },
-              { key: 'B', text: t(lang, q.option_b_hi, q.option_b_en) },
-              { key: 'C', text: t(lang, q.option_c_hi, q.option_c_en) },
-              { key: 'D', text: t(lang, q.option_d_hi, q.option_d_en) },
+              { key: 'A', text: t(contentLang, q.option_a_hi, q.option_a_en) },
+              { key: 'B', text: t(contentLang, q.option_b_hi, q.option_b_en) },
+              { key: 'C', text: t(contentLang, q.option_c_hi, q.option_c_en) },
+              { key: 'D', text: t(contentLang, q.option_d_hi, q.option_d_en) },
             ];
             return (
               <div key={q.id} className="rounded-2xl border border-[#1E3766] bg-[#0B1830] p-5">
@@ -239,7 +244,7 @@ export function McqBankView({
                     <>
                       <span aria-hidden="true">·</span>
                       <span className="text-[#C7C4B8]">
-                        {t(lang, q.chapter_title_hi, q.chapter_title_en || q.chapter_title_hi)}
+                        {t(contentLang, q.chapter_title_hi, q.chapter_title_en || q.chapter_title_hi)}
                       </span>
                     </>
                   )}
@@ -253,7 +258,7 @@ export function McqBankView({
                 </div>
 
                 <h2 className="mt-2 text-base font-semibold text-[#F4F1E8]">
-                  {t(lang, q.question_hi, q.question_en)}
+                  {t(contentLang, q.question_hi, q.question_en)}
                 </h2>
 
                 {q.locked ? (
@@ -313,7 +318,7 @@ export function McqBankView({
                         <strong className="text-[#E8BE59]">
                           {t(lang, `सही उत्तर: विकल्प ${q.correct_option} — `, `Correct Option: ${q.correct_option} — `)}
                         </strong>
-                        {t(lang, q.explanation_hi || '', q.explanation_en || '')}
+                        {t(contentLang, q.explanation_hi || '', q.explanation_en || '')}
                       </div>
                     )}
                   </>

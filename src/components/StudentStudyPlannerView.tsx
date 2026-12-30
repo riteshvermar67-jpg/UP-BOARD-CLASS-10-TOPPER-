@@ -40,6 +40,7 @@ import type {
 } from '../types.ts';
 import { SUBJECTS } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
+import { getSubjectContentLang } from '../lib/langText.ts';
 import { auth } from '../firebase.ts';
 import {
   deletePlannerTaskFromFirestore,
@@ -576,7 +577,7 @@ export function StudentStudyPlannerView({
         subject: taskSubject,
         chapter_id: selectedChapter ? selectedChapter.id : null,
         chapter_title: selectedChapter
-          ? t(lang, selectedChapter.title_hi, selectedChapter.title_en || selectedChapter.title_hi)
+          ? t(getSubjectContentLang(selectedChapter.subject_id, lang), selectedChapter.title_hi, selectedChapter.title_en || selectedChapter.title_hi)
           : '',
         title: taskTitle.trim(),
         notes: taskNotes.trim(),
@@ -1216,7 +1217,7 @@ export function StudentStudyPlannerView({
                 <option value="">{t(lang, '-- कोई अध्याय नहीं --', '-- No specific chapter --')}</option>
                 {chaptersForTaskSubject.map((ch) => (
                   <option key={ch.id} value={ch.id}>
-                    {ch.chapter_number}. {t(lang, ch.title_hi, ch.title_en || ch.title_hi)}
+                    {ch.chapter_number}. {t(getSubjectContentLang(ch.subject_id, lang), ch.title_hi, ch.title_en || ch.title_hi)}
                   </option>
                 ))}
               </select>

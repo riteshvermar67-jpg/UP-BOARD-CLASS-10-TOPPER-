@@ -44,6 +44,7 @@ import { ensureClass10QaCounts } from './scripts/topUpClass10QaLib.mjs';
 import { ensureClass10McqCounts } from './scripts/topUpClass10McqLib.mjs';
 import { ensureHindiOnlyChapters } from './scripts/cleanHindiOnlyLib.mjs';
 import { ensureEnglishOnlyChapters } from './scripts/cleanEnglishOnlyLib.mjs';
+import { ensureMediumLanguageConsistency } from './scripts/enforceMediumLangLib.mjs';
 import {
   ALL_CMS_PRACTICE_MATERIALS,
   ALL_CMS_PRACTICE_MCQS,
@@ -9588,7 +9589,9 @@ app.get('/api/announcements', async (req, res) => {
   let sourceRows: Array<any> = [];
   let loadedFromSupabase = false;
   let supabaseError = '';
-  const sbClient = getSupabaseServerAdminClient() || getSupabaseAnonClient();
+  const sbServer = getSupabaseServerAdminClient();
+  const sbAnon = getSupabaseAnonClient();
+  const sbClient = sbServer || sbAnon;
   const sbPublicCfg = resolveRuntimeSupabaseConfig();
 
   // Strictly read published announcements from Supabase ONLY (never merge stale SQLite test data)
@@ -9601,7 +9604,22 @@ app.get('/api/announcements', async (req, res) => {
         .order('created_at', { ascending: false })
         .limit(30);
       if (error) {
-        supabaseError = error.message || 'Supabase announcements query failed';
+        if (sbServer && sbAnon && sbClient === sbServer) {
+          const fallback = await sbAnon
+            .from('announcements')
+            .select('*')
+            .eq('published', 1)
+            .order('created_at', { ascending: false })
+            .limit(30);
+          if (!fallback.error && Array.isArray(fallback.data)) {
+            sourceRows = fallback.data;
+            loadedFromSupabase = true;
+          } else {
+            supabaseError = fallback.error?.message || error.message || 'Supabase announcements query failed';
+          }
+        } else {
+          supabaseError = error.message || 'Supabase announcements query failed';
+        }
       } else if (Array.isArray(data)) {
         sourceRows = data;
         loadedFromSupabase = true;
@@ -11131,11 +11149,14 @@ app.get('/api/quick-items', async (req, res) => {
   const hasPremium = Boolean(req.authCtx?.hasPremium);
 
   const sbServer = getSupabaseServerAdminClient();
-  const sbClient = sbServer || getSupabaseAnonClient();
+  const sbAnon = getSupabaseAnonClient();
+  const sbClient = sbServer || sbAnon;
   const sbPublicCfg = resolveRuntimeSupabaseConfig();
+  const publicSelectCols =
+    'id, local_id, title, description, section_label, button_label, image_url, pdf_name, media_type, is_premium, published, created_at';
   const selectCols = sbServer
     ? 'id, local_id, title, description, section_label, button_label, target_url, image_url, pdf_url, pdf_name, media_type, is_premium, published, created_at'
-    : 'id, local_id, title, description, section_label, button_label, image_url, pdf_name, media_type, is_premium, published, created_at';
+    : publicSelectCols;
   let rows: any[] = [];
   let loadedFromSupabase = false;
   let supabaseError = '';
@@ -11144,14 +11165,27 @@ app.get('/api/quick-items', async (req, res) => {
     try {
       const { data, error } = await sbClient
         .from('admin_quick_items')
-        .select(
-          selectCols
-        )
+        .select(selectCols)
         .eq('published', 1)
         .order('created_at', { ascending: false })
         .limit(50);
       if (error) {
-        supabaseError = error.message || 'Supabase query failed';
+        if (sbServer && sbAnon && sbClient === sbServer) {
+          const fallback = await sbAnon
+            .from('admin_quick_items')
+            .select(publicSelectCols)
+            .eq('published', 1)
+            .order('created_at', { ascending: false })
+            .limit(50);
+          if (!fallback.error && Array.isArray(fallback.data)) {
+            rows = fallback.data;
+            loadedFromSupabase = true;
+          } else {
+            supabaseError = fallback.error?.message || error.message || 'Supabase query failed';
+          }
+        } else {
+          supabaseError = error.message || 'Supabase query failed';
+        }
       } else if (Array.isArray(data)) {
         rows = data;
         loadedFromSupabase = true;
@@ -11650,18 +11684,39 @@ app.get('/api/admin/quick-box/items', requireAdmin, async (req, res) => {
 
   if (type === 'custom') {
     let sbItems: any[] = [];
+    const sbAnon = getSupabaseAnonClient();
+    let loadedAdminList = false;
     if (sbAdmin) {
       try {
-        const { data } = await sbAdmin
+        const { data, error } = await sbAdmin
           .from('admin_quick_items')
           .select('id, title, section_label, description, image_url, created_at')
           .order('created_at', { ascending: false })
           .limit(50);
-        if (Array.isArray(data)) sbItems = data;
+        if (!error && Array.isArray(data)) {
+          sbItems = data;
+          loadedAdminList = true;
+        }
       } catch {
-        // ignore and check public REST
+        // ignore and fall back to publishable key read
       }
-    } else if (sbPublicCfg.configured) {
+    }
+    if (!loadedAdminList && sbAnon) {
+      try {
+        const { data } = await sbAnon
+          .from('admin_quick_items')
+          .select('id, title, section_label, description, image_url, created_at')
+          .order('created_at', { ascending: false })
+          .limit(50);
+        if (Array.isArray(data)) {
+          sbItems = data;
+          loadedAdminList = true;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (!loadedAdminList && sbPublicCfg.configured) {
       try {
         const headers: Record<string, string> = { apikey: sbPublicCfg.publishableKey };
         if (sbPublicCfg.keyFormat === 'jwt') {
@@ -21305,6 +21360,7 @@ seedDrawingKami4(db);
 // Synchronously ensure all Hindi subject chapters (starting with Ch 1 Mitrata) are strictly Hindi-only
 ensureHindiOnlyChapters(db);
 ensureEnglishOnlyChapters(db);
+ensureMediumLanguageConsistency(db);
 
 // Ensure attached Hindi Ch 1 (Mitrata) textbook PDF is wired and free
 ensureHindiChapter1TextbookPdf();
@@ -21354,6 +21410,7 @@ async function startServer() {
     await ensureClass10McqCounts(db);
     ensureHindiOnlyChapters(db);
     ensureEnglishOnlyChapters(db);
+    ensureMediumLanguageConsistency(db);
     ensureHindiChapter1TextbookPdf();
     enforceClass10FreePremiumRules();
     ensureClass10SubjectMockTests(db);

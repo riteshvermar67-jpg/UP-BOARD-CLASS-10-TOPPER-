@@ -18,7 +18,6 @@ import {
   FlaskConical,
   HelpCircle,
   Image as ImageIcon,
-  Languages,
   List,
   ListChecks,
   Lock,
@@ -44,9 +43,11 @@ import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
 import {
   extractNoteSectionForLang,
-  hasDevanagari,
+  getNoteFieldMode,
+  getSubjectContentLang,
   pickBilingualTextForLang,
   pickNotePdfFilename,
+  pickNoteTitleForLang,
 } from '../lib/langText.ts';
 import { auth } from '../firebase.ts';
 import { isFirebaseStudentReady, syncNoteBookmarkToFirestore } from '../lib/firestoreSync.ts';
@@ -787,7 +788,7 @@ export function NotesView({
                   {chaptersForSubject.map((ch) => (
                     <option key={ch.id} value={ch.id}>
                       {selectedSubject === 'all' ? `[${SUBJECT_MAP[ch.subject_id]?.name_hi}] ` : ''}
-                      {ch.chapter_number}. {t(lang, ch.title_hi, ch.title_en)}
+                      {ch.chapter_number}. {t(getSubjectContentLang(ch.subject_id, lang), ch.title_hi, ch.title_en)}
                     </option>
                   ))}
                 </select>
@@ -1002,26 +1003,28 @@ export function NotesView({
                     const isExpanded = expandedNoteId === note.id;
                     const activeSection = getActiveSection(note.id);
                     const isHindiOnly = note.subject === 'hindi';
-                    const effNoteLangMode = isHindiOnly ? 'hi' : noteLangMode;
+                    const isEnglishOnly = note.subject === 'english';
+                    const effContentLang = getSubjectContentLang(note.subject, lang);
+                    const effNoteLangMode: 'hi' | 'en' | 'both' = getNoteFieldMode(note.subject, lang, 'other');
+                    const effDefsLangMode: 'hi' | 'en' | 'both' = getNoteFieldMode(note.subject, lang, 'definitions');
+                    const effSummaryLangMode: 'hi' | 'en' | 'both' = getNoteFieldMode(note.subject, lang, 'summary');
                     const effectiveNotePdf = pickNotePdfFilename(
                       note.pdf_filename,
-                      effNoteLangMode === 'en' ? 'en' : lang
+                      effContentLang
                     );
                     const hasPdf = Boolean(effectiveNotePdf && !note.locked);
                     const displayChapterTitle = isHindiOnly
                       ? note.chapter
-                      : noteLangMode === 'en'
-                        ? note.chapter_title_en || (!hasDevanagari(note.chapter) ? note.chapter : `Chapter ${note.chapter_number || ''}`)
+                      : effContentLang === 'en'
+                        ? note.chapter_title_en || note.chapter
                         : note.chapter;
-                    const displayNoteTitle = isHindiOnly
-                      ? note.title
-                      : noteLangMode === 'en'
-                        ? note.chapter_title_en
-                          ? `${note.chapter_number ? `Chapter ${note.chapter_number}: ` : ''}${note.chapter_title_en}`
-                          : !hasDevanagari(note.title)
-                            ? note.title
-                            : `${note.chapter_number ? `Chapter ${note.chapter_number}: ` : ''}${displayChapterTitle}`
-                        : note.title;
+                    const displayNoteTitle = pickNoteTitleForLang(
+                      note.title,
+                      note.chapter_number,
+                      note.chapter,
+                      note.chapter_title_en,
+                      effNoteLangMode
+                    );
                     const sectionTabs = getSectionTabsForNote(note);
                     const quizState = chapterQuizByNote[note.id] || {
                       active: false,
@@ -1071,12 +1074,6 @@ export function NotesView({
                                   {!isHindiOnly && note.chapter_number ? `Ch.${note.chapter_number}: ` : ''}
                                   {displayChapterTitle}
                                 </span>
-                                {!isHindiOnly &&
-                                  noteLangMode !== 'en' &&
-                                  note.chapter_title_en &&
-                                  note.chapter_title_en !== note.chapter && (
-                                    <span className="text-[11px]">({note.chapter_title_en})</span>
-                                  )}
                                 <span aria-hidden="true">·</span>
                                 {note.verified ? (
                                   <span
@@ -1201,7 +1198,7 @@ export function NotesView({
                                   </h3>
                                   {note.introduction && (
                                     <p className={`max-w-lg text-xs leading-5 line-clamp-2 ${mutedText}`}>
-                                      {note.introduction}
+                                      {extractNoteSectionForLang(note.introduction, effNoteLangMode, isHindiOnly ? '' : note.englishExplanation) || note.introduction}
                                     </p>
                                   )}
                                   <p className={`max-w-lg text-xs leading-5 ${mutedText}`}>
@@ -1270,93 +1267,31 @@ export function NotesView({
                                       <h3 className={`font-bold ${headingFontCls} ${accentHeading}`}>
                                         {isHindiOnly
                                           ? '1. अध्याय परिचय एवं व्याख्या'
-                                          : t(
-                                              lang,
-                                              '1. अध्याय परिचय एवं व्याख्या (Hindi + English)',
-                                              '1. Chapter Explanation (Hindi + English)'
-                                            )}
+                                          : isEnglishOnly
+                                            ? '1. Chapter Explanation'
+                                            : t(lang, '1. अध्याय परिचय एवं व्याख्या', '1. Chapter Explanation')}
                                       </h3>
-                                      {!isHindiOnly && (
-                                        <div className="inline-flex items-center gap-0.5 rounded-lg border border-[#1E3766] bg-[#071124] p-0.5 text-[11px]">
-                                          <button
-                                            type="button"
-                                            onClick={() => setNoteLangMode('hi')}
-                                            className={`rounded-md px-2 py-1 font-bold ${
-                                              noteLangMode === 'hi'
-                                                ? 'bg-[#D9A93E] text-[#071124]'
-                                                : 'text-[#C7C4B8] hover:text-white'
-                                            }`}
-                                          >
-                                            हिंदी
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => setNoteLangMode('en')}
-                                            className={`rounded-md px-2 py-1 font-bold ${
-                                              noteLangMode === 'en'
-                                                ? 'bg-[#D9A93E] text-[#071124]'
-                                                : 'text-[#C7C4B8] hover:text-white'
-                                            }`}
-                                          >
-                                            English
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => setNoteLangMode('both')}
-                                            className={`rounded-md px-2 py-1 font-bold ${
-                                              noteLangMode === 'both'
-                                                ? 'bg-[#D9A93E] text-[#071124]'
-                                                : 'text-[#C7C4B8] hover:text-white'
-                                            }`}
-                                          >
-                                            {t(lang, 'दोनों', 'Both')}
-                                          </button>
-                                        </div>
-                                      )}
                                     </div>
 
-                                    {effNoteLangMode !== 'en' && (
-                                      <div>
-                                        <h4 className={`text-xs font-bold ${accentHeading}`}>
-                                          {isHindiOnly
-                                            ? 'सरल हिन्दी नोट्स'
-                                            : t(lang, 'सरल हिन्दी व्याख्या (Hindi Notes)', 'Easy Hindi Explanation')}
-                                        </h4>
-                                        <p className={`mt-1.5 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
-                                          {note.introduction ||
-                                            t(
-                                              lang,
-                                              'इस खंड की सामग्री अभी एडमिन द्वारा जोड़ी जानी शेष है।',
-                                              'This section has not been filled yet.'
-                                            )}
-                                        </p>
-                                      </div>
-                                    )}
-
-                                    {!isHindiOnly &&
-                                      effNoteLangMode !== 'hi' &&
-                                      note.englishExplanation &&
-                                      note.englishExplanation.trim().length > 0 && (
-                                      <div
-                                        className={`rounded-xl border p-4 ${
-                                          isLight
-                                            ? 'border-sky-200 bg-sky-50/70'
-                                            : 'border-sky-500/30 bg-sky-950/25'
-                                        }`}
-                                      >
-                                        <h4
-                                          className={`flex items-center gap-1.5 font-bold ${headingFontCls} ${
-                                            isLight ? 'text-sky-900' : 'text-sky-300'
-                                          }`}
-                                        >
-                                          <Languages className="h-4 w-4" />
-                                          <span>English Explanation</span>
-                                        </h4>
-                                        <p className={`mt-2 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
-                                          {note.englishExplanation}
-                                        </p>
-                                      </div>
-                                    )}
+                                    <div>
+                                      <h4 className={`text-xs font-bold ${accentHeading}`}>
+                                        {effNoteLangMode === 'en'
+                                          ? 'Chapter Notes'
+                                          : 'सरल हिन्दी नोट्स'}
+                                      </h4>
+                                      <p className={`mt-1.5 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
+                                        {extractNoteSectionForLang(
+                                          note.introduction,
+                                          effNoteLangMode,
+                                          isHindiOnly ? '' : note.englishExplanation
+                                        ) ||
+                                          t(
+                                            lang,
+                                            'इस खंड की सामग्री अभी एडमिन द्वारा जोड़ी जानी शेष है।',
+                                            'This section has not been filled yet.'
+                                          )}
+                                      </p>
+                                    </div>
                                   </section>
                                 )}
 
@@ -1369,7 +1304,7 @@ export function NotesView({
                                         : t(lang, '2. महत्वपूर्ण परिभाषाएँ (Important Definitions)', '2. Important Definitions')}
                                     </h3>
                                     <p className={`mt-2.5 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
-                                      {extractNoteSectionForLang(note.definitions, effNoteLangMode, isHindiOnly ? '' : note.englishExplanation) ||
+                                      {extractNoteSectionForLang(note.definitions, effDefsLangMode, isHindiOnly ? '' : note.englishExplanation) ||
                                         t(
                                           lang,
                                           'इस खंड की सामग्री अभी एडमिन द्वारा जोड़ी जानी शेष है।',
@@ -1460,7 +1395,7 @@ export function NotesView({
                                             {t(lang, 'प्रमुख सूत्र व समीकरण (Key Formulas & Equations)', 'Key Formulas & Equations')}
                                           </p>
                                           <p className={`mt-2 whitespace-pre-line font-mono ${bodyFontCls} ${bodyText}`}>
-                                            {extractNoteSectionForLang(note.scienceFormulas, noteLangMode)}
+                                            {extractNoteSectionForLang(note.scienceFormulas, effNoteLangMode)}
                                           </p>
                                         </div>
                                       ) : null}
@@ -1472,7 +1407,7 @@ export function NotesView({
                                             <span>{t(lang, 'नामांकित चित्र गाइड (Diagram Guide)', 'Labelled Diagram Guide')}</span>
                                           </p>
                                           <p className={`mt-2 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
-                                            {extractNoteSectionForLang(note.scienceDiagrams, noteLangMode)}
+                                            {extractNoteSectionForLang(note.scienceDiagrams, effNoteLangMode)}
                                           </p>
                                         </div>
                                       ) : null}
@@ -1855,7 +1790,7 @@ export function NotesView({
                                         : t(lang, 'अध्याय सारांश (Chapter Summary)', 'Chapter Summary')}
                                     </h3>
                                     <p className={`mt-2.5 whitespace-pre-line ${bodyFontCls} ${bodyText}`}>
-                                      {extractNoteSectionForLang(note.summary, effNoteLangMode, isHindiOnly ? '' : note.englishExplanation) ||
+                                      {extractNoteSectionForLang(note.summary, effSummaryLangMode, isHindiOnly ? '' : note.englishExplanation) ||
                                         t(
                                           lang,
                                           'इस खंड की सामग्री अभी एडमिन द्वारा जोड़ी जानी शेष है।',
@@ -1877,7 +1812,7 @@ export function NotesView({
                                         <ChevronLeft className="h-4 w-4" />
                                         <span className="truncate max-w-[200px]">
                                           {t(lang, 'पिछला:', 'Prev:')} {prevChapter.chapter_number}.{' '}
-                                          {t(lang, prevChapter.title_hi, prevChapter.title_en)}
+                                          {t(getSubjectContentLang(prevChapter.subject_id, lang), prevChapter.title_hi, prevChapter.title_en)}
                                         </span>
                                       </button>
                                     ) : (
@@ -1892,7 +1827,7 @@ export function NotesView({
                                       >
                                         <span className="truncate max-w-[200px]">
                                           {t(lang, 'अगला:', 'Next:')} {nextChapter.chapter_number}.{' '}
-                                          {t(lang, nextChapter.title_hi, nextChapter.title_en)}
+                                          {t(getSubjectContentLang(nextChapter.subject_id, lang), nextChapter.title_hi, nextChapter.title_en)}
                                         </span>
                                         <ChevronRight className="h-4 w-4" />
                                       </button>

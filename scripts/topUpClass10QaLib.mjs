@@ -104,7 +104,8 @@ function parseIntroFacts(text, ch) {
   const enLines = enBlock
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l && !/^【/.test(l));
+    .filter((l) => l && !/^【/.test(l) && !/[\u0900-\u097F]/.test(l));
+  const enSummaryText = enLines.join('\n').trim();
   const out = [];
   const lines = hiBlock
     .split('\n')
@@ -117,12 +118,14 @@ function parseIntroFacts(text, ch) {
     if (b.length >= 30 && curHead && curHead.length >= 3 && curHead.length <= 70) {
       if (!/^(परिचय|सरल हिन्दी नोट्स|मुख्य बिंदु)$/i.test(curHead)) {
         const cleanHead = curHead.replace(/^\d+\.\s*/, '').trim();
+        const parenEn = cleanHead.match(/\(([A-Za-z][A-Za-z0-9\s,&.\-–—/]+)\)/);
+        const enTopic = parenEn ? parenEn[1].trim() : ch.title_en;
         out.push({
           preferredCat: b.length > 180 ? 'long_answer' : 'short_answer',
           q_hi: `पाठ के आधार पर ‘${cleanHead}’ को स्पष्ट कीजिए।`,
-          q_en: `Explain '${cleanHead}' based on the chapter ${ch.title_en}.`,
+          q_en: `Explain '${enTopic}' based on the chapter ${ch.title_en}.`,
           a_hi: b,
-          a_en: enLines.length ? `${cleanHead}: ${b}` : b,
+          a_en: enSummaryText || `Key points for ${enTopic} from ${ch.title_en}.`,
           content_label: 'practice',
           exam_year: null,
           verified_by: 'UP Board Syllabus (Important Practice)',
@@ -144,12 +147,14 @@ function parseIntroFacts(text, ch) {
       if (ci >= 2 && ci <= 55 && clean.slice(ci + 1).trim().length >= 14) {
         const term = clean.slice(0, ci).trim();
         const desc = clean.slice(ci + 1).trim();
+        const parenEn = term.match(/\(([A-Za-z][A-Za-z0-9\s,&.\-–—/]+)\)/);
+        const enTopic = parenEn ? parenEn[1].trim() : ch.title_en;
         out.push({
           preferredCat: 'short_answer',
           q_hi: `‘${term}’ के विषय में संक्षेप में समझाइए।`,
-          q_en: `Explain briefly about '${term}' in context of ${ch.title_en}.`,
+          q_en: `Explain briefly about '${enTopic}' in context of ${ch.title_en}.`,
           a_hi: `${term}: ${desc}`,
-          a_en: `${term}: ${desc}`,
+          a_en: enSummaryText || `Key facts about ${enTopic} from ${ch.title_en}.`,
           content_label: 'practice',
           exam_year: null,
           verified_by: 'UP Board Syllabus (Important Practice)',

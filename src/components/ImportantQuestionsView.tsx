@@ -22,6 +22,7 @@ import type {
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
+import { getSubjectContentLang } from '../lib/langText.ts';
 
 interface Props {
   lang: Language;
@@ -226,11 +227,14 @@ export function ImportantQuestionsView({
             <option value="all">
               {t(lang, `सभी ${chapters.length} अध्याय`, `All ${chapters.length} Chapters`)}
             </option>
-            {chapters.map((ch) => (
-              <option key={ch.id} value={ch.id}>
-                {ch.chapter_number}. {t(lang, ch.title_hi, ch.title_en)}
-              </option>
-            ))}
+            {chapters.map((ch) => {
+              const chLang = getSubjectContentLang(ch.subject_id, lang);
+              return (
+                <option key={ch.id} value={ch.id}>
+                  {ch.chapter_number}. {t(chLang, ch.title_hi, ch.title_en)}
+                </option>
+              );
+            })}
           </select>
         </div>
 
@@ -312,6 +316,7 @@ export function ImportantQuestionsView({
         <div className="space-y-4">
           {filteredQuestions.map((qa, idx) => {
             const expanded = Boolean(expandedIds[qa.id]);
+            const contentLang = getSubjectContentLang(qa.subject_id, lang);
             return (
               <article key={qa.id} className="rounded-2xl border border-[#1E3766] bg-[#0B1830] p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#959BB0]">
@@ -325,7 +330,7 @@ export function ImportantQuestionsView({
                       <>
                         <span aria-hidden="true">·</span>
                         <span className="text-[#C7C4B8]">
-                          {t(lang, qa.chapter_title_hi, qa.chapter_title_en || qa.chapter_title_hi)}
+                          {t(contentLang, qa.chapter_title_hi, qa.chapter_title_en || qa.chapter_title_hi)}
                         </span>
                       </>
                     )}
@@ -368,7 +373,7 @@ export function ImportantQuestionsView({
                 </div>
 
                 <h2 className="mt-2.5 text-base font-bold text-[#F4F1E8]">
-                  {t(lang, qa.title_hi, qa.title_en)}
+                  {t(contentLang, qa.title_hi, qa.title_en)}
                 </h2>
 
                 <div className="mt-4">
@@ -397,7 +402,7 @@ export function ImportantQuestionsView({
                       </button>
                       {expanded && (
                         <div className="mt-3 rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-sm leading-7 text-[#E6E2D6] whitespace-pre-line">
-                          {t(lang, qa.answer_hi, qa.answer_en)}
+                          {t(contentLang, qa.answer_hi, qa.answer_en)}
                         </div>
                       )}
                     </>

@@ -43,7 +43,14 @@ import type {
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { NCERT_CHAPTER_UNIT_TITLES_FIRST_FLIGHT_POEMS } from '../data/textbookCatalog.ts';
 import { apiRequest, buildPdfUrl, getSafeFirebaseStoragePdfUrl, t } from '../lib/api.ts';
-import { pickNotePdfFilename, pickPdfForLang } from '../lib/langText.ts';
+import {
+  extractNoteSectionForLang,
+  getNoteFieldMode,
+  getSubjectContentLang,
+  pickNotePdfFilename,
+  pickNoteTitleForLang,
+  pickPdfForLang,
+} from '../lib/langText.ts';
 import { formatFileSize } from '../lib/firebaseStorage.ts';
 import { auth } from '../firebase.ts';
 import {
@@ -112,6 +119,10 @@ export function SubjectDetailView({
   const [chapters, setChapters] = useState<ChapterItem[]>([]);
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
   const [cmsPdfs, setCmsPdfs] = useState<CmsPdfItem[]>([]);
+  const contentLang = getSubjectContentLang(subjectId, lang);
+  const noteOtherMode = getNoteFieldMode(subjectId, lang, 'other');
+  const noteDefsMode = getNoteFieldMode(subjectId, lang, 'definitions');
+  const noteSummaryMode = getNoteFieldMode(subjectId, lang, 'summary');
   const [subjectPyqs, setSubjectPyqs] = useState<PyqQuestionItem[]>([]);
   const [mcqs, setMcqs] = useState<McqQuestion[]>([]);
   const [selectedChapterId, setSelectedChapterId] = useState<number | 'all'>(initialChapterId);
@@ -254,7 +265,7 @@ export function SubjectDetailView({
   const groupedChapters = useMemo(() => {
     const groups: { unit: string; items: ChapterItem[] }[] = [];
     for (const ch of visibleSyllabusChapters) {
-      const unitLabel = t(lang, ch.unit_hi, ch.unit_en);
+      const unitLabel = t(contentLang, ch.unit_hi, ch.unit_en);
       let group = groups.find((g) => g.unit === unitLabel);
       if (!group) {
         group = { unit: unitLabel, items: [] };
@@ -730,7 +741,7 @@ export function SubjectDetailView({
                   <option value="all">{t(lang, 'सभी अध्याय (All Chapters)', 'All Chapters')}</option>
                   {chapters.map((ch) => (
                     <option key={ch.id} value={ch.id}>
-                      {ch.chapter_number}. {t(lang, ch.title_hi, ch.title_en)}
+                      {ch.chapter_number}. {t(contentLang, ch.title_hi, ch.title_en)}
                     </option>
                   ))}
                 </select>
@@ -872,7 +883,7 @@ export function SubjectDetailView({
                             {t(lang, `अध्याय ${openedChapter.chapter_number}`, `Chapter ${openedChapter.chapter_number}`)}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span>{t(lang, openedChapter.unit_hi, openedChapter.unit_en)}</span>
+                          <span>{t(contentLang, openedChapter.unit_hi, openedChapter.unit_en)}</span>
                           {openedChapter.marks_weightage && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -881,10 +892,10 @@ export function SubjectDetailView({
                           )}
                         </div>
                         <h2 className="text-xl font-bold text-[#F4F1E8] sm:text-2xl">
-                          {t(lang, openedChapter.title_hi, openedChapter.title_en)}
+                          {t(contentLang, openedChapter.title_hi, openedChapter.title_en)}
                         </h2>
                         <p className="text-sm leading-relaxed text-[#C7C4B8]">
-                          {t(lang, openedChapter.syllabus_notes_hi, openedChapter.syllabus_notes_en)}
+                          {t(contentLang, openedChapter.syllabus_notes_hi, openedChapter.syllabus_notes_en)}
                         </p>
                       </div>
 
@@ -1117,9 +1128,13 @@ export function SubjectDetailView({
                                   {t(lang, 'अध्याय स्टडी नोट्स PDF', 'Chapter Study Notes PDF')}
                                 </span>
                                 <h4 className="mt-1 text-sm font-bold text-[#F4F1E8]">
-                                  {lang === 'en' && chapterStudyNote.chapter_title_en
-                                    ? `Chapter ${chapterStudyNote.chapter_number || ''}: ${chapterStudyNote.chapter_title_en}`
-                                    : chapterStudyNote.title}
+                                  {pickNoteTitleForLang(
+                                    chapterStudyNote.title,
+                                    chapterStudyNote.chapter_number,
+                                    chapterStudyNote.chapter,
+                                    chapterStudyNote.chapter_title_en,
+                                    noteOtherMode
+                                  )}
                                 </h4>
                               </div>
                               <div className="mt-3 flex flex-wrap gap-2">
@@ -1128,10 +1143,13 @@ export function SubjectDetailView({
                                   onClick={() =>
                                     setPdfModal({
                                       filename: effectiveChapterNotePdf,
-                                      title:
-                                        lang === 'en' && chapterStudyNote.chapter_title_en
-                                          ? `Chapter ${chapterStudyNote.chapter_number || ''}: ${chapterStudyNote.chapter_title_en}`
-                                          : chapterStudyNote.title,
+                                      title: pickNoteTitleForLang(
+                                        chapterStudyNote.title,
+                                        chapterStudyNote.chapter_number,
+                                        chapterStudyNote.chapter,
+                                        chapterStudyNote.chapter_title_en,
+                                        noteOtherMode
+                                      ),
                                     })
                                   }
                                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#D9A93E] px-3.5 py-2 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
@@ -1229,10 +1247,10 @@ export function SubjectDetailView({
                             <span>{t(lang, `स्रोत: ${note.verified_by}`, `Source: ${note.verified_by}`)}</span>
                           </div>
                           <h3 className="mt-2 text-lg font-bold text-[#F4F1E8]">
-                            {t(lang, note.title_hi, note.title_en)}
+                            {t(contentLang, note.title_hi, note.title_en)}
                           </h3>
                           <div className="mt-3 whitespace-pre-line text-sm leading-7 text-[#D9D6CA]">
-                            {t(lang, note.content_hi, note.content_en)}
+                            {t(contentLang, note.content_hi, note.content_en)}
                           </div>
                           {note.locked ? (
                             <div className="mt-4">
@@ -1256,7 +1274,7 @@ export function SubjectDetailView({
                                 onClick={() =>
                                   setPdfModal({
                                     filename: note.pdf_filename!,
-                                    title: t(lang, note.title_hi, note.title_en),
+                                    title: t(contentLang, note.title_hi, note.title_en),
                                   })
                                 }
                                 className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#D9A93E] px-4 py-2 text-xs font-semibold text-[#071124] hover:bg-[#E8BE59]"
@@ -1296,7 +1314,11 @@ export function SubjectDetailView({
                           <span>{chapterStudyNote.source}</span>
                         </div>
                         <div className="mt-3 whitespace-pre-line text-sm leading-7 text-[#E6E2D6]">
-                          {chapterStudyNote.definitions}
+                          {extractNoteSectionForLang(
+                            chapterStudyNote.definitions,
+                            noteDefsMode,
+                            subjectId === 'hindi' ? '' : chapterStudyNote.englishExplanation
+                          ) || chapterStudyNote.definitions}
                         </div>
                       </article>
                       {chapterStudyNote.summary && (
@@ -1307,7 +1329,11 @@ export function SubjectDetailView({
                               : t(lang, 'त्वरित रिवीजन सारांश', 'Quick Revision Summary')}
                           </h3>
                           <div className="mt-2 whitespace-pre-line text-sm leading-7 text-[#D9D6CA]">
-                            {chapterStudyNote.summary}
+                            {extractNoteSectionForLang(
+                              chapterStudyNote.summary,
+                              noteSummaryMode,
+                              subjectId === 'hindi' ? '' : chapterStudyNote.englishExplanation
+                            ) || chapterStudyNote.summary}
                           </div>
                         </article>
                       )}
@@ -1368,10 +1394,10 @@ export function SubjectDetailView({
                             )}
                           </div>
                           <h3 className="mt-2 text-base font-bold text-[#F4F1E8]">
-                            {t(lang, qa.title_hi, qa.title_en)}
+                            {t(contentLang, qa.title_hi, qa.title_en)}
                           </h3>
                           {qa.content_hi && (
-                            <p className="mt-1 text-sm text-[#C7C4B8]">{t(lang, qa.content_hi, qa.content_en)}</p>
+                            <p className="mt-1 text-sm text-[#C7C4B8]">{t(contentLang, qa.content_hi, qa.content_en)}</p>
                           )}
                           <div className="mt-4">
                             {qa.locked ? (
@@ -1401,7 +1427,7 @@ export function SubjectDetailView({
                                 </button>
                                 {expanded && (
                                   <div className="mt-3 rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-sm leading-7 text-[#E6E2D6] whitespace-pre-line">
-                                    {t(lang, qa.answer_hi, qa.answer_en)}
+                                    {t(contentLang, qa.answer_hi, qa.answer_en)}
                                   </div>
                                 )}
                               </>
@@ -1427,10 +1453,10 @@ export function SubjectDetailView({
                       const isRevealed = Boolean(revealedMcqIds[q.id]);
                       const showAnswer = Boolean(selected || isRevealed);
                       const options: { key: 'A' | 'B' | 'C' | 'D'; text: string }[] = [
-                        { key: 'A', text: t(lang, q.option_a_hi, q.option_a_en) },
-                        { key: 'B', text: t(lang, q.option_b_hi, q.option_b_en) },
-                        { key: 'C', text: t(lang, q.option_c_hi, q.option_c_en) },
-                        { key: 'D', text: t(lang, q.option_d_hi, q.option_d_en) },
+                        { key: 'A', text: t(contentLang, q.option_a_hi, q.option_a_en) },
+                        { key: 'B', text: t(contentLang, q.option_b_hi, q.option_b_en) },
+                        { key: 'C', text: t(contentLang, q.option_c_hi, q.option_c_en) },
+                        { key: 'D', text: t(contentLang, q.option_d_hi, q.option_d_en) },
                       ];
                       const correctOptText = options.find((o) => o.key === q.correct_option)?.text || '';
                       return (
@@ -1441,7 +1467,7 @@ export function SubjectDetailView({
                             {renderContentLabel(q.content_label)}
                           </div>
                           <h3 className="mt-2 text-base font-semibold text-[#F4F1E8]">
-                            {t(lang, q.question_hi, q.question_en)}
+                            {t(contentLang, q.question_hi, q.question_en)}
                           </h3>
                           {q.locked ? (
                             <div className="mt-4">
@@ -1534,7 +1560,7 @@ export function SubjectDetailView({
                                       `Correct Option: ${q.correct_option}${correctOptText ? ` (${correctOptText})` : ''} — `
                                     )}
                                   </strong>
-                                  {t(lang, q.explanation_hi || '', q.explanation_en || '')}
+                                  {t(contentLang, q.explanation_hi || '', q.explanation_en || '')}
                                 </div>
                               )}
                             </>
@@ -1555,7 +1581,7 @@ export function SubjectDetailView({
                         {t(lang, 'अध्यायवार OMR प्रैक्टिस टेस्ट', 'Chapter-Wise OMR Practice Test')}
                       </p>
                       <h3 className="text-xl font-bold text-[#F4F1E8]">
-                        {t(lang, openedChapter.title_hi, openedChapter.title_en)}
+                        {t(contentLang, openedChapter.title_hi, openedChapter.title_en)}
                       </h3>
                       <p className="text-sm text-[#C7C4B8]">
                         {t(
@@ -1639,7 +1665,7 @@ export function SubjectDetailView({
                                       )}
                                     </div>
                                     <p className="mt-2.5 text-sm font-semibold text-[#F4F1E8] whitespace-pre-line">
-                                      {pyq.question}
+                                      {contentLang === 'en' && pyq.questionEn ? pyq.questionEn : pyq.question}
                                     </p>
                                     {pyq.locked ? (
                                       <div className="mt-3">
@@ -1679,9 +1705,11 @@ export function SubjectDetailView({
                                         )}
                                         <div className="rounded-xl border border-[#1E3766] bg-[#0B1830] p-4 text-xs leading-6 text-[#E6E2D6] whitespace-pre-line">
                                           <p className="font-semibold text-[#E8BE59]">
-                                            {t(lang, 'सत्यापित उत्तर:', 'Verified Answer:')} {pyq.correctAnswer}
+                                            {t(lang, 'सत्यापित उत्तर:', 'Verified Answer:')} {contentLang === 'en' && pyq.answerEn ? pyq.answerEn : pyq.correctAnswer}
                                           </p>
-                                          {pyq.explanation && <p className="mt-1.5 text-[#C7C4B8]">{pyq.explanation}</p>}
+                                          {(contentLang === 'en' ? (pyq.explanationEn || pyq.explanation) : pyq.explanation) && (
+                                            <p className="mt-1.5 text-[#C7C4B8]">{contentLang === 'en' && pyq.explanationEn ? pyq.explanationEn : pyq.explanation}</p>
+                                          )}
                                         </div>
                                       </div>
                                     )}
@@ -1732,7 +1760,7 @@ export function SubjectDetailView({
                                   <span className="font-mono-tabular">{pyq.marks} {t(lang, 'अंक', 'Marks')}</span>
                                 </div>
                                 <p className="mt-2.5 text-sm font-semibold text-[#F4F1E8] whitespace-pre-line">
-                                  {pyq.question}
+                                  {contentLang === 'en' && pyq.questionEn ? pyq.questionEn : pyq.question}
                                 </p>
                                 {pyq.locked ? (
                                   <div className="mt-3">
@@ -1748,9 +1776,11 @@ export function SubjectDetailView({
                                 ) : (
                                   <div className="mt-3 rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-xs leading-6 text-[#E6E2D6] whitespace-pre-line">
                                     <p className="font-semibold text-[#E8BE59]">
-                                      {t(lang, 'सत्यापित उत्तर:', 'Verified Answer:')} {pyq.correctAnswer}
+                                      {t(lang, 'सत्यापित उत्तर:', 'Verified Answer:')} {contentLang === 'en' && pyq.answerEn ? pyq.answerEn : pyq.correctAnswer}
                                     </p>
-                                    {pyq.explanation && <p className="mt-1.5 text-[#C7C4B8]">{pyq.explanation}</p>}
+                                    {(contentLang === 'en' ? (pyq.explanationEn || pyq.explanation) : pyq.explanation) && (
+                                      <p className="mt-1.5 text-[#C7C4B8]">{contentLang === 'en' && pyq.explanationEn ? pyq.explanationEn : pyq.explanation}</p>
+                                    )}
                                   </div>
                                 )}
                               </article>
@@ -1896,11 +1926,11 @@ export function SubjectDetailView({
                                     )}
                                 </div>
                                 <h3 className="flex items-center gap-1.5 text-base font-semibold text-[#F4F1E8] transition-colors group-hover:text-[#F6DC8C]">
-                                  <span>{t(lang, ch.title_hi, ch.title_en)}</span>
+                                  <span>{t(contentLang, ch.title_hi, ch.title_en)}</span>
                                   <ChevronRight className="h-4 w-4 shrink-0 text-[#E8BE59] opacity-70 transition-transform group-hover:translate-x-0.5 group-hover:opacity-100" />
                                 </h3>
                                 <p className="line-clamp-2 text-xs leading-relaxed text-[#C7C4B8] sm:text-sm">
-                                  {t(lang, ch.syllabus_notes_hi, ch.syllabus_notes_en)}
+                                  {t(contentLang, ch.syllabus_notes_hi, ch.syllabus_notes_en)}
                                 </p>
                               </button>
 
@@ -2399,7 +2429,7 @@ export function SubjectDetailView({
                                 {t(lang, `अध्याय ${ch.chapter_number}`, `Chapter ${ch.chapter_number}`)}
                               </span>
                               <span>·</span>
-                              <span>{t(lang, ch.unit_hi, ch.unit_en)}</span>
+                              <span>{t(contentLang, ch.unit_hi, ch.unit_en)}</span>
                               {ch.marks_weightage && (
                                 <>
                                   <span>·</span>
@@ -2428,12 +2458,12 @@ export function SubjectDetailView({
                               )}
                             </div>
                             <h4 className="text-sm font-bold text-[#F4F1E8] sm:text-base">
-                              {t(lang, ch.title_hi, ch.title_en)}
+                              {t(contentLang, ch.title_hi, ch.title_en)}
                             </h4>
                             <p className="text-xs text-[#C7C4B8]">
                               {primaryBookPdf
-                                ? pickPdfForLang(primaryBookPdf, lang).title
-                                : t(lang, ch.syllabus_notes_hi, ch.syllabus_notes_en)}
+                                ? pickPdfForLang(primaryBookPdf, contentLang).title
+                                : t(contentLang, ch.syllabus_notes_hi, ch.syllabus_notes_en)}
                             </p>
                           </div>
 
@@ -2958,7 +2988,7 @@ export function SubjectDetailView({
                       {note.chapter_title_hi && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span>{t(lang, note.chapter_title_hi, note.chapter_title_en || note.chapter_title_hi)}</span>
+                          <span>{t(contentLang, note.chapter_title_hi, note.chapter_title_en || note.chapter_title_hi)}</span>
                         </>
                       )}
                     </div>
@@ -2966,11 +2996,11 @@ export function SubjectDetailView({
                   </div>
 
                   <h3 className="mt-2 text-lg font-bold text-[#F4F1E8]">
-                    {t(lang, note.title_hi, note.title_en)}
+                    {t(contentLang, note.title_hi, note.title_en)}
                   </h3>
 
                   <div className="mt-3 whitespace-pre-line text-sm leading-7 text-[#D9D6CA]">
-                    {t(lang, note.content_hi, note.content_en)}
+                    {t(contentLang, note.content_hi, note.content_en)}
                   </div>
 
                   {note.locked ? (
@@ -3107,10 +3137,10 @@ export function SubjectDetailView({
                   </div>
 
                   <h3 className="mt-2 text-base font-bold text-[#F4F1E8]">
-                    {t(lang, qa.title_hi, qa.title_en)}
+                    {t(contentLang, qa.title_hi, qa.title_en)}
                   </h3>
                   {qa.content_hi && (
-                    <p className="mt-1 text-sm text-[#C7C4B8]">{t(lang, qa.content_hi, qa.content_en)}</p>
+                    <p className="mt-1 text-sm text-[#C7C4B8]">{t(contentLang, qa.content_hi, qa.content_en)}</p>
                   )}
 
                   <div className="mt-4">
@@ -3142,7 +3172,7 @@ export function SubjectDetailView({
 
                         {expanded && (
                           <div className="mt-4 rounded-xl border border-[#1E3766] bg-[#071124] p-4 text-sm leading-7 text-[#E6E2D6] whitespace-pre-line">
-                            {t(lang, qa.answer_hi, qa.answer_en) ||
+                            {t(contentLang, qa.answer_hi, qa.answer_en) ||
                               t(lang, 'उत्तर उपलब्ध नहीं है।', 'No answer text provided.')}
                           </div>
                         )}
@@ -3192,10 +3222,10 @@ export function SubjectDetailView({
               const isRevealed = Boolean(revealedMcqIds[q.id]);
               const showAnswer = Boolean(selected || isRevealed);
               const options: { key: 'A' | 'B' | 'C' | 'D'; text: string }[] = [
-                { key: 'A', text: t(lang, q.option_a_hi, q.option_a_en) },
-                { key: 'B', text: t(lang, q.option_b_hi, q.option_b_en) },
-                { key: 'C', text: t(lang, q.option_c_hi, q.option_c_en) },
-                { key: 'D', text: t(lang, q.option_d_hi, q.option_d_en) },
+                { key: 'A', text: t(contentLang, q.option_a_hi, q.option_a_en) },
+                { key: 'B', text: t(contentLang, q.option_b_hi, q.option_b_en) },
+                { key: 'C', text: t(contentLang, q.option_c_hi, q.option_c_en) },
+                { key: 'D', text: t(contentLang, q.option_d_hi, q.option_d_en) },
               ];
               const correctOptText = options.find((o) => o.key === q.correct_option)?.text || '';
 
@@ -3208,12 +3238,12 @@ export function SubjectDetailView({
                     {q.chapter_title_hi && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span>{t(lang, q.chapter_title_hi, q.chapter_title_en || q.chapter_title_hi)}</span>
+                        <span>{t(contentLang, q.chapter_title_hi, q.chapter_title_en || q.chapter_title_hi)}</span>
                       </>
                     )}
                   </div>
                   <h3 className="mt-2 text-base font-semibold text-[#F4F1E8]">
-                    {t(lang, q.question_hi, q.question_en)}
+                    {t(contentLang, q.question_hi, q.question_en)}
                   </h3>
 
                   {q.locked ? (
@@ -3309,7 +3339,7 @@ export function SubjectDetailView({
                               `Correct Option: ${q.correct_option}${correctOptText ? ` (${correctOptText})` : ''} — `
                             )}
                           </strong>
-                          {t(lang, q.explanation_hi || '', q.explanation_en || '')}
+                          {t(contentLang, q.explanation_hi || '', q.explanation_en || '')}
                         </div>
                       )}
                     </>
@@ -3484,11 +3514,11 @@ export function SubjectDetailView({
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="space-y-0.5">
                                 <span className="block text-xs font-medium text-[#F4F1E8]">
-                                  {t(lang, paper.title_hi, paper.title_en)}
+                                  {t(contentLang, paper.title_hi, paper.title_en)}
                                 </span>
                                 {paper.chapter_title_hi && (
                                   <span className="block text-[11px] text-[#E8BE59]">
-                                    {t(lang, paper.chapter_title_hi, paper.chapter_title_en || paper.chapter_title_hi)}
+                                    {t(contentLang, paper.chapter_title_hi, paper.chapter_title_en || paper.chapter_title_hi)}
                                   </span>
                                 )}
                               </div>
@@ -3510,7 +3540,7 @@ export function SubjectDetailView({
                                         onClick={() =>
                                           setPdfModal({
                                             filename: paper.pdf_filename!,
-                                            title: t(lang, paper.title_hi, paper.title_en),
+                                            title: t(contentLang, paper.title_hi, paper.title_en),
                                           })
                                         }
                                         className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#14284C] px-3 py-1 text-xs font-semibold text-[#F6DC8C] hover:bg-[#1E3766]"
@@ -3535,7 +3565,7 @@ export function SubjectDetailView({
                             </div>
                             {openSol && !paper.locked && paper.answer_hi && (
                               <div className="rounded-xl border border-[#1E3766] bg-[#071124] p-3 text-xs leading-6 text-[#E6E2D6] whitespace-pre-line">
-                                {t(lang, paper.answer_hi, paper.answer_en)}
+                                {t(contentLang, paper.answer_hi, paper.answer_en)}
                               </div>
                             )}
                           </div>

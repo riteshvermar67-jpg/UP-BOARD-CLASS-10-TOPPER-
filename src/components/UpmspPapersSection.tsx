@@ -26,6 +26,7 @@ import type {
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, buildPdfUrl, t } from '../lib/api.ts';
+import { getSubjectContentLang } from '../lib/langText.ts';
 import { PaperPhotoViewerModal } from './PaperPhotoViewerModal.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
 import { AdminInlinePyqYearControls } from './AdminInlinePyqYearControls.tsx';
@@ -936,10 +937,11 @@ export function UpmspPapersSection({
                 </div>
 
                 {questions.map((q, idx) => {
-                  const qText = lang === 'en' ? q.question_en : q.question_hi;
-                  const opts = lang === 'en' ? q.options_en : q.options_hi;
-                  const ans = lang === 'en' ? q.correct_answer_en : q.correct_answer_hi;
-                  const exp = lang === 'en' ? q.explanation_en : q.explanation_hi;
+                  const qLang = getSubjectContentLang(paperToDisplay?.subject || selectedSubject, lang);
+                  const qText = qLang === 'en' ? q.question_en : q.question_hi;
+                  const opts = qLang === 'en' ? q.options_en : q.options_hi;
+                  const ans = qLang === 'en' ? q.correct_answer_en : q.correct_answer_hi;
+                  const exp = qLang === 'en' ? q.explanation_en : q.explanation_hi;
                   const isMcq = q.section_type === 'mcq';
                   const prevIsMcq = idx > 0 && questions[idx - 1].section_type === 'mcq';
                   const showSectionBHeader = !isMcq && prevIsMcq;

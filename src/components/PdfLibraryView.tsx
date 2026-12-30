@@ -27,7 +27,7 @@ import type {
 } from '../types.ts';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, isOfficialPublicPdfUrl, t } from '../lib/api.ts';
-import { pickPdfForLang } from '../lib/langText.ts';
+import { getSubjectContentLang, pickPdfForLang } from '../lib/langText.ts';
 import { formatFileSize } from '../lib/firebaseStorage.ts';
 import { CMS_PDF_TYPE_OPTIONS } from './AdminPdfCmsManager.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
@@ -328,7 +328,7 @@ export function PdfLibraryView({
             {chaptersForSubject.map((ch) => (
               <option key={ch.id} value={String(ch.id)}>
                 {selectedSubject === 'all' ? `[${SUBJECT_MAP[ch.subject_id]?.name_hi}] ` : ''}
-                {ch.chapter_number}. {t(lang, ch.title_hi, ch.title_en)}
+                {ch.chapter_number}. {t(getSubjectContentLang(ch.subject_id, lang), ch.title_hi, ch.title_en)}
               </option>
             ))}
           </select>
