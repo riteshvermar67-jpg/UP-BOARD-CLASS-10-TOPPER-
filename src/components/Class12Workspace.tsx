@@ -29,6 +29,7 @@ import type {
 import { CLASS12_SUBJECTS, CLASS12_YEARS } from '../data/class12/syllabus.ts';
 import { ACADEMIC_SESSION } from '../data/syllabus.ts';
 import { apiRequest, setAuthToken, t } from '../lib/api.ts';
+import { SUPABASE_PROJECT_REF } from '../lib/supabaseConfig.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { SideMenuDrawer } from './SideMenuDrawer.tsx';
 import { SecretAdminModeModal } from './SecretAdminModeModal.tsx';
@@ -409,7 +410,12 @@ export function Class12Workspace({
           {/* Line 2: Strictly ONLY when Admin Mode is active — zero overlap with Line 1 */}
           {user?.role === 'admin' && (
             <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-bold leading-tight text-white">
-              <span className="min-w-0 break-words">ADMIN MODE ON / Super Admin</span>
+              <div className="min-w-0">
+                <span className="block break-words">ADMIN MODE ON / Super Admin</span>
+                <span className="block text-[10px] font-medium text-emerald-100/90">
+                  Connected to: {SUPABASE_PROJECT_REF}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => void onLogout()}

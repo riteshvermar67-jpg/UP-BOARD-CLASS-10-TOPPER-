@@ -262,8 +262,8 @@ async function resolvePublicSupabaseConfig(): Promise<{
   url: string;
   publishableKey: string;
 } | null> {
-  const resolvedUrl = resolvePublicSupabaseUrl(import.meta.env.VITE_SUPABASE_URL);
-  const resolvedKey = resolvePublicSupabaseKey(import.meta.env.VITE_SUPABASE_ANON_KEY);
+  const resolvedUrl = resolvePublicSupabaseUrl();
+  const resolvedKey = resolvePublicSupabaseKey();
   if (resolvedUrl && resolvedKey) {
     return { url: resolvedUrl, publishableKey: resolvedKey };
   }
@@ -618,135 +618,8 @@ export async function uploadFileDirectToSupabase(params: {
     throw new Error(emptyErr);
   }
 
-  emit({
-    status: 'uploading',
-    percent: 0,
-    bytesUploaded: 0,
-    bytesTotal: file.size,
-    bucket,
-    mode: 'supabase',
-  });
-
+  // Direct 1 MB Resumable Server Chunked Upload (ZERO Supabase dependency — zero Invalid Compact JWS / Unregistered API key / 413!)
   let supabaseFailedReason: unknown = null;
-
-  // Attempt 1: Direct Supabase TUS resumable chunked upload
-  try {
-    const init = await apiRequest<DirectUploadInitResponse>('/api/admin/storage/direct-upload-init', {
-      method: 'POST',
-      signal,
-      body: JSON.stringify({
-        bucket,
-        kind,
-        folder,
-        fileName: originalName,
-        contentType,
-      }),
-    });
-
-    const supabaseUrl = (init.supabaseUrl || '').replace(/\/+$/, '');
-    const storageOrigin = (init.storageOrigin || getSafeStorageOrigin(supabaseUrl)).replace(/\/+$/, '');
-    const objectPath = init.objectPath;
-    const publicUrl =
-      init.publicUrl ||
-      `${supabaseUrl}/storage/v1/object/public/${encodeURIComponent(bucket)}/${encodeStorageObjectPath(objectPath)}`;
-
-    const handleProgress = (bytesUploaded: number, bytesTotal: number) => {
-      const safeTotal = Math.max(bytesTotal, file.size, 1);
-      const percent = Math.min(100, Math.round((bytesUploaded / safeTotal) * 100));
-      emit({
-        status: 'uploading',
-        percent,
-        bytesUploaded,
-        bytesTotal: safeTotal,
-        bucket,
-        mode: 'supabase',
-      });
-    };
-
-    const attempts: Array<{ endpoint: string; headers: Record<string, string> }> = [];
-    if (init.useSigned && init.token) {
-      attempts.push({
-        endpoint: `${storageOrigin}/storage/v1/upload/resumable/sign`,
-        headers: { 'x-signature': init.token },
-      });
-      if (supabaseUrl && supabaseUrl !== storageOrigin) {
-        attempts.push({
-          endpoint: `${supabaseUrl}/storage/v1/upload/resumable/sign`,
-          headers: { 'x-signature': init.token },
-        });
-      }
-    }
-
-    const pubCfg = init.publishableKey
-      ? { url: supabaseUrl, publishableKey: init.publishableKey }
-      : await resolvePublicSupabaseConfig();
-
-    if (pubCfg?.publishableKey) {
-      const keyHeaders: Record<string, string> = {
-        apikey: pubCfg.publishableKey,
-      };
-      if (pubCfg.publishableKey.split('.').length === 3) {
-        keyHeaders.Authorization = `Bearer ${pubCfg.publishableKey}`;
-      }
-      attempts.push({
-        endpoint: `${storageOrigin}/storage/v1/upload/resumable`,
-        headers: keyHeaders,
-      });
-      if (supabaseUrl && supabaseUrl !== storageOrigin) {
-        attempts.push({
-          endpoint: `${supabaseUrl}/storage/v1/upload/resumable`,
-          headers: keyHeaders,
-        });
-      }
-    }
-
-    for (const attempt of attempts) {
-      if (signal?.aborted) throw new Error('Upload cancel kiya gaya.');
-      try {
-        await runTusAttempt({
-          file,
-          endpoint: attempt.endpoint,
-          bucket,
-          objectPath,
-          contentType,
-          headers: attempt.headers,
-          onProgress: handleProgress,
-          signal,
-        });
-
-        emit({
-          status: 'success',
-          percent: 100,
-          bytesUploaded: file.size,
-          bytesTotal: file.size,
-          bucket,
-          mode: 'supabase',
-        });
-
-        return {
-          publicUrl,
-          objectPath,
-          bucket,
-          originalName,
-          sizeBytes: file.size,
-          mimeType: contentType,
-          provider: 'supabase',
-        };
-      } catch (err) {
-        supabaseFailedReason = err;
-        if (signal?.aborted) throw err;
-      }
-    }
-  } catch (err) {
-    supabaseFailedReason = err;
-    if (signal?.aborted) {
-      const cancelMsg = formatUploadErrorHindi(err, lastPercent);
-      emit({ status: 'error', error: cancelMsg });
-      throw new Error(cancelMsg);
-    }
-  }
-
-  // Attempt 2: Automatic 1 MB Resumable Chunked Upload Fallback (ZERO 413 — 100 MB+ supported!)
   activeMode = 'chunked';
   activeBucket = 'Server';
   emit({

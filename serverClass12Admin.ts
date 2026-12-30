@@ -866,7 +866,6 @@ export function registerClass12AdminRoutes(
       res.status(400).json({ error: 'Invalid PDF ID.' });
       return;
     }
-    await syncChapterPdfsFromSupabase(db);
     const rec = db
       .prepare('SELECT id, storage_path, storage_url, storage_provider, mime_type, original_name, is_premium FROM c12_pdfs WHERE id = ? LIMIT 1')
       .get(id) as
@@ -1003,17 +1002,14 @@ export function registerClass12AdminRoutes(
         sizeBytes = buf.length;
         fileHash = crypto.createHash('sha256').update(buf).digest('hex');
 
-        const uploaded = await uploadChapterFileToSupabasePdfsBucket({
-          classLevel: '12',
-          subject: subjectId,
-          chapterNumber,
-          buffer: buf,
-          ext,
-          mimeType,
-        });
-        storagePath = uploaded.storagePath;
-        storageUrl = uploaded.publicUrl;
-        storageProvider = 'supabase';
+        const safeName = `c12_${Date.now()}_${crypto.randomBytes(10).toString('hex')}${ext}`;
+        const savePath = path.resolve(C12_UPLOAD_DIR, safeName);
+        fs.writeFileSync(savePath, buf);
+        filename = safeName;
+        storagePath = safeName;
+        storageUrl = `/api/class12/files/${encodeURIComponent(safeName)}`;
+        responseUrl = storageUrl;
+        storageProvider = 'server';
       } else if (uploadedPre) {
         filename = uploadedPre.filename;
         sizeBytes = uploadedPre.sizeBytes;
@@ -1063,20 +1059,7 @@ export function registerClass12AdminRoutes(
           ? `${chapterNumber} - ${chapterTitle}`
           : chapterTitle || String(chapterNumber || '');
 
-      if (storageProvider === 'supabase' && storageUrl) {
-        await insertPdfIntoSupabaseTable(
-          {
-            class_level: '12',
-            subject: subjectId,
-            chapter: chapterLabel,
-            year: examYear,
-            file_name: originalName,
-            file_url: storageUrl,
-            storage_provider: 'supabase',
-          },
-          uploadedNewBucketPath
-        );
-      }
+      // Supabase pdfs table insert disabled — stored directly on server & synced via Firebase.
 
       // Never auto-delete any previous or other chapter's PDF on upload.
       // Deletion ONLY happens when Admin explicitly clicks DELETE -> Haan on that exact chapter.
@@ -1138,17 +1121,6 @@ export function registerClass12AdminRoutes(
     if (!row) {
       res.status(404).json({ error: 'PDF not found.' });
       return;
-    }
-
-    if (row.storage_provider === 'supabase' && (row.storage_path || row.storage_url)) {
-      const sbDel = await deletePdfFromSupabaseTableAndBucket({
-        fileUrl: row.storage_url,
-        storagePath: row.storage_path,
-      });
-      if (!sbDel.ok) {
-        res.status(502).json({ error: `Supabase delete fail hua: ${sbDel.error || 'Unknown error'}` });
-        return;
-      }
     }
 
     db.prepare('DELETE FROM c12_pdfs WHERE id = ?').run(id);

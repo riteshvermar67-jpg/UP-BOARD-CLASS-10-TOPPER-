@@ -88,6 +88,11 @@ import {
   syncSubjectToFirestore,
   type FirestoreCloudStats,
 } from '../lib/firestoreSync.ts';
+import {
+  markItemDeletedInFirestore,
+  saveChapterDirectlyToFirestore,
+  saveSubjectDirectlyToFirestore,
+} from '../lib/firestoreAdminContent.ts';
 import { ClassSwitchButtons } from './ClassSwitchButtons.tsx';
 import { AdminClass12Panel, type Class12CountsSnapshot } from './AdminClass12Panel.tsx';
 import type { C12AdminTab } from './AdminClass12CmsTabs.tsx';
@@ -732,30 +737,29 @@ export function AdminDashboardView({
     setSaving(true);
     setFeedback(null);
     try {
-      const res = await apiRequest<{ ok: boolean; subject: SubjectDbRecord }>('/api/admin/subjects', {
+      const subjectPayload = {
+        id: subIdInput.trim() as SubjectId,
+        code: subCode.trim() || '900',
+        name_hi: subNameHi,
+        name_en: subNameEn,
+        tagline_hi: subTaglineHi,
+        tagline_en: subTaglineHi,
+        book_title_hi: subBookHi,
+        book_title_en: subBookEn || subBookHi,
+        exam_pattern_hi: subPatternHi,
+        exam_pattern_en: subPatternHi,
+        theory_marks: Number(subTheoryMarks || 70),
+        internal_marks: Number(subInternalMarks || 30),
+      };
+      await saveSubjectDirectlyToFirestore(subjectPayload, 0);
+      await apiRequest<{ ok: boolean; subject: SubjectDbRecord }>('/api/admin/subjects', {
         method: 'POST',
-        body: JSON.stringify({
-          id: subIdInput.trim(),
-          code: subCode.trim() || '900',
-          name_hi: subNameHi,
-          name_en: subNameEn,
-          tagline_hi: subTaglineHi,
-          tagline_en: subTaglineHi,
-          book_title_hi: subBookHi,
-          book_title_en: subBookEn || subBookHi,
-          exam_pattern_hi: subPatternHi,
-          exam_pattern_en: subPatternHi,
-          theory_marks: Number(subTheoryMarks || 70),
-          internal_marks: Number(subInternalMarks || 30),
-        }),
-      });
-      if (firebaseAdminLinked && res.subject) {
-        void syncSubjectToFirestore(res.subject, 0).catch(() => {});
-      }
+        body: JSON.stringify(subjectPayload),
+      }).catch(() => {});
       setCreatingSubject(false);
       setFeedback({
         type: 'success',
-        text: t(lang, 'नया विषय सफलतापूर्वक जोड़ा गया।', 'New subject created successfully.'),
+        text: t(lang, 'Save Ho Gaya! नया विषय Firebase Firestore में जोड़ा गया।', 'New subject saved to Firebase Firestore.'),
       });
       loadAdminData();
       onContentChanged();
@@ -772,46 +776,30 @@ export function AdminDashboardView({
     setSaving(true);
     setFeedback(null);
     try {
-      const res = await apiRequest<{ ok: boolean; subject: SubjectDbRecord }>(`/api/admin/subjects/${editingSubjectId}`, {
+      const subjectPayload = {
+        id: editingSubjectId as SubjectId,
+        code: subCode.trim() || '900',
+        name_hi: subNameHi,
+        name_en: subNameEn,
+        tagline_hi: subTaglineHi,
+        tagline_en: subTaglineHi,
+        book_title_hi: subBookHi,
+        book_title_en: subBookEn || subBookHi,
+        exam_pattern_hi: subPatternHi,
+        exam_pattern_en: subPatternHi,
+        theory_marks: Number(subTheoryMarks || 70),
+        internal_marks: Number(subInternalMarks || 30),
+      };
+      const chTotal = allChapters.filter((c) => c.subject_id === editingSubjectId).length;
+      await saveSubjectDirectlyToFirestore(subjectPayload, chTotal);
+      await apiRequest<{ ok: boolean; subject: SubjectDbRecord }>(`/api/admin/subjects/${editingSubjectId}`, {
         method: 'PUT',
-        body: JSON.stringify({
-          code: subCode.trim() || '900',
-          name_hi: subNameHi,
-          name_en: subNameEn,
-          tagline_hi: subTaglineHi,
-          tagline_en: subTaglineHi,
-          book_title_hi: subBookHi,
-          book_title_en: subBookEn || subBookHi,
-          exam_pattern_hi: subPatternHi,
-          exam_pattern_en: subPatternHi,
-          theory_marks: Number(subTheoryMarks || 70),
-          internal_marks: Number(subInternalMarks || 30),
-        }),
-      });
-      if (firebaseAdminLinked) {
-        const chTotal = allChapters.filter((c) => c.subject_id === editingSubjectId).length;
-        void syncSubjectToFirestore(
-          {
-            id: editingSubjectId as SubjectId,
-            code: res.subject?.code || subCode.trim() || '900',
-            name_hi: subNameHi,
-            name_en: subNameEn,
-            tagline_hi: subTaglineHi,
-            tagline_en: subTaglineHi,
-            book_title_hi: subBookHi,
-            book_title_en: subBookEn || subBookHi,
-            exam_pattern_hi: subPatternHi,
-            exam_pattern_en: subPatternHi,
-            theory_marks: Number(subTheoryMarks || 70),
-            internal_marks: Number(subInternalMarks || 30),
-          },
-          chTotal
-        ).catch(() => {});
-      }
+        body: JSON.stringify(subjectPayload),
+      }).catch(() => {});
       setEditingSubjectId(null);
       setFeedback({
         type: 'success',
-        text: t(lang, 'विषय विवरण डेटाबेस में स्थायी रूप से सहेजा गया।', 'Subject metadata saved permanently to database.'),
+        text: t(lang, 'Save Ho Gaya! विषय विवरण Firebase Firestore में सहेजा गया।', 'Subject metadata saved to Firebase Firestore.'),
       });
       loadAdminData();
       onContentChanged();
@@ -825,15 +813,14 @@ export function AdminDashboardView({
   const deleteSubject = async (subjectId: string) => {
     setFeedback(null);
     try {
-      await apiRequest(`/api/admin/subjects/${subjectId}`, { method: 'DELETE' });
-      if (firebaseAdminLinked) {
-        void deleteSubjectFromFirestore(subjectId).catch(() => {});
-      }
+      await deleteSubjectFromFirestore(subjectId);
+      await markItemDeletedInFirestore('subject', subjectId).catch(() => {});
+      await apiRequest(`/api/admin/subjects/${subjectId}`, { method: 'DELETE' }).catch(() => {});
       setConfirmDeleteKey(null);
       if (editingSubjectId === subjectId) setEditingSubjectId(null);
       setFeedback({
         type: 'success',
-        text: t(lang, 'विषय और उससे संबंधित सामग्री हटाई गई।', 'Subject and linked content deleted.'),
+        text: t(lang, 'विषय Firebase Firestore से हटा दिया गया।', 'Subject deleted from Firebase Firestore.'),
       });
       loadAdminData();
       onContentChanged();
@@ -1295,48 +1282,25 @@ export function AdminDashboardView({
         syllabus_notes_en: chNotesHi,
       };
       if (editingChapterId) {
+        await saveChapterDirectlyToFirestore(editingChapterId, payload);
         await apiRequest(`/api/admin/chapters/${editingChapterId}`, {
           method: 'PUT',
           body: JSON.stringify(payload),
-        });
-        if (firebaseAdminLinked) {
-          void syncChapterToFirestore(editingChapterId, {
-            subjectId: chSubject,
-            unitHi: chUnitHi,
-            unitEn: chUnitHi,
-            chapterNumber: Number(chNumber || 1),
-            titleHi: chTitleHi,
-            titleEn: chTitleEn || chTitleHi,
-            marksWeightage: chMarks,
-            syllabusNotesHi: chNotesHi,
-            syllabusNotesEn: chNotesHi,
-          }).catch(() => {});
-        }
+        }).catch(() => {});
         setFeedback({
           type: 'success',
-          text: t(lang, 'अध्याय सफलतापूर्वक अपडेट हो गया।', 'Syllabus chapter updated successfully.'),
+          text: t(lang, 'Save Ho Gaya! अध्याय Firebase Firestore में अपडेट हो गया।', 'Syllabus chapter updated in Firebase Firestore.'),
         });
       } else {
-        const res = await apiRequest<{ id: number }>('/api/admin/chapters', {
+        const localRes = await apiRequest<{ id: number }>('/api/admin/chapters', {
           method: 'POST',
           body: JSON.stringify(payload),
-        });
-        if (firebaseAdminLinked && res.id) {
-          void syncChapterToFirestore(res.id, {
-            subjectId: chSubject,
-            unitHi: chUnitHi,
-            unitEn: chUnitHi,
-            chapterNumber: Number(chNumber || 1),
-            titleHi: chTitleHi,
-            titleEn: chTitleEn || chTitleHi,
-            marksWeightage: chMarks,
-            syllabusNotesHi: chNotesHi,
-            syllabusNotesEn: chNotesHi,
-          }).catch(() => {});
-        }
+        }).catch(() => null);
+        const chapterId = localRes?.id && Number.isInteger(localRes.id) && localRes.id > 0 ? localRes.id : Date.now();
+        await saveChapterDirectlyToFirestore(chapterId, payload);
         setFeedback({
           type: 'success',
-          text: t(lang, 'आधिकारिक पाठ्यक्रम अध्याय जोड़ा गया।', 'Official syllabus chapter added.'),
+          text: t(lang, 'Save Ho Gaya! नया अध्याय Firebase Firestore में जोड़ा गया।', 'Official syllabus chapter saved to Firebase Firestore.'),
         });
       }
       resetChapterForm();
@@ -1496,13 +1460,21 @@ export function AdminDashboardView({
   };
 
   const deleteChapter = async (id: number) => {
-    await apiRequest(`/api/admin/chapters/${id}`, { method: 'DELETE' });
-    if (firebaseAdminLinked) {
-      void deleteChapterFromFirestore(id).catch(() => {});
+    setFeedback(null);
+    try {
+      await deleteChapterFromFirestore(id);
+      await markItemDeletedInFirestore('chapter', id).catch(() => {});
+      await apiRequest(`/api/admin/chapters/${id}`, { method: 'DELETE' }).catch(() => {});
+      setConfirmDeleteKey(null);
+      setFeedback({
+        type: 'success',
+        text: t(lang, 'अध्याय Firebase Firestore से हटा दिया गया।', 'Chapter deleted from Firebase Firestore.'),
+      });
+      loadAdminData();
+      onContentChanged();
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: err.message || t(lang, 'अध्याय हटाने में त्रुटि।', 'Failed to delete chapter.') });
     }
-    setConfirmDeleteKey(null);
-    loadAdminData();
-    onContentChanged();
   };
 
   const updateStudentSubscription = async (studentId: number, action: 'activate' | 'revoke') => {

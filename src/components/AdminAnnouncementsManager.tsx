@@ -26,9 +26,12 @@ import type {
 import { SUBJECTS } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
 import {
-  deleteAnnouncementFromFirestore,
-  syncAnnouncementToFirestore,
-} from '../lib/firestoreSync.ts';
+  createAnnouncementInFirestore,
+  deleteAnnouncementFromFirestoreLive,
+  listAnnouncementsForAdminFromFirestore,
+  markItemDeletedInFirestore,
+  updateAnnouncementInFirestore,
+} from '../lib/firestoreAdminContent.ts';
 
 interface Props {
   lang: Language;
@@ -65,6 +68,13 @@ export function AdminAnnouncementsManager({
   const loadAnnouncements = useCallback(async () => {
     setLoading(true);
     try {
+      try {
+        const fsItems = await listAnnouncementsForAdminFromFirestore();
+        setAnnouncements(fsItems);
+        return;
+      } catch {
+        // Fallback to local list if Owner Google login isn't linked yet
+      }
       const res = await apiRequest<{ announcements: AnnouncementItem[] }>('/api/admin/announcements');
       setAnnouncements(res.announcements || []);
     } catch (err: any) {
@@ -172,60 +182,26 @@ export function AdminAnnouncementsManager({
       };
 
       if (editingId) {
-        const res = await apiRequest<{ ok: boolean; announcement: AnnouncementItem }>(
-          `/api/admin/announcements/${editingId}`,
-          {
-            method: 'PUT',
-            body: JSON.stringify(payload),
-          }
-        );
-        if (firebaseAdminLinked && res.announcement) {
-          void syncAnnouncementToFirestore(res.announcement.id, {
-            titleHi: res.announcement.title_hi,
-            titleEn: res.announcement.title_en,
-            messageHi: res.announcement.message_hi,
-            messageEn: res.announcement.message_en,
-            priority: res.announcement.priority,
-            targetAudience: res.announcement.target_audience,
-            category: res.announcement.category || category,
-            actionTab: res.announcement.action_tab || '',
-            subjectId: res.announcement.subject_id || '',
-            published: res.announcement.published === 1,
-            createdBy: res.announcement.created_by,
-          }).catch(() => {});
-        }
+        await updateAnnouncementInFirestore(editingId, payload);
+        void apiRequest(`/api/admin/announcements/${editingId}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        }).catch(() => {});
         onFeedback({
           type: 'success',
-          text: t(lang, 'सूचना सफलतापूर्वक अपडेट की गई।', 'Announcement updated successfully.'),
+          text: t(lang, 'Save Ho Gaya! सूचना Firebase Firestore में अपडेट हो गई।', 'Announcement updated in Firebase Firestore.'),
         });
       } else {
-        const res = await apiRequest<{ id: number; announcement: AnnouncementItem }>(
-          '/api/admin/announcements',
-          {
-            method: 'POST',
-            body: JSON.stringify(payload),
-          }
-        );
-        if (firebaseAdminLinked && res.announcement) {
-          void syncAnnouncementToFirestore(res.announcement.id, {
-            titleHi: res.announcement.title_hi,
-            titleEn: res.announcement.title_en,
-            messageHi: res.announcement.message_hi,
-            messageEn: res.announcement.message_en,
-            priority: res.announcement.priority,
-            targetAudience: res.announcement.target_audience,
-            category: res.announcement.category || category,
-            actionTab: res.announcement.action_tab || '',
-            subjectId: res.announcement.subject_id || '',
-            published: res.announcement.published === 1,
-            createdBy: res.announcement.created_by,
-          }).catch(() => {});
-        }
+        await createAnnouncementInFirestore(payload);
+        void apiRequest('/api/admin/announcements', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }).catch(() => {});
         onFeedback({
           type: 'success',
           text: published
-            ? t(lang, 'नई सूचना छात्रों के Notification Bell और डैशबोर्ड पर भेज दी गई है।', 'Announcement published to Student Notification Bell & Dashboard.')
-            : t(lang, 'सूचना ड्राफ्ट के रूप में सहेजी गई।', 'Announcement saved as draft.'),
+            ? t(lang, 'Save Ho Gaya! नई सूचना Firebase Firestore से सभी छात्रों को तुरंत दिख रही है।', 'Announcement published live to students via Firebase Firestore.')
+            : t(lang, 'Save Ho Gaya! सूचना ड्राफ्ट के रूप में Firebase Firestore में सहेजी गई।', 'Announcement saved as draft in Firebase Firestore.'),
         });
       }
 
@@ -245,25 +221,23 @@ export function AdminAnnouncementsManager({
   const togglePublish = async (item: AnnouncementItem) => {
     const nextPublished = item.published !== 1;
     try {
-      await apiRequest(`/api/admin/announcements/${item.id}/publish`, {
+      await updateAnnouncementInFirestore(item.id, {
+        title_hi: item.title_hi,
+        title_en: item.title_en,
+        message_hi: item.message_hi,
+        message_en: item.message_en,
+        priority: item.priority,
+        target_audience: item.target_audience,
+        category: item.category || 'announcement',
+        action_tab: item.action_tab || '',
+        subject_id: item.subject_id || '',
+        published: nextPublished,
+        created_by: item.created_by,
+      });
+      void apiRequest(`/api/admin/announcements/${item.id}/publish`, {
         method: 'PATCH',
         body: JSON.stringify({ published: nextPublished }),
-      });
-      if (firebaseAdminLinked) {
-        void syncAnnouncementToFirestore(item.id, {
-          titleHi: item.title_hi,
-          titleEn: item.title_en,
-          messageHi: item.message_hi,
-          messageEn: item.message_en,
-          priority: item.priority,
-          targetAudience: item.target_audience,
-          category: item.category || 'announcement',
-          actionTab: item.action_tab || '',
-          subjectId: item.subject_id || '',
-          published: nextPublished,
-          createdBy: item.created_by,
-        }).catch(() => {});
-      }
+      }).catch(() => {});
       await loadAnnouncements();
       onChanged?.();
     } catch (err: any) {
@@ -276,15 +250,14 @@ export function AdminAnnouncementsManager({
 
   const handleDelete = async (id: number) => {
     try {
-      await apiRequest(`/api/admin/announcements/${id}`, { method: 'DELETE' });
-      if (firebaseAdminLinked) {
-        void deleteAnnouncementFromFirestore(id).catch(() => {});
-      }
+      await deleteAnnouncementFromFirestoreLive(id);
+      await markItemDeletedInFirestore('announcement', id).catch(() => {});
+      void apiRequest(`/api/admin/announcements/${id}`, { method: 'DELETE' }).catch(() => {});
       setConfirmDeleteId(null);
       if (editingId === id) resetForm();
       onFeedback({
         type: 'success',
-        text: t(lang, 'सूचना हटा दी गई है।', 'Announcement deleted.'),
+        text: t(lang, 'सूचना Firebase Firestore से हटा दी गई है।', 'Announcement deleted from Firebase Firestore.'),
       });
       await loadAnnouncements();
       onChanged?.();

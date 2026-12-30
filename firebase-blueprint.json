@@ -1876,6 +1876,62 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "QuickFrontItem": {
+      "title": "QuickFrontItem",
+      "description": "Front Page card metadata created by Owner Admin. Protected pdfUrl/targetUrl live in the private/media subdocument.",
+      "type": "object",
+      "properties": {
+        "localId": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "sectionLabel": { "type": "string", "maxLength": 60 },
+        "buttonLabel": { "type": "string", "maxLength": 60 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "pdfName": { "type": "string", "maxLength": 250 },
+        "mediaType": { "type": "string", "enum": ["image", "pdf"] },
+        "isPremium": { "type": "number" },
+        "published": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "description",
+        "sectionLabel",
+        "buttonLabel",
+        "imageUrl",
+        "pdfName",
+        "mediaType",
+        "isPremium",
+        "published",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuickFrontItemMedia": {
+      "title": "QuickFrontItemMedia",
+      "description": "Protected PDF and external target URLs for a Front Page card. Readable only by Owner Admin, Premium students, or when parent card is free.",
+      "type": "object",
+      "properties": {
+        "pdfUrl": { "type": "string", "maxLength": 1500 },
+        "targetUrl": { "type": "string", "maxLength": 1500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pdfUrl", "targetUrl", "updatedAt"]
+    },
+    "DeletedContentItem": {
+      "title": "DeletedContentItem",
+      "description": "Owner-Admin deletion tombstone so deleted subjects, chapters, announcements, or PDFs disappear immediately for all students without republishing.",
+      "type": "object",
+      "properties": {
+        "itemType": { "type": "string", "enum": ["subject", "chapter", "announcement", "cms_pdf", "quick_item"] },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemType", "itemId", "updatedAt"]
     }
   },
   "firestore": {
@@ -1990,6 +2046,18 @@
     "/manualPayments/{submissionId}": {
       "schema": { "$ref": "#/entities/ManualUpiPayment" },
       "description": "Student-submitted UPI Transaction ID / UTR payment verifications with strict student-pending-create and Admin-only approval/rejection."
+    },
+    "/quickItems/{itemId}": {
+      "schema": { "$ref": "#/entities/QuickFrontItem" },
+      "description": "Admin-managed Front Page Cards / Updates streamed live to students via Firestore."
+    },
+    "/quickItems/{itemId}/private/media": {
+      "schema": { "$ref": "#/entities/QuickFrontItemMedia" },
+      "description": "Protected PDF URL and target link for a Front Page card."
+    },
+    "/deletedItems/{itemKey}": {
+      "schema": { "$ref": "#/entities/DeletedContentItem" },
+      "description": "Admin deletion tombstones for instant live propagation across all students."
     }
   }
 }

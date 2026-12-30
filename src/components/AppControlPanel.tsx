@@ -16,6 +16,15 @@ import {
   type DirectUploadProgressState,
 } from '../lib/supabaseDirectUpload.ts';
 import { DirectUploadProgress } from './DirectUploadProgress.tsx';
+import {
+  deleteAnnouncementFromFirestoreLive,
+  deleteQuickItemFromFirestore,
+  listAnnouncementsForAdminFromFirestore,
+  listChaptersForAdminFromFirestore,
+  listQuickItemsForAdminFromFirestore,
+  markItemDeletedInFirestore,
+} from '../lib/firestoreAdminContent.ts';
+import { deleteChapterFromFirestore } from '../lib/firestoreSync.ts';
 
 type ControlMode = 'menu' | 'add' | 'delete';
 type DeleteCategory =
@@ -144,6 +153,39 @@ export function AppControlPanel({
           created_at: r.created_at,
         }));
         setRows(mapped);
+      } else if (category === 'custom') {
+        const items = await listQuickItemsForAdminFromFirestore(query);
+        setRows(
+          items.map((r) => ({
+            id: r.id,
+            title: r.title,
+            subtitle: `${r.section_label} · ${r.is_premium ? 'Premium' : 'Free'}`,
+            extra: r.description || r.pdf_name || '',
+            image_url: r.image_url,
+            created_at: r.created_at,
+          }))
+        );
+      } else if (category === 'announcement') {
+        const items = await listAnnouncementsForAdminFromFirestore(query);
+        setRows(
+          items.map((r) => ({
+            id: r.id,
+            title: r.title_hi,
+            subtitle: `${r.priority.toUpperCase()} · ${r.published === 1 ? 'Live' : 'Draft'}`,
+            extra: r.message_hi,
+            created_at: r.created_at,
+          }))
+        );
+      } else if (category === 'chapter') {
+        const items = await listChaptersForAdminFromFirestore(undefined, query);
+        setRows(
+          items.map((r) => ({
+            id: r.id,
+            title: `${r.chapter_number}. ${r.title_hi}`,
+            subtitle: `${r.subject_id.toUpperCase()} · ${r.unit_hi}`,
+            extra: r.title_en,
+          }))
+        );
       } else {
         const res = await apiRequest<{ items: RemovableRow[] }>(
           `/api/admin/quick-box/items?type=${encodeURIComponent(category)}&q=${encodeURIComponent(query.trim())}`
@@ -240,9 +282,23 @@ export function AppControlPanel({
     setDeletingId(id);
     setNotice(null);
     try {
-      await apiRequest(DELETE_ENDPOINT_BY_CATEGORY[deleteCategory](id), {
-        method: 'DELETE',
-      });
+      if (deleteCategory === 'custom') {
+        await deleteQuickItemFromFirestore(id);
+        await markItemDeletedInFirestore('quick_item', id).catch(() => {});
+        void apiRequest(`/api/admin/quick-items/${id}`, { method: 'DELETE' }).catch(() => {});
+      } else if (deleteCategory === 'announcement') {
+        await deleteAnnouncementFromFirestoreLive(id);
+        await markItemDeletedInFirestore('announcement', id).catch(() => {});
+        void apiRequest(`/api/admin/announcements/${id}`, { method: 'DELETE' }).catch(() => {});
+      } else if (deleteCategory === 'chapter') {
+        await deleteChapterFromFirestore(id);
+        await markItemDeletedInFirestore('chapter', id).catch(() => {});
+        void apiRequest(`/api/admin/chapters/${id}`, { method: 'DELETE' }).catch(() => {});
+      } else {
+        await apiRequest(DELETE_ENDPOINT_BY_CATEGORY[deleteCategory](id), {
+          method: 'DELETE',
+        });
+      }
       setRows((prev) => prev.filter((r) => r.id !== id));
       setConfirmDeleteId(null);
       setNotice({

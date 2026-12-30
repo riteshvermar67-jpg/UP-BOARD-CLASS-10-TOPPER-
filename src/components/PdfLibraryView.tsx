@@ -31,6 +31,11 @@ import { getSubjectContentLang, pickPdfForLang } from '../lib/langText.ts';
 import { formatFileSize } from '../lib/firebaseStorage.ts';
 import { CMS_PDF_TYPE_OPTIONS } from './AdminPdfCmsManager.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
+import {
+  subscribeChaptersFromFirestore,
+  subscribeCmsPdfsFromFirestore,
+  subscribeDeletedItemsFromFirestore,
+} from '../lib/firestoreAdminContent.ts';
 
 interface Props {
   lang: Language;
@@ -68,8 +73,11 @@ export function PdfLibraryView({
   onOpenAuth,
   onOpenAdmin,
 }: Props) {
-  const [pdfs, setPdfs] = useState<CmsPdfItem[]>([]);
-  const [chapters, setChapters] = useState<ChapterItem[]>([]);
+  const [basePdfs, setBasePdfs] = useState<CmsPdfItem[]>([]);
+  const [baseChapters, setBaseChapters] = useState<ChapterItem[]>([]);
+  const [fsPdfs, setFsPdfs] = useState<CmsPdfItem[]>([]);
+  const [fsChapters, setFsChapters] = useState<ChapterItem[]>([]);
+  const [deletedKeys, setDeletedKeys] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
@@ -87,6 +95,9 @@ export function PdfLibraryView({
     title: string;
   } | null>(null);
 
+  const canAccessPremium =
+    user?.role === 'admin' || user?.subscription_status === 'active';
+
   useEffect(() => {
     setSelectedSubject(initialSubject);
     setSelectedChapterId('all');
@@ -100,8 +111,8 @@ export function PdfLibraryView({
         apiRequest<{ pdfs: CmsPdfItem[] }>('/api/pdfs-library'),
         apiRequest<{ chapters: ChapterItem[] }>('/api/chapters'),
       ]);
-      setPdfs(pdfRes.pdfs || []);
-      setChapters(chRes.chapters || []);
+      setBasePdfs(pdfRes.pdfs || []);
+      setBaseChapters(chRes.chapters || []);
     } catch (err: unknown) {
       setLoadError(
         err instanceof Error && err.message
@@ -116,6 +127,50 @@ export function PdfLibraryView({
   useEffect(() => {
     void loadData();
   }, [loadData, user?.id, user?.subscription_status, user?.role]);
+
+  useEffect(() => {
+    const unsubDel = subscribeDeletedItemsFromFirestore(setDeletedKeys);
+    const unsubCh = subscribeChaptersFromFirestore(setFsChapters);
+    const unsubPdf = subscribeCmsPdfsFromFirestore(canAccessPremium, setFsPdfs);
+    return () => {
+      unsubDel();
+      unsubCh();
+      unsubPdf();
+    };
+  }, [canAccessPremium]);
+
+  const chapters = useMemo(() => {
+    const map = new Map<number, ChapterItem>();
+    for (const c of baseChapters) {
+      if (!deletedKeys.has(`chapter:${c.id}`) && !deletedKeys.has(`subject:${c.subject_id}`)) {
+        map.set(c.id, c);
+      }
+    }
+    for (const c of fsChapters) {
+      if (!deletedKeys.has(`chapter:${c.id}`) && !deletedKeys.has(`subject:${c.subject_id}`)) {
+        map.set(c.id, c);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.chapter_number - b.chapter_number);
+  }, [baseChapters, fsChapters, deletedKeys]);
+
+  const pdfs = useMemo(() => {
+    const map = new Map<number, CmsPdfItem>();
+    for (const p of basePdfs) {
+      if (!deletedKeys.has(`cms_pdf:${p.id}`) && !deletedKeys.has(`subject:${p.subject}`)) {
+        map.set(p.id, p);
+      }
+    }
+    for (const p of fsPdfs) {
+      if (!deletedKeys.has(`cms_pdf:${p.id}`) && !deletedKeys.has(`subject:${p.subject}`)) {
+        const locked = p.is_premium === 1 && !canAccessPremium;
+        map.set(p.id, { ...p, locked });
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    );
+  }, [basePdfs, fsPdfs, deletedKeys, canAccessPremium]);
 
   const chaptersForSubject = useMemo(
     () =>

@@ -58,6 +58,7 @@ import type {
 import { onAuthStateChanged } from 'firebase/auth';
 import { SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
+import { subscribeAnnouncementsFromFirestore } from '../lib/firestoreAdminContent.ts';
 import { maskPhoneNumber } from '../lib/privacy.ts';
 import { auth } from '../firebase.ts';
 import {
@@ -281,13 +282,15 @@ export function StudentDashboardView({
         if (active) setAnalyticsLoading(false);
       });
 
-    apiRequest<{ announcements: AnnouncementItem[] }>('/api/announcements')
-      .then((res) => {
-        if (active) setAnnouncements(res.announcements || []);
-      })
-      .catch(() => {
+    const unsubAnn = subscribeAnnouncementsFromFirestore(
+      user?.subscription_status === 'active',
+      (items) => {
+        if (active) setAnnouncements(items);
+      },
+      () => {
         if (active) setAnnouncements([]);
-      });
+      }
+    );
 
     apiRequest<StudentSubscriptionStatusResponse>('/api/subscription/status')
       .then((res) => {
@@ -302,6 +305,7 @@ export function StudentDashboardView({
 
     return () => {
       active = false;
+      unsubAnn();
     };
   }, [user?.id, user?.subscription_status, user?.role, attempts.length, progress.length]);
 

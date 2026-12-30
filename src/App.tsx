@@ -36,6 +36,7 @@ import {
 } from './data/syllabus.ts';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { apiRequest, getAuthToken, isManualAuthInProgress, setAuthToken, t } from './lib/api.ts';
+import { SUPABASE_PROJECT_REF } from './lib/supabaseConfig.ts';
 import { auth } from './firebase.ts';
 import { ensureStudentDocInFirestore, isFirebaseStudentReady } from './lib/firestoreSync.ts';
 import { BrandLogo } from './components/BrandLogo.tsx';
@@ -1083,7 +1084,12 @@ export default function App() {
           {/* Line 2: Strictly ONLY when Admin Mode is active — zero overlap with Line 1 */}
           {user?.role === 'admin' && (
             <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-bold leading-tight text-white">
-              <span className="min-w-0 break-words">ADMIN MODE ON / Super Admin</span>
+              <div className="min-w-0">
+                <span className="block break-words">ADMIN MODE ON / Super Admin</span>
+                <span className="block text-[10px] font-medium text-emerald-100/90">
+                  Connected to: {SUPABASE_PROJECT_REF}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => {

@@ -31,6 +31,10 @@ import {
 import { apiRequest, t } from '../lib/api.ts';
 import { SubjectArtwork } from './SubjectArtwork.tsx';
 import { FrontPageQuickBox } from './FrontPageQuickBox.tsx';
+import {
+  subscribeAnnouncementsFromFirestore,
+  subscribeQuickItemsFromFirestore,
+} from '../lib/firestoreAdminContent.ts';
 import { ReferralOfferCard } from './ReferralOfferCard.tsx';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 
@@ -205,41 +209,29 @@ export function HomeView({
   }, []);
 
   useEffect(() => {
-    let active = true;
-
-    const loadAnnouncements = async () => {
-      try {
-        const res = await apiRequest<{ announcements: AnnouncementItem[] }>(
-          `/api/announcements?t=${Date.now()}`,
-          { cache: 'no-store' }
-        );
-        if (active) setAnnouncements(Array.isArray(res?.announcements) ? res.announcements : []);
-      } catch {
-        if (active) setAnnouncements([]);
+    const unsubAnnouncements = subscribeAnnouncementsFromFirestore(
+      canAccessPremium,
+      (rows) => {
+        setAnnouncements(Array.isArray(rows) ? rows : []);
+      },
+      () => {
+        setAnnouncements([]);
       }
-    };
+    );
 
-    const loadQuickItems = async () => {
-      try {
-        // Always fetch through server API so Free users NEVER receive raw pdf_url or target_url
-        // in the browser Network tab / DevTools; Premium users get server-protected/signed URLs.
-        const res = await apiRequest<{ items: QuickFrontItem[] }>(
-          `/api/quick-items?t=${Date.now()}`,
-          { cache: 'no-store' }
-        );
-        if (!active) return;
-        const rows = Array.isArray(res?.items) ? res.items : [];
-        setQuickItems(sortAndNormalizeQuickItems(rows, canAccessPremium));
-      } catch {
-        if (active) setQuickItems([]);
+    const unsubQuickItems = subscribeQuickItemsFromFirestore(
+      canAccessPremium,
+      (rows) => {
+        setQuickItems(sortAndNormalizeQuickItems(rows as QuickFrontItem[], canAccessPremium));
+      },
+      () => {
+        setQuickItems([]);
       }
-    };
-
-    void loadAnnouncements();
-    void loadQuickItems();
+    );
 
     return () => {
-      active = false;
+      unsubAnnouncements();
+      unsubQuickItems();
     };
   }, [user?.id, user?.subscription_status, canAccessPremium, refreshTick]);
 

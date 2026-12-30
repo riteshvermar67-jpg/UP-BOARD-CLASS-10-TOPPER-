@@ -533,7 +533,7 @@ service cloud.firestore {
         data.pdfOriginalName is string && data.pdfOriginalName.size() >= 1 && data.pdfOriginalName.size() <= 250 &&
         (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 400)) &&
         (!('storageUrl' in data) || (data.storageUrl is string && data.storageUrl.size() <= 1000)) &&
-        data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 26214400 &&
+        data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 262144000 &&
         data.fileHash is string && data.fileHash.size() <= 128 &&
         data.source is string && data.source.size() <= 300 &&
         data.verified is bool &&
@@ -793,6 +793,51 @@ service cloud.firestore {
         data.verifiedBy is string && data.verifiedBy.size() <= 120 &&
         data.expiryDate is string && data.expiryDate.size() <= 64 &&
         data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidQuickFrontItem(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'sectionLabel', 'buttonLabel',
+          'imageUrl', 'pdfName', 'mediaType', 'isPremium',
+          'published', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'localId', 'title', 'description', 'sectionLabel', 'buttonLabel',
+          'imageUrl', 'pdfName', 'mediaType', 'isPremium',
+          'published', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        (!('localId' in data) || (data.localId is number && data.localId >= 1 && data.localId <= 99999999999999)) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.description is string && data.description.size() <= 2000 &&
+        data.sectionLabel is string && data.sectionLabel.size() <= 60 &&
+        data.buttonLabel is string && data.buttonLabel.size() <= 60 &&
+        data.imageUrl is string && data.imageUrl.size() <= 1000 &&
+        (data.imageUrl == '' || data.imageUrl.matches('^(/assets/[a-zA-Z0-9._\\-/]+|/api/[a-zA-Z0-9._\\-/=?&%:+~]+|https://[a-zA-Z0-9._\\-/=?&%:+~]+)$')) &&
+        data.pdfName is string && data.pdfName.size() <= 250 &&
+        data.mediaType in ['image', 'pdf'] &&
+        data.isPremium in [0, 1] &&
+        data.published in [0, 1] &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidQuickFrontItemMedia(data) {
+      return data.keys().hasAll(['pdfUrl', 'targetUrl', 'updatedAt']) &&
+        data.keys().hasOnly(['pdfUrl', 'targetUrl', 'updatedAt']) &&
+        data.pdfUrl is string && data.pdfUrl.size() <= 1500 &&
+        (data.pdfUrl == '' || data.pdfUrl.matches('^(/api/[a-zA-Z0-9._\\-/=?&%:+~]+|/assets/[a-zA-Z0-9._\\-/]+|https://[a-zA-Z0-9._\\-/=?&%:+~]+)$')) &&
+        data.targetUrl is string && data.targetUrl.size() <= 1500 &&
+        (data.targetUrl == '' || data.targetUrl.matches('^(/api/[a-zA-Z0-9._\\-/=?&%:+~]+|/assets/[a-zA-Z0-9._\\-/]+|https://[a-zA-Z0-9._\\-/=?&%:+~]+)$')) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeletedContentItem(data) {
+      return data.keys().hasAll(['itemType', 'itemId', 'updatedAt']) &&
+        data.keys().hasOnly(['itemType', 'itemId', 'updatedAt']) &&
+        data.itemType in ['subject', 'chapter', 'announcement', 'cms_pdf', 'quick_item'] &&
+        data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 128 &&
         data.updatedAt is timestamp;
     }
 
@@ -1440,6 +1485,62 @@ service cloud.firestore {
         ]) &&
         isAdmin();
       allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // Front Page Quick Cards / Updates (Public Read of Published Card Metadata; Owner Admin-Only Write/Delete)
+    match /quickItems/{itemId} {
+      allow get: if isValidId(itemId) && (isAdmin() || existing().published == 1);
+      allow list: if isAdmin() || existing().published == 1;
+      allow create: if isValidId(itemId) && isValidQuickFrontItem(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidId(itemId) && isValidQuickFrontItem(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'localId', 'title', 'description', 'sectionLabel', 'buttonLabel',
+          'imageUrl', 'pdfName', 'mediaType', 'isPremium', 'published', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isValidId(itemId) && isAdmin();
+
+      // Protected PDF / Target URL subdoc (Admin, Premium, or Free parent card only)
+      match /private/media {
+        allow get: if isValidId(itemId) && (
+          isAdmin() ||
+          (
+            exists(/databases/$(database)/documents/quickItems/$(itemId)) &&
+            get(/databases/$(database)/documents/quickItems/$(itemId)).data.published == 1 &&
+            (
+              get(/databases/$(database)/documents/quickItems/$(itemId)).data.isPremium == 0 ||
+              hasActiveSubscription()
+            )
+          )
+        );
+        allow create: if isValidId(itemId) && isValidQuickFrontItemMedia(incoming()) &&
+          incoming().updatedAt == request.time &&
+          isAdmin() &&
+          exists(/databases/$(database)/documents/quickItems/$(itemId));
+        allow update: if isValidId(itemId) && isValidQuickFrontItemMedia(incoming()) &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['pdfUrl', 'targetUrl', 'updatedAt']) &&
+          isAdmin();
+        allow delete: if isValidId(itemId) && isAdmin();
+      }
+    }
+
+    // Owner-Admin Deletion Tombstones (Public Read for live sync across all students; Admin-Only Write/Delete)
+    match /deletedItems/{itemKey} {
+      allow get: if isValidId(itemKey);
+      allow list: if true;
+      allow create: if isValidId(itemKey) && isValidDeletedContentItem(incoming()) &&
+        incoming().updatedAt == request.time && isAdmin();
+      allow update: if isValidId(itemKey) && isValidDeletedContentItem(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['itemType', 'itemId', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if isValidId(itemKey) && isAdmin();
     }
   }
 }

@@ -9749,53 +9749,31 @@ app.post('/api/admin/announcements', requireAdmin, async (req, res) => {
     return;
   }
 
-  const sbServer = getSupabaseServerAdminClient();
-  if (!sbServer) {
-    res.status(503).json({
-      error:
-        'Save Nahi Hua (Supabase): Server mein SUPABASE_SERVICE_ROLE_KEY configured nahi hai. Admin write sirf Server ke through hota hai.',
-    });
-    return;
-  }
-
-  let insertedSbRow: any = null;
-  try {
-    const { data, error } = await sbServer
-      .from('announcements')
-      .insert({
-        title_hi: titleHi,
-        title_en: titleEn,
-        message_hi: messageHi,
-        message_en: messageEn,
-        priority,
-        target_audience: targetAudience,
-        category,
-        action_tab: rawActionTab,
-        subject_id: rawSubjectId,
-        published,
-        is_premium: isPremium,
-        created_by: 'MR, RITESH BABU',
-      })
-      .select('*')
-      .single();
-    if (error || !data) {
-      res.status(502).json({
-        error: `Save Nahi Hua (Supabase): ${error?.message || 'Dobara Try Karo'}`,
-      });
-      return;
-    }
-    insertedSbRow = data;
-  } catch (err: any) {
-    res.status(502).json({
-      error: `Save Nahi Hua (Supabase): ${err?.message || 'Supabase connection error'}`,
-    });
-    return;
-  }
-
+  const info = db
+    .prepare(
+      `INSERT INTO announcements (
+        title_hi, title_en, message_hi, message_en, priority, target_audience,
+        category, action_tab, subject_id, published, created_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MR, RITESH BABU', datetime('now'), datetime('now'))`
+    )
+    .run(
+      titleHi,
+      titleEn,
+      messageHi,
+      messageEn,
+      priority,
+      targetAudience,
+      category,
+      rawActionTab,
+      rawSubjectId,
+      published
+    );
+  const createdId = Number(info.lastInsertRowid);
+  const createdRow = db.prepare('SELECT * FROM announcements WHERE id = ?').get(createdId);
   res.status(201).json({
-    announcement: insertedSbRow,
-    supabaseSynced: true,
-    supabaseError: '',
+    id: createdId,
+    announcement: createdRow,
+    source: 'local',
   });
 });
 
@@ -9877,29 +9855,8 @@ app.delete('/api/admin/announcements/:id', requireAdmin, async (req, res) => {
     res.status(400).json({ error: 'अमान्य सूचना ID।' });
     return;
   }
-  const sbServer = getSupabaseServerAdminClient();
-  if (!sbServer) {
-    res.status(503).json({
-      error:
-        'Delete Nahi Hua (Supabase): Server mein SUPABASE_SERVICE_ROLE_KEY configured nahi hai.',
-    });
-    return;
-  }
-  try {
-    const { error: delErr } = await sbServer
-      .from('announcements')
-      .delete()
-      .or(`id.eq.${annId},local_id.eq.${annId}`);
-    if (delErr) {
-      res.status(502).json({ error: `Delete Nahi Hua (Supabase): ${delErr.message}` });
-      return;
-    }
-  } catch (err: any) {
-    res.status(502).json({ error: `Delete Nahi Hua (Supabase): ${err?.message || 'error'}` });
-    return;
-  }
   db.prepare('DELETE FROM announcements WHERE id = ?').run(annId);
-  res.json({ ok: true, id: annId, deletedFromSupabase: true });
+  res.json({ ok: true, id: annId });
 });
 
 // --- Student Private Notification Inbox + Read/Unread/Delete + FCM Push Token Endpoints ---
@@ -10972,12 +10929,7 @@ let cachedSupabaseServerSig = '';
 // Server-ONLY Supabase Service Role client.
 // NEVER exposed to browser, NEVER returned from /api/supabase/public-config, NEVER prefixed with VITE_.
 function getSupabaseServerAdminClient(): SupabaseClient | null {
-  const pubCfg = resolveRuntimeSupabaseConfig();
-  const url =
-    pubCfg.url ||
-    String(process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '')
-      .trim()
-      .replace(/\/+$/, '');
+  const url = resolvePublicSupabaseUrl();
   const serviceKey = String(
     process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || ''
   ).trim();
@@ -11242,15 +11194,6 @@ app.post(
     { name: 'pdf', maxCount: 1 },
   ]),
   async (req, res) => {
-    const uploadedStorageObjects: Array<{ bucket: 'pdfs' | 'photos'; path: string }> = [];
-    const sbAdmin = getSupabaseServerAdminClient();
-    if (!sbAdmin) {
-      res.status(503).json({
-        error:
-          'Save Nahi Hua (Supabase): Server mein SUPABASE_SERVICE_ROLE_KEY configured nahi hai. Admin upload/save sirf Server ke through hota hai.',
-      });
-      return;
-    }
     try {
       const title = String(req.body?.title || '').trim().slice(0, 180);
       const description = String(req.body?.description || '').trim().slice(0, 2000);
@@ -11280,45 +11223,17 @@ app.post(
           });
           return;
         }
-        if (!sbAdmin) {
-          res.status(503).json({
-            error: 'Photo Upload Fail Hua: Supabase configured nahi hai.',
-          });
-          return;
-        }
         const safeName = `${Date.now()}-${crypto.randomUUID()}${ext}`;
-        const storagePath = `quick-images/${safeName}`;
-        const contentType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-        const { error: upErr } = await sbAdmin.storage
-          .from('photos')
-          .upload(storagePath, imageFile.buffer, { contentType, upsert: false });
-        if (upErr) {
-          res.status(502).json({
-            error: `Photo Upload Fail Hua (Supabase Storage bucket 'photos'): ${upErr.message}`,
-          });
-          return;
-        }
-        uploadedStorageObjects.push({ bucket: 'photos', path: storagePath });
-        const { data: pubData } = sbAdmin.storage.from('photos').getPublicUrl(storagePath);
-        const publicUrl = sanitizeQuickImageUrl(pubData?.publicUrl);
-        if (!publicUrl) {
-          res.status(502).json({
-            error: 'Photo Upload Fail Hua: Supabase Storage public HTTPS URL nahi mila.',
-          });
-          return;
-        }
-        imageUrl = publicUrl;
+        fs.mkdirSync(QUICK_UPLOAD_DIR, { recursive: true });
+        fs.writeFileSync(path.join(QUICK_UPLOAD_DIR, safeName), imageFile.buffer);
+        imageUrl = `/assets/quick-uploads/${safeName}`;
         mediaType = 'image';
       } else if (req.body?.image_url) {
-        const safeImgUrl = sanitizeQuickImageUrl(req.body.image_url);
-        if (!safeImgUrl) {
-          res.status(400).json({
-            error: 'Photo Upload Fail Hua: केवल Supabase Storage का वैध HTTPS Public URL ही स्वीकार है।',
-          });
-          return;
+        const rawImg = String(req.body.image_url).trim();
+        if (rawImg.startsWith('/assets/') || rawImg.startsWith('/api/') || sanitizeQuickImageUrl(rawImg)) {
+          imageUrl = rawImg.slice(0, 1000);
+          mediaType = 'image';
         }
-        imageUrl = safeImgUrl;
-        mediaType = 'image';
       }
 
       if (pdfFile) {
@@ -11328,36 +11243,10 @@ app.post(
           });
           return;
         }
-        if (!sbAdmin) {
-          res.status(503).json({
-            error: 'PDF Upload Fail Hua: Supabase configured nahi hai.',
-          });
-          return;
-        }
         const safePdfFile = `${Date.now()}-${crypto.randomUUID()}.pdf`;
-        const storagePath = `quick-pdfs/${safePdfFile}`;
-        const { error: upErr } = await sbAdmin.storage
-          .from('pdfs')
-          .upload(storagePath, pdfFile.buffer, {
-            contentType: 'application/pdf',
-            upsert: false,
-          });
-        if (upErr) {
-          res.status(502).json({
-            error: `PDF Upload Fail Hua (Supabase Storage bucket 'pdfs'): ${upErr.message}`,
-          });
-          return;
-        }
-        uploadedStorageObjects.push({ bucket: 'pdfs', path: storagePath });
-        const { data: pubData } = sbAdmin.storage.from('pdfs').getPublicUrl(storagePath);
-        const publicUrl = sanitizeQuickPdfUrl(pubData?.publicUrl);
-        if (!publicUrl) {
-          res.status(502).json({
-            error: 'PDF Upload Fail Hua: Supabase Storage public HTTPS URL nahi mila.',
-          });
-          return;
-        }
-        pdfUrl = publicUrl;
+        fs.mkdirSync(QUICK_UPLOAD_DIR, { recursive: true });
+        fs.writeFileSync(path.join(QUICK_UPLOAD_DIR, safePdfFile), pdfFile.buffer);
+        pdfUrl = `/assets/quick-uploads/${safePdfFile}`;
         let cleanOriginal =
           String(pdfFile.originalname || 'document.pdf')
             .replace(/[^a-zA-Z0-9._\-\u0900-\u097F ]/g, '')
@@ -11369,90 +11258,30 @@ app.post(
         pdfName = cleanOriginal;
         mediaType = 'pdf';
       } else if (req.body?.pdf_url) {
-        const safeUrl = sanitizeQuickPdfUrl(req.body.pdf_url);
-        if (!safeUrl) {
-          res.status(400).json({
-            error: 'PDF Upload Fail Hua: केवल Supabase Storage का वैध HTTPS Public URL ही स्वीकार है।',
-          });
-          return;
+        const rawPdf = String(req.body.pdf_url).trim();
+        if (rawPdf.startsWith('/assets/') || rawPdf.startsWith('/api/') || sanitizeQuickPdfUrl(rawPdf)) {
+          pdfUrl = rawPdf.slice(0, 1500);
+          pdfName =
+            String(req.body?.pdf_name || 'document.pdf')
+              .replace(/[^a-zA-Z0-9._\-\u0900-\u097F ]/g, '')
+              .trim()
+              .slice(0, 120) || 'document.pdf';
+          mediaType = 'pdf';
         }
-        pdfUrl = safeUrl;
-        pdfName =
-          String(req.body?.pdf_name || 'document.pdf')
-            .replace(/[^a-zA-Z0-9._\-\u0900-\u097F ]/g, '')
-            .trim()
-            .slice(0, 120) || 'document.pdf';
-        mediaType = 'pdf';
-      }
-
-      if (!sbAdmin) {
-        res.status(503).json({
-          error: 'Save Nahi Hua (Supabase): Supabase configured nahi hai.',
-        });
-        return;
       }
 
       const isPremium =
         req.body?.is_premium === '0' || req.body?.is_premium === 0 || req.body?.is_premium === false
           ? 0
           : 1;
+      const nowIso = new Date().toISOString();
 
-      // Guard against accidental double-submit creating duplicate cards within 10 seconds
-      const tenSecondsAgoIso = new Date(Date.now() - 10_000).toISOString();
-      const { data: dupRows } = await sbAdmin
-        .from('admin_quick_items')
-        .select('*')
-        .eq('title', title)
-        .eq('section_label', sectionLabel)
-        .eq('media_type', mediaType)
-        .eq('pdf_name', pdfName)
-        .gte('created_at', tenSecondsAgoIso)
-        .order('created_at', { ascending: false })
-        .limit(1);
-
-      if (Array.isArray(dupRows) && dupRows.length > 0) {
-        for (const obj of uploadedStorageObjects) {
-          await sbAdmin.storage.from(obj.bucket).remove([obj.path]).catch(() => {});
-        }
-        res.status(200).json({ item: dupRows[0], duplicatePrevented: true, source: 'supabase' });
-        return;
-      }
-
-      // 1. Authoritative write to Supabase PostgreSQL table (visible on ALL student phones immediately)
-      const { data: insertedRow, error: insErr } = await sbAdmin
-        .from('admin_quick_items')
-        .insert({
-          title,
-          description,
-          section_label: sectionLabel,
-          button_label: buttonLabel,
-          target_url: targetUrl,
-          image_url: imageUrl,
-          pdf_url: pdfUrl,
-          pdf_name: pdfName,
-          media_type: mediaType,
-          is_premium: isPremium,
-          published: 1,
-        })
-        .select('*')
-        .single();
-
-      if (insErr || !insertedRow) {
-        for (const obj of uploadedStorageObjects) {
-          await sbAdmin.storage.from(obj.bucket).remove([obj.path]).catch(() => {});
-        }
-        res.status(502).json({
-          error: `Save Nahi Hua (Supabase): ${insErr?.message || 'Dobara Try Karo'}`,
-        });
-        return;
-      }
-
-      // 2. Non-fatal local SQLite mirror for legacy admin list tools
-      try {
-        db.prepare(
+      const info = db
+        .prepare(
           `INSERT INTO admin_quick_items (title, description, section_label, button_label, target_url, image_url, pdf_url, pdf_name, media_type, is_premium, published, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
-        ).run(
+        )
+        .run(
           title,
           description,
           sectionLabel,
@@ -11463,22 +11292,18 @@ app.post(
           pdfName,
           mediaType,
           isPremium,
-          String(insertedRow.created_at || new Date().toISOString())
+          nowIso
         );
-      } catch {
-        // Supabase is authoritative; do not fail request on local mirror issue
-      }
+
+      const insertedRow = db
+        .prepare('SELECT * FROM admin_quick_items WHERE id = ?')
+        .get(Number(info.lastInsertRowid)) as any;
 
       res.status(201).json({
         item: redactQuickItemForViewer(insertedRow, true, true),
-        source: 'supabase',
+        source: 'local',
       });
     } catch (err: any) {
-      if (sbAdmin) {
-        for (const obj of uploadedStorageObjects) {
-          await sbAdmin.storage.from(obj.bucket).remove([obj.path]).catch(() => {});
-        }
-      }
       res.status(400).json({ error: err?.message || 'Save Nahi Hua - Dobara Try Karo' });
     }
   }
@@ -11491,50 +11316,6 @@ app.delete('/api/admin/quick-items/:id', requireAdmin, async (req, res) => {
     return;
   }
 
-  const sbAdmin = getSupabaseServerAdminClient();
-  if (!sbAdmin) {
-    res.status(503).json({
-      error:
-        'Delete Nahi Hua (Supabase): Server mein SUPABASE_SERVICE_ROLE_KEY configured nahi hai.',
-    });
-    return;
-  }
-  let deletedFromSupabase = false;
-
-  if (sbAdmin) {
-    try {
-      const { data: sbRows } = await sbAdmin
-        .from('admin_quick_items')
-        .select('id, image_url, pdf_url')
-        .or(`id.eq.${id},local_id.eq.${id}`);
-
-      if (Array.isArray(sbRows) && sbRows.length > 0) {
-        const storageTargets: Array<{ bucket: 'pdfs' | 'Photo' | 'photos'; path: string }> = [];
-        for (const row of sbRows) {
-          const imgTarget = extractBucketStorageTarget(String(row.image_url || ''));
-          const pdfTarget = extractBucketStorageTarget(String(row.pdf_url || ''));
-          if (imgTarget) storageTargets.push(imgTarget);
-          if (pdfTarget) storageTargets.push(pdfTarget);
-        }
-        const { error: delErr } = await sbAdmin
-          .from('admin_quick_items')
-          .delete()
-          .or(`id.eq.${id},local_id.eq.${id}`);
-        if (delErr) {
-          res.status(502).json({ error: `Delete Nahi Hua (Supabase): ${delErr.message}` });
-          return;
-        }
-        for (const t of storageTargets) {
-          await sbAdmin.storage.from(t.bucket).remove([t.path]).catch(() => {});
-        }
-        deletedFromSupabase = true;
-      }
-    } catch (err: any) {
-      res.status(502).json({ error: `Delete Nahi Hua (Supabase): ${err?.message || 'error'}` });
-      return;
-    }
-  }
-
   const existing = db.prepare('SELECT * FROM admin_quick_items WHERE id = ?').get(id) as any;
   if (existing) {
     if (existing.image_url) {
@@ -11544,14 +11325,9 @@ app.delete('/api/admin/quick-items/:id', requireAdmin, async (req, res) => {
       removeUploadedAssetIfLocal(existing.pdf_url, '/assets/quick-uploads', QUICK_UPLOAD_DIR);
     }
     db.prepare('DELETE FROM admin_quick_items WHERE id = ?').run(id);
-  } else if (!deletedFromSupabase && !sbAdmin) {
-    res.status(503).json({
-      error: 'Delete Nahi Hua (Supabase): Supabase configured nahi hai.',
-    });
-    return;
   }
 
-  res.json({ ok: true, id, deletedFromSupabase });
+  res.json({ ok: true, id });
 });
 
 app.post('/api/admin/upmsp-papers', requireAdmin, (req, res) => {
@@ -17897,7 +17673,6 @@ function serializeCmsPdfRow(row: any, opts: { hasPremium: boolean; isAdmin: bool
 
 // Student / Public Published PDFs Library (Subject / Chapter / Year / Content Type filtered)
 app.get('/api/pdfs-library', requireStudent, async (req, res) => {
-  await syncChapterPdfsFromSupabase(db);
   const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
   const chapterId = typeof req.query.chapterId === 'string' && req.query.chapterId !== 'all' ? Number(req.query.chapterId) : null;
   const year = typeof req.query.year === 'string' && req.query.year !== 'all' ? Number(req.query.year) : null;
@@ -18064,14 +17839,13 @@ app.get('/api/book-library/summary', (req, res) => {
 
 // Official 6-Subject Textbook Catalog with Live Upload Status
 app.get('/api/book-library/catalog', async (req, res) => {
-  await syncChapterPdfsFromSupabase(db);
   const isAdmin = req.authCtx?.role === 'admin';
   const hasPremium = Boolean(req.authCtx?.hasPremium);
   const allRows = db
     .prepare(
       isAdmin
         ? `SELECT p.*, c.chapter_number as chapter_number, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type IN ('book', 'pyq') ORDER BY p.is_admin_uploaded DESC, p.id DESC`
-        : `SELECT p.*, c.chapter_number as chapter_number, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type IN ('book', 'pyq') AND p.published = 1 AND p.storage_provider = 'supabase' ORDER BY p.is_admin_uploaded DESC, p.id DESC`
+        : `SELECT p.*, c.chapter_number as chapter_number, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type IN ('book', 'pyq') AND p.published = 1 ORDER BY p.is_admin_uploaded DESC, p.id DESC`
     )
     .all() as any[];
 
@@ -18213,24 +17987,22 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), async (req, res)
         : 1;
     const allowDuplicate = req.body?.allow_duplicate === '1' || req.body?.allow_duplicate === 'true' || req.body?.allow_duplicate === true;
 
-    const rawProvider = String(req.body?.storage_provider || 'supabase').trim();
+    const rawProvider = String(req.body?.storage_provider || 'server').trim();
+    let pdfFilename: string | null = null;
     let pdfOriginalName = '';
+    let storageProvider: 'server' | 'firebase' = 'server';
     let storagePath: string | null = null;
     let storageUrl: string | null = null;
     let fileSizeBytes = 0;
     let fileHash = '';
 
-    if (rawProvider === 'supabase' && req.body?.storage_url && isValidSupabaseStorageUrl(String(req.body.storage_url).trim())) {
-      const incomingUrl = String(req.body.storage_url).trim().slice(0, 1500);
-      const incomingPath = String(req.body?.storage_path || '').trim().slice(0, 400);
+    if (rawProvider === 'firebase' && req.body?.storage_url && String(req.body.storage_url).startsWith('https://')) {
+      storageProvider = 'firebase';
+      storageUrl = String(req.body.storage_url).trim().slice(0, 1000);
+      storagePath = String(req.body?.storage_path || '').trim().slice(0, 400) || null;
       pdfOriginalName = String(req.body?.pdf_original_name || 'document.pdf').trim().slice(0, 250);
-      if (!pdfOriginalName.toLowerCase().endsWith('.pdf')) {
-        pdfOriginalName = `${pdfOriginalName}.pdf`;
-      }
       fileSizeBytes = Math.max(0, Math.round(Number(req.body?.file_size_bytes || 0)));
       fileHash = String(req.body?.file_hash || '').trim().toLowerCase().slice(0, 128);
-      storageUrl = incomingUrl;
-      storagePath = incomingPath || extractPdfsBucketPath(incomingUrl) || null;
     } else if (req.body?.uploaded_filename) {
       const pre = resolveUploadedClass10Pdf(req.body.uploaded_filename);
       if (!pre) {
@@ -18238,33 +18010,23 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), async (req, res)
         return;
       }
       tempDiskPath = path.resolve(UPLOAD_PDF_DIR, pre.filename);
-      const buf = fs.readFileSync(tempDiskPath);
+      const stat = fs.statSync(tempDiskPath);
+      pdfFilename = pre.filename;
       pdfOriginalName = String(req.body?.pdf_original_name || pre.filename).trim().slice(0, 250);
       if (!pdfOriginalName.toLowerCase().endsWith('.pdf')) {
         pdfOriginalName = `${pdfOriginalName}.pdf`;
       }
-      fileSizeBytes = buf.length;
-      fileHash = String(req.body?.file_hash || crypto.createHash('sha256').update(buf).digest('hex'))
-        .trim()
-        .toLowerCase()
-        .slice(0, 128);
-
-      const uploaded = await uploadChapterFileToSupabasePdfsBucket({
-        classLevel: '10',
-        subject,
-        chapterNumber,
-        buffer: buf,
-        ext: '.pdf',
-        mimeType: 'application/pdf',
-      });
-      uploadedBucketPath = uploaded.storagePath;
-      storagePath = uploaded.storagePath;
-      storageUrl = uploaded.publicUrl;
+      fileSizeBytes = stat.size;
+      fileHash = String(req.body?.file_hash || '').trim().toLowerCase().slice(0, 128);
+      if (!fileHash) {
+        const buf = fs.readFileSync(tempDiskPath);
+        fileHash = crypto.createHash('sha256').update(buf).digest('hex');
+      }
+      storageUrl = `/api/pdfs/${encodeURIComponent(pre.filename)}?mode=view`;
     } else if (req.file) {
       const buf = req.file.buffer;
       const isPdfMagic = buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-';
       let ext = '.pdf';
-      let mime = 'application/pdf';
       if (!isPdfMagic) {
         const imgInfo = detectChapterBookImageMagic(buf);
         if (!imgInfo) {
@@ -18272,7 +18034,6 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), async (req, res)
           return;
         }
         ext = imgInfo.ext;
-        mime = imgInfo.mime;
       }
       fileHash = crypto.createHash('sha256').update(buf).digest('hex');
       fileSizeBytes = buf.length;
@@ -18292,50 +18053,16 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), async (req, res)
         }
       }
 
-      const uploaded = await uploadChapterFileToSupabasePdfsBucket({
-        classLevel: '10',
-        subject,
-        chapterNumber,
-        buffer: buf,
-        ext,
-        mimeType: mime,
-      });
-      uploadedBucketPath = uploaded.storagePath;
-      storagePath = uploaded.storagePath;
-      storageUrl = uploaded.publicUrl;
+      const safeFilename = `${crypto.randomUUID()}${ext}`;
+      const savePath = path.resolve(UPLOAD_PDF_DIR, safeFilename);
+      fs.writeFileSync(savePath, buf);
+      pdfFilename = safeFilename;
+      storageUrl = `/api/pdfs/${encodeURIComponent(safeFilename)}?mode=view`;
     } else {
       res.status(400).json({ error: 'कृपया अपलोड करने के लिए एक वैध PDF फ़ाइल चुनें।' });
       return;
     }
 
-    if (!storageUrl) {
-      res.status(400).json({ error: 'Supabase Storage URL नहीं बना।' });
-      return;
-    }
-
-    // 1. Authoritative insert into Supabase 'pdfs' table (exact 7 fields)
-    const sbRow = await insertPdfIntoSupabaseTable(
-      {
-        class_level: '10',
-        subject,
-        chapter: chapterForSupabase,
-        year: examYear,
-        file_name: pdfOriginalName,
-        file_url: storageUrl,
-        storage_provider: 'supabase',
-      },
-      uploadedBucketPath
-    );
-
-    if (tempDiskPath && fs.existsSync(tempDiskPath)) {
-      try {
-        fs.unlinkSync(tempDiskPath);
-      } catch {
-        // non-fatal
-      }
-    }
-
-    // 2. Mirror locally in SQLite so existing CMS views work seamlessly
     const info = db
       .prepare(
         `INSERT INTO cms_pdfs (
@@ -18343,7 +18070,7 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), async (req, res)
           storage_provider, pdf_filename, pdf_original_name, storage_path, storage_url,
           file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by,
           is_admin_uploaded, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'supabase', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MR, RITESH BABU', 1, datetime('now'))`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MR, RITESH BABU', 1, datetime('now'))`
       )
       .run(
         title,
@@ -18353,6 +18080,8 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), async (req, res)
         chapter,
         examYear,
         contentType,
+        storageProvider,
+        pdfFilename,
         pdfOriginalName,
         storagePath,
         storageUrl,
@@ -18367,14 +18096,13 @@ app.post('/api/admin/pdfs', requireAdmin, upload.single('pdf'), async (req, res)
     invalidateChapterPdfSyncCache();
     const createdId = Number(info.lastInsertRowid);
     const createdRow = db
-      .prepare('SELECT p.*, c.title_hi as chapter_title_hi FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.id = ?')
+      .prepare('SELECT p.*, c.chapter_number as chapter_number, c.title_hi as chapter_title_hi FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.id = ?')
       .get(createdId);
 
     res.status(201).json({
       id: createdId,
-      supabasePdfId: sbRow.id,
       file_url: storageUrl,
-      storage_provider: 'supabase',
+      storage_provider: storageProvider,
       pdf: serializeCmsPdfRow(createdRow, { hasPremium: true, isAdmin: true }),
     });
   } catch (err: any) {
@@ -19180,7 +18908,6 @@ app.get('/api/supabase-pdfs/:id/view', async (req, res) => {
     res.status(400).json({ error: 'अमान्य PDF ID।' });
     return;
   }
-  await syncChapterPdfsFromSupabase(db);
   const rec = db
     .prepare(
       'SELECT id, subject, chapter_id, content_type, storage_provider, storage_path, storage_url, pdf_original_name, is_premium, published FROM cms_pdfs WHERE id = ? LIMIT 1'
@@ -19346,28 +19073,15 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
         return;
       }
       const diskPath = path.resolve(UPLOAD_PDF_DIR, pre.filename);
-      const buf = fs.readFileSync(diskPath);
-      const uploaded = await uploadChapterFileToSupabasePdfsBucket({
-        classLevel: '10',
-        subject,
-        chapterNumber: chRow.chapter_number,
-        buffer: buf,
-        ext: '.pdf',
-        mimeType: 'application/pdf',
-      });
-      storagePath = uploaded.storagePath;
-      storageUrl = uploaded.publicUrl;
+      const stat = fs.statSync(diskPath);
+      storagePath = pre.filename;
+      storageUrl = `/api/pdfs/${encodeURIComponent(pre.filename)}?mode=view`;
       pdfOriginalName = String(req.body?.pdf_original_name || pre.filename).trim().slice(0, 250);
-      fileSizeBytes = buf.length;
-      fileHash = String(req.body?.file_hash || crypto.createHash('sha256').update(buf).digest('hex'))
-        .trim()
-        .toLowerCase()
-        .slice(0, 128);
-      // Clean temporary staged chunk file once safely persisted in Supabase
-      try {
-        if (fs.existsSync(diskPath)) fs.unlinkSync(diskPath);
-      } catch {
-        // non-fatal
+      fileSizeBytes = stat.size;
+      fileHash = String(req.body?.file_hash || '').trim().toLowerCase().slice(0, 128);
+      if (!fileHash) {
+        const buf = fs.readFileSync(diskPath);
+        fileHash = crypto.createHash('sha256').update(buf).digest('hex');
       }
     } else if (req.file) {
       const buf = req.file.buffer;
@@ -19385,16 +19099,11 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
         ext = imgInfo.ext;
         mimeType = imgInfo.mime;
       }
-      const uploaded = await uploadChapterFileToSupabasePdfsBucket({
-        classLevel: '10',
-        subject,
-        chapterNumber: chRow.chapter_number,
-        buffer: buf,
-        ext,
-        mimeType,
-      });
-      storagePath = uploaded.storagePath;
-      storageUrl = uploaded.publicUrl;
+      const safeName = `${crypto.randomUUID()}${ext}`;
+      const savePath = path.resolve(UPLOAD_PDF_DIR, safeName);
+      fs.writeFileSync(savePath, buf);
+      storagePath = safeName;
+      storageUrl = `/api/pdfs/${encodeURIComponent(safeName)}?mode=view`;
       pdfOriginalName = path.basename(String(req.file.originalname || `chapter-${chRow.chapter_number}${ext}`)).slice(0, 250);
       fileSizeBytes = buf.length;
       fileHash = crypto.createHash('sha256').update(buf).digest('hex');
@@ -19413,25 +19122,8 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
       Number(incomingYearRaw) <= 2030
         ? Math.round(Number(incomingYearRaw))
         : null;
-    const chapterLabel = `${chRow.chapter_number} - ${chRow.title_hi || chRow.title_en}`;
-    const uploadedNewBucketPath =
-      !incomingStoragePath && storagePath ? storagePath : null;
+    const localFilename = storagePath && /^[a-zA-Z0-9._\-]+$/.test(storagePath) ? storagePath : null;
 
-    // 1. Authoritative insert into Supabase 'pdfs' table (exact 7 fields) with rollback on error
-    const sbRow = await insertPdfIntoSupabaseTable(
-      {
-        class_level: '10',
-        subject,
-        chapter: chapterLabel,
-        year: examYear,
-        file_name: pdfOriginalName,
-        file_url: storageUrl,
-        storage_provider: 'supabase',
-      },
-      uploadedNewBucketPath
-    );
-
-    // 2. Mirror locally in SQLite WITHOUT deleting any other chapter's PDF.
     const info = db
       .prepare(
         `INSERT INTO cms_pdfs (
@@ -19439,7 +19131,7 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
           storage_provider, pdf_filename, pdf_original_name, storage_path, storage_url,
           file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by,
           is_admin_uploaded, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'book', 'supabase', NULL, ?, ?, ?, ?, ?, ?, 1, 'Supabase pdfs table', 1, 'MR, RITESH BABU', 1, datetime('now'))`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'book', 'server', ?, ?, ?, ?, ?, ?, ?, 1, 'Direct Upload', 1, 'MR, RITESH BABU', 1, datetime('now'))`
       )
       .run(
         title,
@@ -19449,6 +19141,7 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
         chRow.id,
         chRow.title_hi || chRow.title_en,
         examYear,
+        localFilename,
         pdfOriginalName,
         storagePath,
         storageUrl,
@@ -19466,15 +19159,12 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
     res.status(201).json({
       ok: true,
       id: createdId,
-      supabasePdfId: sbRow.id,
       file_url: storageUrl,
-      storage_provider: 'supabase',
-      savedToSupabaseBucket: true,
-      savedInSupabaseTable: true,
+      storage_provider: 'server',
       pdf: serializeCmsPdfRow(createdRow, { hasPremium: true, isAdmin: true }),
     });
   } catch (err: any) {
-    res.status(502).json({ error: err?.message || 'PDF / Photo Supabase में सेव करने में त्रुटि आई।' });
+    res.status(500).json({ error: err?.message || 'PDF / Photo सेव करने में त्रुटि आई।' });
   }
 });
 
@@ -19493,17 +19183,6 @@ app.delete('/api/admin/pdfs/:id', requireAdmin, async (req, res) => {
   if (!existing) {
     res.status(404).json({ error: 'PDF नहीं मिला।' });
     return;
-  }
-
-  if (existing.storage_provider === 'supabase' && (existing.storage_path || existing.storage_url)) {
-    const sbDel = await deletePdfFromSupabaseTableAndBucket({
-      fileUrl: existing.storage_url,
-      storagePath: existing.storage_path,
-    });
-    if (!sbDel.ok) {
-      res.status(502).json({ error: `Supabase delete fail hua: ${sbDel.error || 'Unknown error'}` });
-      return;
-    }
   }
 
   db.prepare('DELETE FROM cms_pdfs WHERE id = ?').run(id);
@@ -21091,9 +20770,8 @@ app.get('/api/admin/activity-reports', requireAdmin, (req, res) => {
 // SUPABASE RUNTIME CONFIGURATION & CONNECTION DIAGNOSTICS (PUBLIC KEYS ONLY)
 // ============================================================================
 function resolveRuntimeSupabaseConfig() {
-  const url = resolvePublicSupabaseUrl(process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL);
-  const rawLegacyEnvKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '';
-  const publishableKey = resolvePublicSupabaseKey(rawLegacyEnvKey);
+  const url = resolvePublicSupabaseUrl();
+  const publishableKey = resolvePublicSupabaseKey();
 
   let urlValid = false;
   let isSupabaseHost = false;
@@ -21134,16 +20812,8 @@ function resolveRuntimeSupabaseConfig() {
         : 'none',
     url: configured ? normalizedOrigin : '',
     publishableKey: configured ? publishableKey : '',
-    urlEnvName: process.env.VITE_SUPABASE_URL
-      ? 'VITE_SUPABASE_URL'
-      : process.env.SUPABASE_URL
-        ? 'SUPABASE_URL'
-        : 'supabaseConfig.ts',
-    keyEnvName: process.env.VITE_SUPABASE_ANON_KEY
-      ? 'VITE_SUPABASE_ANON_KEY'
-      : process.env.SUPABASE_ANON_KEY
-        ? 'SUPABASE_ANON_KEY'
-        : 'supabaseConfig.ts',
+    urlEnvName: 'supabaseConfig.ts',
+    keyEnvName: 'supabaseConfig.ts',
   };
 }
 
@@ -21412,8 +21082,7 @@ async function startServer() {
     console.error('[Auto-Seed] Failed during startup:', err);
   }
 
-  configureChapterPdfSync(getSupabaseServerAdminClient);
-  void syncChapterPdfsFromSupabase(db, { force: true });
+  // Supabase auto-sync disabled — content is synced live via Firebase Firestore.
 
   const httpServer = http.createServer(app);
   let viteServer: Awaited<ReturnType<typeof createViteServer>> | null = null;

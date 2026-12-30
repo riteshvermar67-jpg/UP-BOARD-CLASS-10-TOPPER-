@@ -46,6 +46,7 @@ import {
   type FirebaseStorageStatus,
 } from '../lib/firebaseStorage.ts';
 import { deleteCmsPdfFromFirestore, syncCmsPdfToFirestore } from '../lib/firestoreSync.ts';
+import { markItemDeletedInFirestore } from '../lib/firestoreAdminContent.ts';
 import { AdminBulkPdfUploader } from './AdminBulkPdfUploader.tsx';
 import { AdminUrlPdfImporter } from './AdminUrlPdfImporter.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
@@ -461,7 +462,7 @@ export function AdminPdfCmsManager({
         let originalNameVal = '';
         let sizeBytesVal = 0;
         let fileHashVal = '';
-        let storageProviderVal: 'supabase' | 'server' = 'server';
+        let storageProviderVal: 'server' = 'server';
         let uploadedFilenameVal = '';
 
         if (selectedFile) {
@@ -472,10 +473,10 @@ export function AdminPdfCmsManager({
             folder: `${subject}-${contentType}`,
             onProgress: (st) => setUploadProgress(st.percent),
           });
-          storageProviderVal = up.provider;
-          storageUrlVal = up.provider === 'supabase' ? up.publicUrl : '';
-          storagePathVal = up.provider === 'supabase' ? up.objectPath : '';
-          uploadedFilenameVal = up.provider === 'server' ? (up.filename || up.objectPath) : '';
+          storageProviderVal = 'server';
+          storageUrlVal = '';
+          storagePathVal = '';
+          uploadedFilenameVal = up.filename || up.objectPath;
           originalNameVal = up.originalName;
           sizeBytesVal = up.sizeBytes;
           fileHashVal = up.fileHash || selectedHash || '';
@@ -916,6 +917,9 @@ export function AdminPdfCmsManager({
       if (firebaseAdminLinked) {
         await deleteCmsPdfFromFirestore(item.id).catch((err: any) => {
           cloudErrors.push(`Firestore: ${err?.message || String(err)}`);
+        });
+        await markItemDeletedInFirestore('cms_pdf', item.id).catch((err: any) => {
+          cloudErrors.push(`Firestore tombstone: ${err?.message || String(err)}`);
         });
       }
       setConfirmDeleteId(null);

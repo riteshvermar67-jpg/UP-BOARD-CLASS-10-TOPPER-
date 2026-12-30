@@ -14,8 +14,8 @@ export interface SupabaseConfigStatus {
   reason?: string;
 }
 
-const envSupabaseUrl = resolvePublicSupabaseUrl(import.meta.env.VITE_SUPABASE_URL);
-const envPublishableKey = resolvePublicSupabaseKey(import.meta.env.VITE_SUPABASE_ANON_KEY);
+const envSupabaseUrl = resolvePublicSupabaseUrl();
+const envPublishableKey = resolvePublicSupabaseKey();
 
 function validateSupabaseUrl(url: string): boolean {
   if (!url) return false;

@@ -21,6 +21,18 @@ import {
   type DirectUploadProgressState,
 } from '../lib/supabaseDirectUpload.ts';
 import { DirectUploadProgress } from './DirectUploadProgress.tsx';
+import {
+  createAnnouncementInFirestore,
+  createQuickItemInFirestore,
+  deleteAnnouncementFromFirestoreLive,
+  deleteQuickItemFromFirestore,
+  listAnnouncementsForAdminFromFirestore,
+  listChaptersForAdminFromFirestore,
+  listQuickItemsForAdminFromFirestore,
+  markItemDeletedInFirestore,
+  saveChapterDirectlyToFirestore,
+} from '../lib/firestoreAdminContent.ts';
+import { deleteChapterFromFirestore } from '../lib/firestoreSync.ts';
 
 type QuickItemType =
   | 'custom'
@@ -183,6 +195,47 @@ function FrontPageQuickBoxInner({
   const fetchList = useCallback(async (type: QuickItemType, q: string) => {
     setLoadingList(true);
     try {
+      if (type === 'custom') {
+        const items = await listQuickItemsForAdminFromFirestore(q);
+        setListItems(
+          items.map((x) => ({
+            id: x.id,
+            title: x.title,
+            subtitle: x.section_label,
+            extra: x.description,
+            image_url: x.image_url,
+            created_at: x.created_at,
+          }))
+        );
+        return;
+      }
+      if (type === 'announcement') {
+        const items = await listAnnouncementsForAdminFromFirestore(q);
+        setListItems(
+          items.map((x) => ({
+            id: x.id,
+            title: x.title_hi,
+            subtitle: x.priority,
+            extra: x.message_hi,
+            created_at: x.updated_at || x.created_at,
+          }))
+        );
+        return;
+      }
+      if (type === 'chapter') {
+        const items = await listChaptersForAdminFromFirestore(undefined, q);
+        if (items.length > 0) {
+          setListItems(
+            items.map((x) => ({
+              id: x.id,
+              title: `${x.chapter_number}. ${x.title_hi}`,
+              subtitle: `${x.subject_id} · ${x.unit_hi}`,
+              extra: x.marks_weightage,
+            }))
+          );
+          return;
+        }
+      }
       const res = await apiRequest<{ items: QuickBoxRow[] }>(
         `/api/admin/quick-box/items?type=${encodeURIComponent(type)}&q=${encodeURIComponent(q.trim())}&t=${Date.now()}`,
         { cache: 'no-store' }
@@ -272,30 +325,23 @@ function FrontPageQuickBoxInner({
           uploadedImageUrl = up.publicUrl;
         }
 
-        const res = await apiRequest<{ item?: any }>('/api/admin/quick-items', {
-          method: 'POST',
-          body: JSON.stringify({
-            title: customTitle.trim(),
-            description: customDesc.trim(),
-            section_label: customSection.trim() || t(lang, 'नया अपडेट', 'New Update'),
-            button_label: customBtnLabel.trim(),
-            target_url: customTargetUrl.trim(),
-            media_type: wasPdf ? 'pdf' : 'image',
-            is_premium: '1',
-            image_url: uploadedImageUrl || undefined,
-            pdf_url: uploadedPdfUrl || undefined,
-            pdf_name: uploadedPdfName || undefined,
-          }),
+        const savedItem = await createQuickItemInFirestore({
+          title: customTitle.trim(),
+          description: customDesc.trim(),
+          section_label: customSection.trim() || t(lang, 'नया अपडेट', 'New Update'),
+          button_label: customBtnLabel.trim(),
+          target_url: customTargetUrl.trim(),
+          media_type: wasPdf ? 'pdf' : 'image',
+          is_premium: 1,
+          image_url: uploadedImageUrl || '',
+          pdf_url: uploadedPdfUrl || '',
+          pdf_name: uploadedPdfName || '',
         });
-        const savedItem = res?.item;
-        if (!savedItem || !savedItem.id) {
-          throw new Error(t(lang, 'Save Nahi Hua (Supabase) - Dobara Try Karo', 'Could not save to Supabase — please try again.'));
-        }
 
-        // Notify parent immediately with verified Supabase DB row (prepended to TOP, NO localStorage)
+        // Notify parent immediately with verified Firestore doc
         onQuickItemAdded?.(savedItem);
 
-        // Clear form ONCE only after verified Supabase save
+        // Clear form ONCE only after verified Firestore save
         setCustomTitle('');
         setCustomDesc('');
         setCustomBtnLabel('');
@@ -308,31 +354,26 @@ function FrontPageQuickBoxInner({
 
         showSuccess(
           wasPdf
-            ? t(lang, 'Front Page par PDF Card Supabase me pakka Save ho gaya!', 'PDF Card saved to Front Page in Supabase!')
-            : t(lang, 'Front Page par naya Card Supabase me pakka Save ho gaya!', 'New Card saved to Front Page in Supabase!')
+            ? t(lang, 'Save Ho Gaya! PDF Card Firebase Firestore me pakka Save ho gaya!', 'Saved! PDF Card saved to Firebase Firestore!')
+            : t(lang, 'Save Ho Gaya! Front Page Card Firebase Firestore me pakka Save ho gaya!', 'Saved! Front Page Card saved to Firebase Firestore!')
         );
       } else if (itemType === 'announcement') {
         if (!annTitle.trim() || !annMsg.trim()) {
           throw new Error(t(lang, 'कृपया सूचना का शीर्षक और संदेश लिखें।', 'Please enter the announcement title and message.'));
         }
-        await apiRequest('/api/admin/announcements', {
-          method: 'POST',
-          body: JSON.stringify({
-            title_hi: annTitle.trim(),
-            title_en: annTitle.trim(),
-            message_hi: annMsg.trim(),
-            message_en: annMsg.trim(),
-            priority: 'important',
-            target_audience: 'all',
-            category: 'announcement',
-            published: true,
-            is_premium: 1,
-            from_quick_box: true,
-          }),
+        await createAnnouncementInFirestore({
+          title_hi: annTitle.trim(),
+          title_en: annTitle.trim(),
+          message_hi: annMsg.trim(),
+          message_en: annMsg.trim(),
+          priority: 'important',
+          target_audience: 'all',
+          category: 'announcement',
+          published: true,
         });
         setAnnTitle('');
         setAnnMsg('');
-        showSuccess(t(lang, 'Notice / Announcement Supabase me pakka Save ho gaya!', 'Notice / Announcement saved to Supabase!'));
+        showSuccess(t(lang, 'Save Ho Gaya! Notice Firebase Firestore me pakka Save ho gaya!', 'Saved! Notice saved to Firebase Firestore!'));
       } else if (itemType === 'pyq_paper') {
         if (pyqMode === 'upload_photos') {
           if (!selectedPaperId) throw new Error(t(lang, 'कृपया पेपर चुनें।', 'Please select a paper.'));
@@ -445,21 +486,37 @@ function FrontPageQuickBoxInner({
         showSuccess(t(lang, 'Notes / Study Material ADD ho gaya!', 'Notes / Study Material added!'));
       } else if (itemType === 'chapter') {
         if (!chTitle.trim()) throw new Error(t(lang, 'कृपया अध्याय का नाम लिखें।', 'Please enter a chapter name.'));
-        await apiRequest('/api/admin/chapters', {
-          method: 'POST',
-          body: JSON.stringify({
-            subject_id: subjectId,
-            unit_hi: chUnit.trim() || 'इकाई 1',
-            unit_en: chUnit.trim() || 'Unit 1',
-            chapter_number: Number(chNumber) || 1,
-            title_hi: chTitle.trim(),
-            title_en: chTitle.trim(),
-            is_premium: 1,
-            from_quick_box: true,
-          }),
+        const unitLabel = chUnit.trim() || 'इकाई 1';
+        const chNum = Number(chNumber) || 1;
+        let createdId = Date.now();
+        try {
+          const sqlRes = await apiRequest<{ id?: number }>('/api/admin/chapters', {
+            method: 'POST',
+            body: JSON.stringify({
+              subject_id: subjectId,
+              unit_hi: unitLabel,
+              unit_en: unitLabel,
+              chapter_number: chNum,
+              title_hi: chTitle.trim(),
+              title_en: chTitle.trim(),
+              is_premium: 1,
+              from_quick_box: true,
+            }),
+          });
+          if (sqlRes?.id) createdId = Number(sqlRes.id);
+        } catch {
+          // Non-fatal: Firestore below is authoritative
+        }
+        await saveChapterDirectlyToFirestore(createdId, {
+          subject_id: subjectId,
+          unit_hi: unitLabel,
+          unit_en: unitLabel,
+          chapter_number: chNum,
+          title_hi: chTitle.trim(),
+          title_en: chTitle.trim(),
         });
         setChTitle('');
-        showSuccess(t(lang, 'Naya Chapter ADD ho gaya!', 'New Chapter added!'));
+        showSuccess(t(lang, 'Save Ho Gaya! Naya Chapter Firebase Firestore me Save ho gaya!', 'Saved! New Chapter saved to Firebase Firestore!'));
       } else if (itemType === 'mock_test') {
         if (!mockTitle.trim()) {
           throw new Error(t(lang, 'कृपया Mock Test का नाम लिखें।', 'Please enter a mock test title.'));
@@ -498,18 +555,25 @@ function FrontPageQuickBoxInner({
     setDeletingId(id);
     setErrorMsg('');
     try {
-      const endpointMap: Record<QuickItemType, string> = {
-        custom: `/api/admin/quick-items/${id}`,
-        announcement: `/api/admin/announcements/${id}`,
-        pyq_paper: `/api/admin/upmsp-papers/${id}`,
-        mcq: `/api/admin/mcqs/${id}`,
-        material: `/api/admin/materials/${id}`,
-        mock_test: `/api/admin/online-tests/${id}`,
-        chapter: `/api/admin/chapters/${id}`,
-      };
-      await apiRequest(endpointMap[itemType], { method: 'DELETE' });
       if (itemType === 'custom') {
+        await deleteQuickItemFromFirestore(id);
+        await markItemDeletedInFirestore('quick_item', id).catch(() => {});
         onQuickItemDeleted?.(id);
+      } else if (itemType === 'announcement') {
+        await deleteAnnouncementFromFirestoreLive(id);
+        await markItemDeletedInFirestore('announcement', id).catch(() => {});
+      } else if (itemType === 'chapter') {
+        await deleteChapterFromFirestore(id);
+        await markItemDeletedInFirestore('chapter', id);
+        await apiRequest(`/api/admin/chapters/${id}`, { method: 'DELETE' }).catch(() => {});
+      } else {
+        const endpointMap: Record<Exclude<QuickItemType, 'custom' | 'announcement' | 'chapter'>, string> = {
+          pyq_paper: `/api/admin/upmsp-papers/${id}`,
+          mcq: `/api/admin/mcqs/${id}`,
+          material: `/api/admin/materials/${id}`,
+          mock_test: `/api/admin/online-tests/${id}`,
+        };
+        await apiRequest(endpointMap[itemType], { method: 'DELETE' });
       }
       setConfirmDeleteId(null);
       setListItems((prev) => prev.filter((x) => x.id !== id));

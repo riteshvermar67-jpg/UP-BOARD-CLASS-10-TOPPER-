@@ -17,6 +17,9 @@ import {
   type DirectUploadProgressState,
 } from '../lib/supabaseDirectUpload.ts';
 import { DirectUploadProgress } from './DirectUploadProgress.tsx';
+import { deleteCmsPdfFromFirestore, syncCmsPdfToFirestore } from '../lib/firestoreSync.ts';
+import { markItemDeletedInFirestore } from '../lib/firestoreAdminContent.ts';
+import type { CmsPdfItem } from '../types.ts';
 
 export interface InlineChapterExistingPdf {
   id: number;
@@ -141,6 +144,7 @@ function AdminInlineChapterPdfControlsInner({
       const isImg = isImageFile(selectedFile);
 
       if (classLevel === '10') {
+        let uploadedResp: { pdf?: CmsPdfItem } | null = null;
         if (selectedFile.size > DIRECT_UPLOAD_MAX_BYTES && !isImg) {
           const uploaded = await uploadFileDirectToSupabase({
             file: selectedFile,
@@ -150,7 +154,7 @@ function AdminInlineChapterPdfControlsInner({
             target: 'pdf',
             onProgress: setUploadProgress,
           });
-          await apiRequest('/api/admin/chapter-book-upload', {
+          uploadedResp = await apiRequest<{ pdf?: CmsPdfItem }>('/api/admin/chapter-book-upload', {
             method: 'POST',
             body: JSON.stringify({
               subject: subjectId,
@@ -158,10 +162,8 @@ function AdminInlineChapterPdfControlsInner({
               chapter_number: chapterNumber,
               title,
               is_premium: isPremium ? '1' : '0',
-              uploaded_filename: uploaded.provider === 'server' ? uploaded.filename || uploaded.objectPath : undefined,
-              storage_provider: uploaded.provider === 'supabase' ? 'supabase' : undefined,
-              storage_path: uploaded.provider === 'supabase' ? uploaded.objectPath : undefined,
-              storage_url: uploaded.provider === 'supabase' ? uploaded.publicUrl : undefined,
+              uploaded_filename: uploaded.filename || uploaded.objectPath,
+              storage_provider: 'server',
               pdf_original_name: uploaded.originalName,
               file_size_bytes: selectedFile.size,
             }),
@@ -174,10 +176,38 @@ function AdminInlineChapterPdfControlsInner({
           form.append('chapter_number', String(chapterNumber));
           form.append('title', title);
           form.append('is_premium', isPremium ? '1' : '0');
-          await apiRequest('/api/admin/chapter-book-upload', {
+          uploadedResp = await apiRequest<{ pdf?: CmsPdfItem }>('/api/admin/chapter-book-upload', {
             method: 'POST',
             body: form,
           });
+        }
+        const savedPdf = uploadedResp?.pdf;
+        if (savedPdf?.id) {
+          const resolvedUrl =
+            savedPdf.storage_url ||
+            (savedPdf.pdf_filename
+              ? `${window.location.origin}/api/pdfs/${savedPdf.pdf_filename}?mode=view`
+              : undefined);
+          await syncCmsPdfToFirestore(savedPdf.id, {
+            title: savedPdf.title,
+            description: savedPdf.description,
+            subject: savedPdf.subject,
+            chapterId: savedPdf.chapter_id,
+            chapter: savedPdf.chapter,
+            examYear: savedPdf.exam_year,
+            contentType: savedPdf.content_type,
+            storageProvider: 'server',
+            pdfFilename: savedPdf.pdf_filename,
+            pdfOriginalName: savedPdf.pdf_original_name,
+            storagePath: savedPdf.storage_path,
+            storageUrl: resolvedUrl,
+            fileSizeBytes: savedPdf.file_size_bytes,
+            fileHash: savedPdf.file_hash,
+            source: savedPdf.source,
+            verified: savedPdf.verified,
+            published: savedPdf.published,
+            isPremium: savedPdf.is_premium === 1,
+          }).catch(() => {});
         }
       } else {
         if (selectedFile.size > DIRECT_UPLOAD_MAX_BYTES && !isImg) {
@@ -199,10 +229,8 @@ function AdminInlineChapterPdfControlsInner({
               title_en: title,
               is_premium: isPremium ? '1' : '0',
               replace_existing: '0',
-              uploaded_filename: uploaded.provider === 'server' ? uploaded.filename || uploaded.objectPath : undefined,
-              storage_provider: uploaded.provider === 'supabase' ? 'supabase' : undefined,
-              storage_path: uploaded.provider === 'supabase' ? uploaded.objectPath : undefined,
-              pdf_url: uploaded.provider === 'supabase' ? uploaded.publicUrl : undefined,
+              uploaded_filename: uploaded.filename || uploaded.objectPath,
+              storage_provider: 'server',
               original_name: uploaded.originalName,
               size_bytes: selectedFile.size,
             }),
@@ -248,6 +276,10 @@ function AdminInlineChapterPdfControlsInner({
           ? `/api/admin/pdfs/${existingPdf.id}`
           : `/api/admin/class12/pdfs/${existingPdf.id}`;
       await apiRequest(url, { method: 'DELETE' });
+      if (classLevel === '10') {
+        await deleteCmsPdfFromFirestore(existingPdf.id).catch(() => {});
+        await markItemDeletedInFirestore('cms_pdf', existingPdf.id).catch(() => {});
+      }
       setConfirmDeleteOpen(false);
       setNotice({ type: 'ok', text: 'Sirf is chapter ki PDF delete ho gayi.' });
       emitUpdate();
