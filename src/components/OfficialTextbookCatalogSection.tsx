@@ -215,7 +215,9 @@ export function OfficialTextbookCatalogSection({
     const sameOriginUrl =
       pdf.storage_url &&
       (pdf.storage_url.startsWith('/api/chapter-media/') ||
-        pdf.storage_url.startsWith('/api/supabase-pdfs/'))
+        pdf.storage_url.startsWith('/api/supabase-pdfs/') ||
+        pdf.storage_url.startsWith('/api/pdfs/') ||
+        pdf.storage_url.startsWith('/assets/aistudio/'))
         ? pdf.storage_url
         : null;
     const externalUrl =

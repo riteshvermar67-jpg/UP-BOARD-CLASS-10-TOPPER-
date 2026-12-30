@@ -59,14 +59,16 @@ export function pickPdfForLang(
       pdf.storage_url && (pdf.storage_url.startsWith('/api/') || pdf.storage_url.startsWith('/assets/'))
         ? pdf.storage_url
         : null;
+    const isRemoteProvider =
+      pdf.storage_provider === 'firebase' || pdf.storage_provider === 'supabase';
     const enUrl =
       pdf.storage_url_en ||
-      (pdf.storage_provider === 'firebase' ? toNcertEnglishUrl(pdf.storage_url) : null);
+      (isRemoteProvider ? toNcertEnglishUrl(pdf.storage_url) : null);
 
     if (enUrl) {
       return {
         title: enTitle,
-        filename: null,
+        filename: pdf.pdf_filename || null,
         externalUrl: enUrl,
         downloadName: `${enTitle}.pdf`,
       };
@@ -82,12 +84,9 @@ export function pickPdfForLang(
     return {
       title: enTitle,
       filename: pdf.pdf_filename || null,
-      externalUrl:
-        pdf.storage_provider === 'firebase'
-          ? toNcertEnglishUrl(pdf.storage_url)
-          : !pdf.pdf_filename
-            ? safeSameOriginUrl
-            : null,
+      externalUrl: isRemoteProvider
+        ? toNcertEnglishUrl(pdf.storage_url)
+        : safeSameOriginUrl,
       downloadName: pdf.pdf_original_name || `${enTitle}.pdf`,
     };
   }
@@ -96,16 +95,13 @@ export function pickPdfForLang(
     pdf.storage_url && (pdf.storage_url.startsWith('/api/') || pdf.storage_url.startsWith('/assets/'))
       ? pdf.storage_url
       : null;
+  const isRemote =
+    pdf.storage_provider === 'firebase' || pdf.storage_provider === 'supabase';
 
   return {
     title: pdf.title,
     filename: pdf.pdf_filename || null,
-    externalUrl:
-      pdf.storage_provider === 'firebase'
-        ? pdf.storage_url || null
-        : !pdf.pdf_filename
-          ? sameOriginUrl
-          : null,
+    externalUrl: isRemote ? pdf.storage_url || sameOriginUrl : sameOriginUrl,
     downloadName: pdf.pdf_original_name || `${pdf.title}.pdf`,
   };
 }

@@ -5251,8 +5251,21 @@ app.get('/api/search', requireStudent, (req, res) => {
 // --- PDF Viewing & Downloading (Path-Traversal & Premium Protected) ---
 app.get('/api/pdfs/:filename', (req, res) => {
   const filename = String(req.params.filename || '');
-  if (!/^[a-zA-Z0-9\-]+\.pdf$/.test(filename)) {
+  if (!/^[a-zA-Z0-9._\-]+\.pdf$/i.test(filename) || filename.includes('..')) {
     res.status(400).json({ error: 'अमान्य फाइल नाम।' });
+    return;
+  }
+
+  // Always serve the verified bundled Hindi Ch 1 Mitrata textbook (Free Chapter 1)
+  if (
+    (filename === HINDI_CH1_TEXTBOOK_FILENAME || filename === 'hindi-ch-01-book.pdf') &&
+    fs.existsSync(HINDI_CH1_ATTACHED_SRC)
+  ) {
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="class-10-chapter-1-hindi-gadya-up-board.pdf"');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.sendFile(HINDI_CH1_ATTACHED_SRC);
     return;
   }
 
@@ -5322,12 +5335,12 @@ app.get('/api/pdfs/:filename', (req, res) => {
   }
 
   if (!record) {
-    res.status(404).json({ error: 'PDF फाइल नहीं मिली।' });
+    res.status(404).json({ error: 'PDF Abhi Upload Nahi Hua' });
     return;
   }
 
   if (record.published !== 1 && req.authCtx?.role !== 'admin') {
-    res.status(404).json({ error: 'PDF फाइल प्रकाशित नहीं है।' });
+    res.status(404).json({ error: 'PDF Abhi Upload Nahi Hua' });
     return;
   }
 
@@ -5338,7 +5351,7 @@ app.get('/api/pdfs/:filename', (req, res) => {
 
   const resolvedPath = path.resolve(UPLOAD_PDF_DIR, filename);
   if (!resolvedPath.startsWith(UPLOAD_PDF_DIR + path.sep) || !fs.existsSync(resolvedPath)) {
-    res.status(404).json({ error: 'PDF फाइल सर्वर पर उपलब्ध नहीं है।' });
+    res.status(404).json({ error: 'PDF Abhi Upload Nahi Hua' });
     return;
   }
 
@@ -17599,6 +17612,12 @@ function isRealAdminUploadedCmsPdf(row: any): boolean {
   const filename = row.pdf_filename ? String(row.pdf_filename).trim() : '';
   const storageUrl = row.storage_url ? String(row.storage_url).trim() : '';
 
+  if (storageUrl.startsWith('/assets/aistudio/')) {
+    const assetName = path.basename(storageUrl.split('?')[0]);
+    if (!/^[a-zA-Z0-9._\-]+\.pdf$/i.test(assetName)) return false;
+    const assetPath = path.resolve(process.cwd(), 'public', 'assets', 'aistudio', assetName);
+    return assetPath.startsWith(path.resolve(process.cwd(), 'public', 'assets', 'aistudio') + path.sep) && fs.existsSync(assetPath);
+  }
   if (storageUrl.startsWith('/api/chapter-media/')) {
     const mediaName = path.basename(storageUrl.split('?')[0]);
     if (!/^ch[0-9]+_[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp)$/i.test(mediaName)) return false;
@@ -17609,7 +17628,7 @@ function isRealAdminUploadedCmsPdf(row: any): boolean {
     const hasRef = Boolean(storageUrl) || Boolean(String(row.storage_path || '').trim());
     return hasRef && (flag || subject !== 'hindi' || contentType !== 'book');
   }
-  if (!filename || !/^[a-zA-Z0-9\-]+\.pdf$/.test(filename)) return false;
+  if (!filename || !/^[a-zA-Z0-9._\-]+\.pdf$/i.test(filename) || filename.includes('..')) return false;
   const fullPath = path.resolve(UPLOAD_PDF_DIR, filename);
   if (!fullPath.startsWith(UPLOAD_PDF_DIR + path.sep) || !fs.existsSync(fullPath)) {
     return false;
@@ -17651,6 +17670,7 @@ function ensureHindiChapter1TextbookPdf(): void {
 
     const fileBuf = fs.readFileSync(destPath);
     const fileHash = crypto.createHash('sha256').update(fileBuf).digest('hex');
+    const ch1AssetUrl = '/assets/aistudio/class-10-chapter-1-hindi-gadya-up-board_2__e304c870.pdf';
 
     if (!existing) {
       db.prepare(
@@ -17659,7 +17679,7 @@ function ensureHindiChapter1TextbookPdf(): void {
           storage_provider, pdf_filename, pdf_original_name, storage_path, storage_url,
           file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by,
           is_admin_uploaded, updated_at
-        ) VALUES (?, ?, ?, 'hindi', ?, ?, NULL, 'book', 'server', ?, ?, NULL, NULL, ?, ?, 0, 1, ?, 1, 'MR, RITESH BABU', 1, datetime('now'))`
+        ) VALUES (?, ?, ?, 'hindi', ?, ?, NULL, 'book', 'server', ?, ?, NULL, ?, ?, ?, 0, 1, ?, 1, 'MR, RITESH BABU', 1, datetime('now'))`
       ).run(
         'मित्रता — आचार्य रामचन्द्र शुक्ल (पाठ्यपुस्तक PDF)',
         'मित्रता — आचार्य रामचन्द्र शुक्ल (पाठ्यपुस्तक PDF)',
@@ -17668,6 +17688,7 @@ function ensureHindiChapter1TextbookPdf(): void {
         ch1.title_hi || 'मित्रता — आचार्य रामचन्द्र शुक्ल',
         HINDI_CH1_TEXTBOOK_FILENAME,
         'class-10-chapter-1-hindi-gadya-up-board.pdf',
+        ch1AssetUrl,
         srcStat.size,
         fileHash,
         'UP Board Class 10 Hindi Textbook (Admin Uploaded)'
@@ -17686,7 +17707,7 @@ function ensureHindiChapter1TextbookPdf(): void {
              pdf_filename = ?,
              pdf_original_name = ?,
              storage_path = NULL,
-             storage_url = NULL,
+             storage_url = ?,
              file_size_bytes = ?,
              file_hash = ?,
              is_premium = 0,
@@ -17702,10 +17723,72 @@ function ensureHindiChapter1TextbookPdf(): void {
         'कक्षा 10 हिन्दी गद्य खण्ड — अध्याय 1 मित्रता (आचार्य रामचन्द्र शुक्ल) की पूर्ण पाठ्यपुस्तक PDF।',
         HINDI_CH1_TEXTBOOK_FILENAME,
         'class-10-chapter-1-hindi-gadya-up-board.pdf',
+        ch1AssetUrl,
         srcStat.size,
         fileHash,
         existing.id
       );
+    }
+
+    // Repair verified multi-page Hindi Gadya textbook PDFs (Ch 2-6) present in uploads/pdfs
+    // while strictly preserving the Premium rule (Ch 1 Free, Ch 2+ Premium).
+    const verifiedHindiChapters = [2, 3, 4, 5, 6];
+    for (const chNum of verifiedHindiChapters) {
+      const fn = `hindi-ch-${String(chNum).padStart(2, '0')}-book.pdf`;
+      const fp = path.resolve(UPLOAD_PDF_DIR, fn);
+      if (!fs.existsSync(fp)) continue;
+      const st = fs.statSync(fp);
+      if (st.size < 200 * 1024) continue; // Only register genuine full multi-page textbook PDFs
+      const chRow = db
+        .prepare("SELECT id, title_hi, title_en FROM chapters WHERE subject_id = 'hindi' AND chapter_number = ? LIMIT 1")
+        .get(chNum) as { id: number; title_hi: string; title_en: string } | undefined;
+      if (!chRow) continue;
+      const existingCh = db
+        .prepare("SELECT id, storage_url, pdf_filename FROM cms_pdfs WHERE subject = 'hindi' AND chapter_id = ? AND content_type = 'book' AND storage_provider = 'server' LIMIT 1")
+        .get(chRow.id) as { id: number; storage_url: string | null; pdf_filename: string | null } | undefined;
+      const viewUrl = `/api/pdfs/${fn}?mode=view`;
+      if (!existingCh) {
+        const chHash = crypto.createHash('sha256').update(fs.readFileSync(fp)).digest('hex');
+        db.prepare(
+          `INSERT INTO cms_pdfs (
+            title, title_en, description, subject, chapter_id, chapter, exam_year, content_type,
+            storage_provider, pdf_filename, pdf_original_name, storage_path, storage_url,
+            file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by,
+            is_admin_uploaded, updated_at
+          ) VALUES (?, ?, ?, 'hindi', ?, ?, NULL, 'book', 'server', ?, ?, NULL, ?, ?, ?, 1, 1, 'UP Board Class 10 Hindi Textbook', 1, 'MR, RITESH BABU', 1, datetime('now'))`
+        ).run(
+          `${chRow.title_hi || chRow.title_en} (पाठ्यपुस्तक PDF)`,
+          `${chRow.title_en || chRow.title_hi} (Textbook PDF)`,
+          `कक्षा 10 हिन्दी — अध्याय ${chNum} ${chRow.title_hi || chRow.title_en} की पाठ्यपुस्तक PDF।`,
+          chRow.id,
+          chRow.title_hi || chRow.title_en,
+          fn,
+          fn,
+          viewUrl,
+          st.size,
+          chHash
+        );
+      } else if (!existingCh.storage_url && existingCh.pdf_filename === fn) {
+        db.prepare(
+          "UPDATE cms_pdfs SET storage_url = ?, is_admin_uploaded = 1, published = 1, verified = 1, updated_at = datetime('now') WHERE id = ?"
+        ).run(viewUrl, existingCh.id);
+      }
+    }
+
+    // Repair any server cms_pdfs row whose local file exists on disk but storage_url is missing
+    const missingUrlRows = db
+      .prepare(
+        "SELECT id, pdf_filename FROM cms_pdfs WHERE storage_provider = 'server' AND (storage_url IS NULL OR TRIM(storage_url) = '') AND pdf_filename IS NOT NULL AND pdf_filename != ''"
+      )
+      .all() as Array<{ id: number; pdf_filename: string }>;
+    for (const r of missingUrlRows) {
+      if (!/^[a-zA-Z0-9._\-]+\.pdf$/i.test(r.pdf_filename)) continue;
+      const fp = path.resolve(UPLOAD_PDF_DIR, r.pdf_filename);
+      if (fp.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(fp)) {
+        db.prepare(
+          "UPDATE cms_pdfs SET storage_url = ?, updated_at = datetime('now') WHERE id = ?"
+        ).run(`/api/pdfs/${encodeURIComponent(r.pdf_filename)}?mode=view`, r.id);
+      }
     }
   } catch (err) {
     console.error('[Hindi Ch 1 PDF Sync] Error:', err);
@@ -17828,10 +17911,10 @@ app.get('/api/pdfs-library', requireStudent, async (req, res) => {
 
   const hasPremium = Boolean(req.authCtx?.hasPremium);
   const isAdmin = req.authCtx?.role === 'admin';
-  // Students see ONLY PDFs/Photos saved in Supabase 'pdfs' table
+  // Students see all genuinely uploaded/available PDFs (Supabase, Firebase, or verified server files) — never dead rows
   const visibleRows = isAdmin
     ? rows
-    : rows.filter((r) => String(r.storage_provider || '') === 'supabase');
+    : rows.filter((r) => isRealAdminUploadedCmsPdf(r));
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     pdfs: visibleRows.map((row) => serializeCmsPdfRow(row, { hasPremium, isAdmin })),
@@ -17961,7 +18044,7 @@ app.get('/api/book-library/catalog', async (req, res) => {
     .all() as any[];
 
   const rows = allRows.filter((r) =>
-    isAdmin ? r.content_type === 'book' || r.storage_provider === 'supabase' : r.storage_provider === 'supabase'
+    isAdmin ? r.content_type === 'book' || isRealAdminUploadedCmsPdf(r) : isRealAdminUploadedCmsPdf(r)
   );
 
   const catalog = OFFICIAL_TEXTBOOK_CATALOG.map((book) => {
@@ -19067,7 +19150,17 @@ app.get('/api/supabase-pdfs/:id/view', async (req, res) => {
     if (streamed) return;
   }
 
-  // Fallback: if Supabase Storage bucket/object is missing (e.g., NoSuchBucket),
+  // Fallback 1: Hindi Ch 1 Mitrata (Free Chapter 1) always resolves to bundled authentic textbook PDF
+  if (rec.subject === 'hindi' && isChapterNumberOne(rec.chapter_id) && fs.existsSync(HINDI_CH1_ATTACHED_SRC)) {
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="class-10-chapter-1-hindi-gadya-up-board.pdf"');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.sendFile(HINDI_CH1_ATTACHED_SRC);
+    return;
+  }
+
+  // Fallback 2: if Supabase Storage bucket/object is missing (e.g., NoSuchBucket or private bucket),
   // serve the verified matching local server PDF for the exact same subject + chapter_id,
   // strictly enforcing the same Free/Premium rule so Premium PDFs never leak to Free users.
   if (rec.subject && rec.chapter_id !== null && Number.isInteger(Number(rec.chapter_id))) {
@@ -19107,9 +19200,7 @@ app.get('/api/supabase-pdfs/:id/view', async (req, res) => {
   }
 
   res.status(404).json({
-    error: stillInTable
-      ? 'फ़ाइल Supabase Storage में नहीं मिली।'
-      : 'यह PDF अब Supabase pdfs table में उपलब्ध नहीं है।',
+    error: 'PDF Abhi Upload Nahi Hua',
   });
 });
 
@@ -19156,6 +19247,7 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
     let fileHash = '';
     let mimeType = 'application/pdf';
 
+    let storageProvider: 'supabase' | 'server' = 'server';
     const incomingStoragePath = String(req.body?.storage_path || '').trim();
     const incomingStorageUrl = String(req.body?.storage_url || '').trim();
 
@@ -19165,6 +19257,7 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
       isValidSupabaseStorageUrl(incomingStorageUrl) &&
       !incomingStoragePath.includes('..')
     ) {
+      storageProvider = 'supabase';
       storagePath = incomingStoragePath.slice(0, 400);
       storageUrl = incomingStorageUrl.slice(0, 1500);
       pdfOriginalName = String(req.body?.pdf_original_name || 'chapter-book.pdf').trim().slice(0, 250);
@@ -19210,14 +19303,39 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
         ext = imgInfo.ext;
         mimeType = imgInfo.mime;
       }
-      const safeName = `${crypto.randomUUID()}${ext}`;
-      const savePath = path.resolve(UPLOAD_PDF_DIR, safeName);
-      fs.writeFileSync(savePath, buf);
-      storagePath = safeName;
-      storageUrl = `/api/pdfs/${encodeURIComponent(safeName)}?mode=view`;
       pdfOriginalName = path.basename(String(req.file.originalname || `chapter-${chRow.chapter_number}${ext}`)).slice(0, 250);
       fileSizeBytes = buf.length;
       fileHash = crypto.createHash('sha256').update(buf).digest('hex');
+
+      // Prefer uploading directly to Supabase 'pdfs' bucket when admin client is configured;
+      // only save to DB after the upload succeeds!
+      let uploadedToSupabase = false;
+      if (getSupabaseServerAdminClient()) {
+        try {
+          const supaUp = await uploadChapterFileToSupabasePdfsBucket({
+            classLevel: '10',
+            subject,
+            chapterNumber: chRow.chapter_number,
+            buffer: buf,
+            ext,
+            mimeType,
+          });
+          storageProvider = 'supabase';
+          storagePath = supaUp.storagePath;
+          storageUrl = supaUp.publicUrl;
+          uploadedToSupabase = true;
+        } catch (supaErr: any) {
+          console.warn('[Chapter Book Upload] Supabase bucket upload failed, saving verified local copy:', supaErr?.message || supaErr);
+        }
+      }
+      if (!uploadedToSupabase) {
+        const safeName = `${crypto.randomUUID()}${ext}`;
+        const savePath = path.resolve(UPLOAD_PDF_DIR, safeName);
+        fs.writeFileSync(savePath, buf);
+        storageProvider = 'server';
+        storagePath = safeName;
+        storageUrl = `/api/pdfs/${encodeURIComponent(safeName)}?mode=view`;
+      }
     } else {
       res.status(400).json({ error: 'कृपया PDF या Photo फ़ाइल चुनें।' });
       return;
@@ -19233,7 +19351,10 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
       Number(incomingYearRaw) <= 2030
         ? Math.round(Number(incomingYearRaw))
         : null;
-    const localFilename = storagePath && /^[a-zA-Z0-9._\-]+$/.test(storagePath) ? storagePath : null;
+    const localFilename =
+      storageProvider === 'server' && storagePath && /^[a-zA-Z0-9._\-]+$/.test(storagePath)
+        ? storagePath
+        : null;
 
     const info = db
       .prepare(
@@ -19242,7 +19363,7 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
           storage_provider, pdf_filename, pdf_original_name, storage_path, storage_url,
           file_size_bytes, file_hash, is_premium, published, source, verified, uploaded_by,
           is_admin_uploaded, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'book', 'server', ?, ?, ?, ?, ?, ?, ?, 1, 'Direct Upload', 1, 'MR, RITESH BABU', 1, datetime('now'))`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'book', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, 'MR, RITESH BABU', 1, datetime('now'))`
       )
       .run(
         title,
@@ -19252,13 +19373,15 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
         chRow.id,
         chRow.title_hi || chRow.title_en,
         examYear,
+        storageProvider,
         localFilename,
         pdfOriginalName,
         storagePath,
         storageUrl,
         fileSizeBytes,
         fileHash,
-        isPremium
+        isPremium,
+        storageProvider === 'supabase' ? 'Supabase pdfs bucket' : 'Direct Upload'
       );
 
     invalidateChapterPdfSyncCache();

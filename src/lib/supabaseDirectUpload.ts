@@ -436,6 +436,95 @@ async function uploadFileChunkedToServer(params: {
  * 2) If Supabase Storage is unavailable, hits a size/413/RLS limit, or fails for any non-abort reason,
  *    automatically falls back to the 1 MB Server Resumable Chunked Upload (zero 413, exact-byte resume).
  */
+function uploadBlobToSupabaseDirectXhr(params: {
+  init: DirectUploadInitResponse;
+  file: File;
+  contentType: string;
+  onProgress: (bytesUploaded: number, bytesTotal: number) => void;
+  signal?: AbortSignal;
+}): Promise<void> {
+  const { init, file, contentType, onProgress, signal } = params;
+  const encodedPath = encodeStorageObjectPath(init.objectPath);
+  const baseOrigin = (init.supabaseUrl || '').replace(/\/+$/, '');
+  const useSigned = Boolean(init.useSigned && init.token);
+  const endpoint = useSigned
+    ? `${baseOrigin}/storage/v1/object/upload/sign/${encodeURIComponent(init.bucket)}/${encodedPath}?token=${encodeURIComponent(init.token!)}`
+    : `${baseOrigin}/storage/v1/object/${encodeURIComponent(init.bucket)}/${encodedPath}`;
+
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('Upload cancel kiya gaya.'));
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    xhr.open(useSigned ? 'PUT' : 'POST', endpoint, true);
+    if (!useSigned && init.publishableKey) {
+      xhr.setRequestHeader('apikey', init.publishableKey);
+      xhr.setRequestHeader('Authorization', `Bearer ${init.publishableKey}`);
+    }
+    xhr.setRequestHeader('Content-Type', contentType || init.contentType || 'application/pdf');
+    xhr.setRequestHeader('x-upsert', 'false');
+    xhr.timeout = 120000;
+
+    const onAbort = () => {
+      try {
+        xhr.abort();
+      } catch {
+        // ignore
+      }
+      reject(new Error('Upload cancel kiya gaya.'));
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        onProgress(ev.loaded, ev.total);
+      }
+    };
+    xhr.onload = () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(file.size, file.size);
+        resolve();
+      } else {
+        reject(new Error(`Supabase upload HTTP ${xhr.status}: ${(xhr.responseText || '').slice(0, 160)}`));
+      }
+    };
+    xhr.onerror = () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      reject(new Error('Network error during Supabase upload'));
+    };
+    xhr.ontimeout = () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      reject(new Error('Supabase upload timeout'));
+    };
+    xhr.send(file);
+  });
+}
+
+async function verifyPublicStorageUrlAccessible(publicUrl: string, signal?: AbortSignal): Promise<boolean> {
+  try {
+    const resp = await fetch(publicUrl, {
+      method: 'HEAD',
+      cache: 'no-store',
+      signal,
+    });
+    if (resp.ok) return true;
+    if (resp.status === 405) {
+      const getResp = await fetch(publicUrl, {
+        method: 'GET',
+        headers: { Range: 'bytes=0-15' },
+        cache: 'no-store',
+        signal,
+      });
+      return getResp.ok || getResp.status === 206;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export async function uploadFileDirectToSupabase(params: {
   file: File;
   kind: DirectUploadKind;
@@ -488,8 +577,85 @@ export async function uploadFileDirectToSupabase(params: {
     throw new Error(emptyErr);
   }
 
-  // Direct 1 MB Resumable Server Chunked Upload (ZERO Supabase dependency — zero Invalid Compact JWS / Unregistered API key / 413!)
+  // Step 1: Try direct upload to Supabase public bucket ('pdfs' / 'Photo') & verify publicUrl responds 200.
+  // Never save an incomplete upload or broken public URL!
   let supabaseFailedReason: unknown = null;
+  if (kind === 'pdf' || kind === 'photo') {
+    activeMode = 'supabase';
+    activeBucket = bucket;
+    emit({
+      status: 'uploading',
+      percent: 0,
+      bytesUploaded: 0,
+      bytesTotal: file.size,
+      bucket,
+      mode: 'supabase',
+      resuming: false,
+    });
+    try {
+      const init = await apiRequest<DirectUploadInitResponse>('/api/admin/storage/direct-upload-init', {
+        method: 'POST',
+        signal,
+        body: JSON.stringify({
+          kind,
+          bucket,
+          folder,
+          fileName: originalName,
+          contentType,
+        }),
+      });
+      await uploadBlobToSupabaseDirectXhr({
+        init,
+        file,
+        contentType,
+        signal,
+        onProgress: (loaded, total) => {
+          const safeTotal = Math.max(total, file.size, 1);
+          // Cap at 98% until publicUrl verification succeeds
+          const percent = Math.min(98, Math.round((loaded / safeTotal) * 98));
+          emit({
+            status: 'uploading',
+            percent,
+            bytesUploaded: Math.min(loaded, file.size),
+            bytesTotal: file.size,
+            bucket,
+            mode: 'supabase',
+            resuming: false,
+          });
+        },
+      });
+      const verified = await verifyPublicStorageUrlAccessible(init.publicUrl, signal);
+      if (!verified) {
+        throw new Error(`Supabase ${bucket} bucket public URL verify nahi hua (bucket private ya NoSuchBucket).`);
+      }
+      emit({
+        status: 'success',
+        percent: 100,
+        bytesUploaded: file.size,
+        bytesTotal: file.size,
+        bucket,
+        mode: 'supabase',
+      });
+      return {
+        publicUrl: init.publicUrl,
+        objectPath: init.objectPath,
+        bucket,
+        originalName,
+        sizeBytes: file.size,
+        mimeType: contentType,
+        provider: 'supabase',
+      };
+    } catch (supaErr: any) {
+      if (signal?.aborted || String(supaErr?.message || '').toLowerCase().includes('cancel')) {
+        const friendly = formatUploadErrorHindi(supaErr, lastPercent);
+        emit({ status: 'error', percent: lastPercent, bytesUploaded: lastBytesUploaded, bytesTotal: file.size, error: friendly });
+        throw new Error(friendly);
+      }
+      supabaseFailedReason = supaErr;
+    }
+  }
+
+  // Step 2: Verified 1 MB Resumable Server Chunked Upload fallback (zero broken links, exact byte + SHA-256 verification)
   activeMode = 'chunked';
   activeBucket = 'Server';
   emit({
@@ -538,7 +704,6 @@ export async function uploadFileDirectToSupabase(params: {
     return result;
   } catch (fallbackErr) {
     const friendly = formatUploadErrorHindi(fallbackErr || supabaseFailedReason, lastPercent);
-    // Keep lastPercent & lastBytesUploaded visible so Admin sees where upload paused!
     emit({
       status: 'error',
       percent: lastPercent,

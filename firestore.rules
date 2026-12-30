@@ -528,7 +528,7 @@ service cloud.firestore {
         data.chapter is string && data.chapter.size() <= 250 &&
         (!('examYear' in data) || (data.examYear is number && data.examYear >= 2016 && data.examYear <= 2030)) &&
         isValidCmsPdfContentType(data.contentType) &&
-        data.storageProvider in ['server', 'firebase'] &&
+        data.storageProvider in ['server', 'firebase', 'supabase'] &&
         (!('pdfFilename' in data) || (data.pdfFilename is string && data.pdfFilename.size() <= 160)) &&
         data.pdfOriginalName is string && data.pdfOriginalName.size() >= 1 && data.pdfOriginalName.size() <= 250 &&
         (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 400)) &&

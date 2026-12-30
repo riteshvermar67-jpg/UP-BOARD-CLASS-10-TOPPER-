@@ -699,7 +699,12 @@ export function subscribeCmsPdfsFromFirestore(
           chapter: String(data.chapter || ''),
           exam_year: typeof data.examYear === 'number' ? data.examYear : null,
           content_type: String(data.contentType || 'book') as CmsPdfContentType,
-          storage_provider: data.storageProvider === 'firebase' ? 'firebase' : 'server',
+          storage_provider:
+            data.storageProvider === 'supabase'
+              ? 'supabase'
+              : data.storageProvider === 'firebase'
+                ? 'firebase'
+                : 'server',
           pdf_filename: typeof data.pdfFilename === 'string' ? data.pdfFilename : null,
           pdf_original_name: String(data.pdfOriginalName || 'document.pdf'),
           storage_path: typeof data.storagePath === 'string' ? data.storagePath : null,

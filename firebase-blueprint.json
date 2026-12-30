@@ -1128,7 +1128,7 @@
         },
         "storageProvider": {
           "type": "string",
-          "enum": ["server", "firebase"]
+          "enum": ["server", "firebase", "supabase"]
         },
         "pdfFilename": {
           "type": "string",

@@ -148,28 +148,43 @@ function AdminInlineChapterPdfControlsInner({
 
       if (classLevel === '10') {
         let uploadedResp: { pdf?: CmsPdfItem } | null = null;
-        if (selectedFile.size > DIRECT_UPLOAD_MAX_BYTES && !isImg) {
+        if (!isImg) {
           const uploaded = await uploadFileDirectToSupabase({
             file: selectedFile,
             kind: 'pdf',
-            folder: `c10-books-${subjectId}`,
+            folder: `chapter-books/c10/${subjectId}/ch-${chapterNumber}`,
             classLevel: '10',
             target: 'pdf',
             onProgress: setUploadProgress,
           });
           uploadedResp = await apiRequest<{ pdf?: CmsPdfItem }>('/api/admin/chapter-book-upload', {
             method: 'POST',
-            body: JSON.stringify({
-              subject: subjectId,
-              chapter_id: chapterId || undefined,
-              chapter_number: chapterNumber,
-              title,
-              is_premium: isPremium ? '1' : '0',
-              uploaded_filename: uploaded.filename || uploaded.objectPath,
-              storage_provider: 'server',
-              pdf_original_name: uploaded.originalName,
-              file_size_bytes: selectedFile.size,
-            }),
+            body: JSON.stringify(
+              uploaded.provider === 'supabase'
+                ? {
+                    subject: subjectId,
+                    chapter_id: chapterId || undefined,
+                    chapter_number: chapterNumber,
+                    title,
+                    is_premium: isPremium ? '1' : '0',
+                    storage_provider: 'supabase',
+                    storage_path: uploaded.objectPath,
+                    storage_url: uploaded.publicUrl,
+                    pdf_original_name: uploaded.originalName,
+                    file_size_bytes: selectedFile.size,
+                  }
+                : {
+                    subject: subjectId,
+                    chapter_id: chapterId || undefined,
+                    chapter_number: chapterNumber,
+                    title,
+                    is_premium: isPremium ? '1' : '0',
+                    uploaded_filename: uploaded.filename || uploaded.objectPath,
+                    storage_provider: 'server',
+                    pdf_original_name: uploaded.originalName,
+                    file_size_bytes: selectedFile.size,
+                  }
+            ),
           });
         } else {
           const form = new FormData();
@@ -188,11 +203,19 @@ function AdminInlineChapterPdfControlsInner({
         const savedPdf = uploadedResp?.pdf;
         if (savedPdf?.id) {
           if (isCurrentUserOwnerAdminFirebase()) {
+            const actualProvider =
+              savedPdf.storage_provider === 'supabase'
+                ? 'supabase'
+                : savedPdf.storage_provider === 'firebase'
+                  ? 'firebase'
+                  : 'server';
             const resolvedUrl =
-              savedPdf.storage_url ||
-              (savedPdf.pdf_filename
-                ? `${window.location.origin}/api/pdfs/${savedPdf.pdf_filename}?mode=view`
-                : undefined);
+              actualProvider === 'supabase' || actualProvider === 'firebase'
+                ? savedPdf.storage_url || undefined
+                : savedPdf.storage_url ||
+                  (savedPdf.pdf_filename
+                    ? `${window.location.origin}/api/pdfs/${savedPdf.pdf_filename}?mode=view`
+                    : undefined);
             await syncCmsPdfToFirestore(savedPdf.id, {
               title: savedPdf.title,
               description: savedPdf.description,
@@ -201,8 +224,8 @@ function AdminInlineChapterPdfControlsInner({
               chapter: savedPdf.chapter,
               examYear: savedPdf.exam_year,
               contentType: savedPdf.content_type,
-              storageProvider: 'server',
-              pdfFilename: savedPdf.pdf_filename,
+              storageProvider: actualProvider,
+              pdfFilename: actualProvider === 'server' ? savedPdf.pdf_filename : null,
               pdfOriginalName: savedPdf.pdf_original_name,
               storagePath: savedPdf.storage_path,
               storageUrl: resolvedUrl,

@@ -30,11 +30,15 @@ function getSafeSameOriginMediaUrl(url?: string | null): string | null {
   if (
     /^\/api\/(?:chapter-media|class12\/files|pdfs)\/[a-zA-Z0-9._%\-]+(?:\?.*)?$/i.test(trimmed) ||
     /^\/api\/(?:class12\/)?supabase-pdfs\/[0-9]+\/view(?:\?.*)?$/i.test(trimmed) ||
-    /^\/assets\/(?:quick-uploads|app-control)\/[a-zA-Z0-9._%\-]+(?:\?.*)?$/i.test(trimmed)
+    /^\/assets\/(?:quick-uploads|app-control|aistudio)\/[a-zA-Z0-9._%\-]+(?:\?.*)?$/i.test(trimmed)
   ) {
     return trimmed;
   }
   return null;
+}
+
+function isSupabasePublicObjectUrl(url: string): boolean {
+  return /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\//i.test(url);
 }
 
 function looksLikeImageUrl(url: string): boolean {
@@ -53,8 +57,9 @@ export function PdfViewerModal({
   const safeSameOrigin = localFile ? null : getSafeSameOriginMediaUrl(externalUrl);
   const safeExternal = localFile || safeSameOrigin ? null : getSafeFirebaseStoragePdfUrl(externalUrl);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [verifiedExternalUrl, setVerifiedExternalUrl] = useState<string | null>(null);
   const [isImageBlob, setIsImageBlob] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(!safeExternal && !localFile);
+  const [loading, setLoading] = useState<boolean>(!localFile);
   const [errorMsg, setErrorMsg] = useState<string>('');
   void downloadName;
 
@@ -67,9 +72,12 @@ export function PdfViewerModal({
   }, [onClose]);
 
   useEffect(() => {
+    const notUploadedMsg = t(lang, 'PDF Abhi Upload Nahi Hua', 'PDF Not Uploaded Yet');
+
     if (localFile) {
       const createdLocalUrl = URL.createObjectURL(localFile);
       setBlobUrl(createdLocalUrl);
+      setVerifiedExternalUrl(null);
       setIsImageBlob(/^image\//i.test(localFile.type));
       setLoading(false);
       setErrorMsg('');
@@ -79,16 +87,68 @@ export function PdfViewerModal({
     }
 
     if (safeExternal) {
+      let cancelled = false;
+      let createdUrl: string | null = null;
       setBlobUrl(null);
+      setVerifiedExternalUrl(null);
       setIsImageBlob(looksLikeImageUrl(safeExternal));
-      setLoading(false);
       setErrorMsg('');
-      return;
+
+      if (!isSupabasePublicObjectUrl(safeExternal)) {
+        setVerifiedExternalUrl(safeExternal);
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      fetch(safeExternal, { method: 'HEAD', cache: 'no-store' })
+        .then(async (resp) => {
+          if (cancelled) return;
+          if (resp.ok || resp.status === 405) {
+            setVerifiedExternalUrl(safeExternal);
+            setLoading(false);
+            return;
+          }
+          // Supabase URL returned 400/404 (e.g. private bucket / missing object) — fall back to local filename if available
+          if (filename) {
+            const blob = await fetchPdfBlob(filename, 'view');
+            if (cancelled) return;
+            createdUrl = URL.createObjectURL(blob);
+            setBlobUrl(createdUrl);
+            setLoading(false);
+            return;
+          }
+          setErrorMsg(notUploadedMsg);
+          setLoading(false);
+        })
+        .catch(async () => {
+          if (cancelled) return;
+          if (filename) {
+            try {
+              const blob = await fetchPdfBlob(filename, 'view');
+              if (cancelled) return;
+              createdUrl = URL.createObjectURL(blob);
+              setBlobUrl(createdUrl);
+              setLoading(false);
+              return;
+            } catch {
+              // fall through
+            }
+          }
+          // Keep direct link usable for CORS-blocked hosts only if not confirmed missing
+          setVerifiedExternalUrl(safeExternal);
+          setLoading(false);
+        });
+      return () => {
+        cancelled = true;
+        if (createdUrl) URL.revokeObjectURL(createdUrl);
+      };
     }
 
     if (safeSameOrigin) {
       let cancelled = false;
       let createdUrl: string | null = null;
+      setVerifiedExternalUrl(null);
       setLoading(true);
       setErrorMsg('');
       const headers = new Headers();
@@ -98,7 +158,10 @@ export function PdfViewerModal({
         .then(async (res) => {
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
-            throw new Error(errData?.error || `File load failed (${res.status})`);
+            if (res.status === 404) {
+              throw new Error(notUploadedMsg);
+            }
+            throw new Error(errData?.error || notUploadedMsg);
           }
           const ct = (res.headers.get('content-type') || '').toLowerCase();
           const blob = await res.blob();
@@ -108,12 +171,22 @@ export function PdfViewerModal({
           setBlobUrl(createdUrl);
           setLoading(false);
         })
-        .catch((err: unknown) => {
+        .catch(async (err: unknown) => {
           if (cancelled) return;
+          if (filename) {
+            try {
+              const blob = await fetchPdfBlob(filename, 'view');
+              if (cancelled) return;
+              createdUrl = URL.createObjectURL(blob);
+              setBlobUrl(createdUrl);
+              setLoading(false);
+              return;
+            } catch {
+              // fall through to clean message
+            }
+          }
           setErrorMsg(
-            err instanceof Error && err.message
-              ? err.message
-              : t(lang, 'फ़ाइल लोड करने में त्रुटि हुई।', 'Failed to load preview.')
+            err instanceof Error && err.message ? err.message : notUploadedMsg
           );
           setLoading(false);
         });
@@ -124,12 +197,14 @@ export function PdfViewerModal({
     }
 
     if (!filename) {
+      setVerifiedExternalUrl(null);
       setLoading(false);
-      setErrorMsg(t(lang, 'PDF फ़ाइल उपलब्ध नहीं है।', 'PDF file is not available.'));
+      setErrorMsg(notUploadedMsg);
       return;
     }
     let cancelled = false;
     let createdUrl: string | null = null;
+    setVerifiedExternalUrl(null);
     setLoading(true);
     setErrorMsg('');
     setIsImageBlob(false);
@@ -143,11 +218,9 @@ export function PdfViewerModal({
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setErrorMsg(
-          err instanceof Error && err.message
-            ? err.message
-            : t(lang, 'PDF लोड करने में त्रुटि हुई।', 'Failed to load PDF preview.')
-        );
+        const rawMsg = err instanceof Error ? err.message : '';
+        const isNotFound = /nahi mili|नहीं मिली|not found|404/i.test(rawMsg);
+        setErrorMsg(isNotFound ? notUploadedMsg : rawMsg || notUploadedMsg);
         setLoading(false);
       });
 
@@ -159,7 +232,7 @@ export function PdfViewerModal({
     };
   }, [filename, safeSameOrigin, safeExternal, localFile, lang]);
 
-  const previewUrl = safeExternal || blobUrl || '';
+  const previewUrl = verifiedExternalUrl || blobUrl || '';
   const readerUrl = previewUrl ? (isImageBlob ? previewUrl : `${previewUrl}#toolbar=0&navpanes=0`) : '';
 
   return (

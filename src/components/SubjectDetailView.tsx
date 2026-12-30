@@ -1091,44 +1091,38 @@ export function SubjectDetailView({
                                   <span>{t(lang, 'प्रीमियम बुक अनलॉक करें', 'Unlock Book PDF')}</span>
                                 </button>
                               ) : (() => {
-                                const openUrl =
+                                const rawUrl =
                                   primaryBookPdf.bookPdfUrl ||
-                                  (pickedPrimaryBook.externalUrl
-                                    ? getSafeFirebaseStoragePdfUrl(pickedPrimaryBook.externalUrl)
-                                    : null) ||
-                                  (pickedPrimaryBook.filename
-                                    ? buildPdfUrl(pickedPrimaryBook.filename, 'view')
-                                    : null);
+                                  pickedPrimaryBook.externalUrl ||
+                                  primaryBookPdf.storage_url ||
+                                  null;
+                                const isSameOrigin =
+                                  rawUrl &&
+                                  (rawUrl.startsWith('/api/') || rawUrl.startsWith('/assets/'));
+                                const safeExt = isSameOrigin
+                                  ? rawUrl
+                                  : rawUrl
+                                    ? getSafeFirebaseStoragePdfUrl(rawUrl)
+                                    : null;
+                                const cleanFn =
+                                  pickedPrimaryBook.filename && pickedPrimaryBook.filename !== 'LOCKED_PREMIUM'
+                                    ? pickedPrimaryBook.filename
+                                    : '';
                                 return (
-                                  <>
-                                    {openUrl ? (
-                                      <a
-                                        href={openUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
-                                      >
-                                        <BookOpen className="h-3.5 w-3.5" />
-                                        <span>{t(lang, 'Book PDF Kholo', 'Open Book PDF')}</span>
-                                        <ExternalLink className="h-3 w-3" />
-                                      </a>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setPdfModal({
-                                            filename: pickedPrimaryBook.filename || '',
-                                            externalUrl: primaryBookPdf.bookPdfUrl || pickedPrimaryBook.externalUrl,
-                                            title: pickedPrimaryBook.title,
-                                          })
-                                        }
-                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
-                                      >
-                                        <BookOpen className="h-3.5 w-3.5" />
-                                        <span>{t(lang, 'Book PDF Kholo', 'Open Book PDF')}</span>
-                                      </button>
-                                    )}
-                                  </>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPdfModal({
+                                        filename: cleanFn,
+                                        externalUrl: safeExt,
+                                        title: pickedPrimaryBook.title,
+                                      })
+                                    }
+                                    className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
+                                  >
+                                    <BookOpen className="h-3.5 w-3.5" />
+                                    <span>{t(lang, 'Book PDF Kholo', 'Open Book PDF')}</span>
+                                  </button>
                                 );
                               })()}
                             </div>
@@ -2088,7 +2082,9 @@ export function SubjectDetailView({
                                       const sameOriginUrl =
                                         chUploadedPdf.storage_url &&
                                         (chUploadedPdf.storage_url.startsWith('/api/chapter-media/') ||
-                                          chUploadedPdf.storage_url.startsWith('/api/supabase-pdfs/'))
+                                          chUploadedPdf.storage_url.startsWith('/api/supabase-pdfs/') ||
+                                          chUploadedPdf.storage_url.startsWith('/api/pdfs/') ||
+                                          chUploadedPdf.storage_url.startsWith('/assets/aistudio/'))
                                           ? chUploadedPdf.storage_url
                                           : null;
                                       const safeExt =
@@ -2613,7 +2609,9 @@ export function SubjectDetailView({
                                 const sameOriginUrl =
                                   primaryBookPdf.storage_url &&
                                   (primaryBookPdf.storage_url.startsWith('/api/chapter-media/') ||
-                                    primaryBookPdf.storage_url.startsWith('/api/supabase-pdfs/'))
+                                    primaryBookPdf.storage_url.startsWith('/api/supabase-pdfs/') ||
+                                    primaryBookPdf.storage_url.startsWith('/api/pdfs/') ||
+                                    primaryBookPdf.storage_url.startsWith('/assets/aistudio/'))
                                     ? primaryBookPdf.storage_url
                                     : null;
                                 const safeExternal =
