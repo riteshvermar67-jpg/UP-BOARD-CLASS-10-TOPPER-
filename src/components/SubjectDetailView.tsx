@@ -63,6 +63,13 @@ import { PdfViewerModal } from './PdfViewerModal.tsx';
 import { AdminInlineChapterPdfControls } from './AdminInlineChapterPdfControls.tsx';
 import { OfficialTextbookCatalogSection } from './OfficialTextbookCatalogSection.tsx';
 import { AdminInlinePyqYearControls } from './AdminInlinePyqYearControls.tsx';
+import {
+  isOwnerAdminUser,
+  subscribeChaptersFromFirestore,
+  subscribeCmsPdfsFromFirestore,
+  subscribeDeletedItemsFromFirestore,
+  subscribePyqQuestionsFromFirestore,
+} from '../lib/firestoreAdminContent.ts';
 
 type SubjectTab = 'syllabus' | 'books' | 'notes' | 'qa' | 'mcq' | 'papers';
 type ChapterHubSection =
@@ -116,14 +123,20 @@ export function SubjectDetailView({
     [subjects, subjectId]
   );
   const [activeTab, setActiveTab] = useState<SubjectTab>(initialTab);
-  const [chapters, setChapters] = useState<ChapterItem[]>([]);
+  const [baseChapters, setBaseChapters] = useState<ChapterItem[]>([]);
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
-  const [cmsPdfs, setCmsPdfs] = useState<CmsPdfItem[]>([]);
+  const [baseCmsPdfs, setBaseCmsPdfs] = useState<CmsPdfItem[]>([]);
+  const [fsChapters, setFsChapters] = useState<ChapterItem[]>([]);
+  const [fsCmsPdfs, setFsCmsPdfs] = useState<CmsPdfItem[]>([]);
+  const [deletedKeys, setDeletedKeys] = useState<Set<string>>(() => new Set());
+  const isOwnerAdmin = isOwnerAdminUser(user);
+  const canAccessPremium = isOwnerAdmin || user?.subscription_status === 'active';
   const contentLang = getSubjectContentLang(subjectId, lang);
   const noteOtherMode = getNoteFieldMode(subjectId, lang, 'other');
   const noteDefsMode = getNoteFieldMode(subjectId, lang, 'definitions');
   const noteSummaryMode = getNoteFieldMode(subjectId, lang, 'summary');
-  const [subjectPyqs, setSubjectPyqs] = useState<PyqQuestionItem[]>([]);
+  const [baseSubjectPyqs, setBaseSubjectPyqs] = useState<PyqQuestionItem[]>([]);
+  const [fsPyqs, setFsPyqs] = useState<PyqQuestionItem[]>([]);
   const [mcqs, setMcqs] = useState<McqQuestion[]>([]);
   const [selectedChapterId, setSelectedChapterId] = useState<number | 'all'>(initialChapterId);
   const [openedChapterId, setOpenedChapterId] = useState<number | null>(
@@ -143,7 +156,7 @@ export function SubjectDetailView({
   const [pdfModal, setPdfModal] = useState<{ filename: string; title: string; externalUrl?: string | null } | null>(null);
   const [savingChapterId, setSavingChapterId] = useState<number | null>(null);
   const [chapterStudyNote, setChapterStudyNote] = useState<StudyNoteItem | null>(null);
-  const [chapterVerifiedPyqs, setChapterVerifiedPyqs] = useState<PyqQuestionItem[]>([]);
+  const [baseChapterVerifiedPyqs, setBaseChapterVerifiedPyqs] = useState<PyqQuestionItem[]>([]);
   const [extrasRefreshTick, setExtrasRefreshTick] = useState(0);
   const [loadingExtras, setLoadingExtras] = useState(false);
   const [savingBookmark, setSavingBookmark] = useState(false);
@@ -218,11 +231,11 @@ export function SubjectDetailView({
     ])
       .then(([chRes, matRes, mcqRes, pdfRes, pyqRes]) => {
         if (cancelled) return;
-        setChapters(chRes.chapters || []);
+        setBaseChapters(chRes.chapters || []);
         setMaterials(matRes.materials || []);
         setMcqs(mcqRes.mcqs || []);
-        setCmsPdfs(pdfRes.pdfs || []);
-        setSubjectPyqs(pyqRes.questions || []);
+        setBaseCmsPdfs(pdfRes.pdfs || []);
+        setBaseSubjectPyqs(pyqRes.questions || []);
       })
       .catch((err) => {
         if (!cancelled) setError(err.message || t(lang, 'डेटा लोड करने में समस्या आई।', 'Failed to load subject data.'));
@@ -235,6 +248,95 @@ export function SubjectDetailView({
       cancelled = true;
     };
   }, [subjectId, user?.subscription_status, user?.role, extrasRefreshTick]);
+
+  useEffect(() => {
+    const unsubDel = subscribeDeletedItemsFromFirestore(setDeletedKeys);
+    const unsubCh = subscribeChaptersFromFirestore(setFsChapters);
+    const unsubPdf = subscribeCmsPdfsFromFirestore(canAccessPremium, setFsCmsPdfs);
+    const unsubPyq = subscribePyqQuestionsFromFirestore(subjectId, canAccessPremium, setFsPyqs);
+    return () => {
+      unsubDel();
+      unsubCh();
+      unsubPdf();
+      unsubPyq();
+    };
+  }, [subjectId, canAccessPremium]);
+
+  const chapters = useMemo(() => {
+    const map = new Map<number, ChapterItem>();
+    for (const c of baseChapters) {
+      if (!deletedKeys.has(`chapter:${c.id}`) && !deletedKeys.has(`subject:${c.subject_id}`)) {
+        map.set(c.id, c);
+      }
+    }
+    for (const c of fsChapters) {
+      if (
+        c.subject_id === subjectId &&
+        !deletedKeys.has(`chapter:${c.id}`) &&
+        !deletedKeys.has(`subject:${c.subject_id}`)
+      ) {
+        map.set(c.id, c);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.chapter_number - b.chapter_number);
+  }, [baseChapters, fsChapters, deletedKeys, subjectId]);
+
+  const cmsPdfs = useMemo(() => {
+    const map = new Map<number, CmsPdfItem>();
+    for (const p of baseCmsPdfs) {
+      if (!deletedKeys.has(`cms_pdf:${p.id}`) && !deletedKeys.has(`subject:${p.subject}`)) {
+        map.set(p.id, p);
+      }
+    }
+    for (const p of fsCmsPdfs) {
+      if (
+        p.subject === subjectId &&
+        !deletedKeys.has(`cms_pdf:${p.id}`) &&
+        !deletedKeys.has(`subject:${p.subject}`)
+      ) {
+        const locked = p.is_premium === 1 && !canAccessPremium;
+        map.set(p.id, { ...p, locked });
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    );
+  }, [baseCmsPdfs, fsCmsPdfs, deletedKeys, subjectId, canAccessPremium]);
+
+  const subjectPyqs = useMemo(() => {
+    const map = new Map<number, PyqQuestionItem>();
+    for (const q of baseSubjectPyqs) {
+      if (!deletedKeys.has(`pyq:${q.id}`) && !deletedKeys.has(`subject:${q.subject}`)) {
+        map.set(q.id, q);
+      }
+    }
+    for (const q of fsPyqs) {
+      if (
+        q.subject === subjectId &&
+        !deletedKeys.has(`pyq:${q.id}`) &&
+        !deletedKeys.has(`subject:${q.subject}`)
+      ) {
+        map.set(q.id, q);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.year - a.year || b.id - a.id);
+  }, [baseSubjectPyqs, fsPyqs, deletedKeys, subjectId]);
+
+  const chapterVerifiedPyqs = useMemo(() => {
+    if (!openedChapterId) return [];
+    const map = new Map<number, PyqQuestionItem>();
+    for (const q of baseChapterVerifiedPyqs) {
+      if (!deletedKeys.has(`pyq:${q.id}`)) {
+        map.set(q.id, q);
+      }
+    }
+    for (const q of fsPyqs) {
+      if (q.subject === subjectId && q.chapter_id === openedChapterId && !deletedKeys.has(`pyq:${q.id}`)) {
+        map.set(q.id, q);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.year - a.year || b.id - a.id);
+  }, [baseChapterVerifiedPyqs, fsPyqs, deletedKeys, subjectId, openedChapterId]);
 
   const handleLockedPremiumClick = () => {
     if (!user) {
@@ -285,7 +387,7 @@ export function SubjectDetailView({
   useEffect(() => {
     if (!openedChapter) {
       setChapterStudyNote(null);
-      setChapterVerifiedPyqs([]);
+      setBaseChapterVerifiedPyqs([]);
       return;
     }
     let cancelled = false;
@@ -297,12 +399,12 @@ export function SubjectDetailView({
       .then((res) => {
         if (cancelled) return;
         setChapterStudyNote(res.studyNote || null);
-        setChapterVerifiedPyqs(res.verifiedPyqs || []);
+        setBaseChapterVerifiedPyqs(res.verifiedPyqs || []);
       })
       .catch(() => {
         if (!cancelled) {
           setChapterStudyNote(null);
-          setChapterVerifiedPyqs([]);
+          setBaseChapterVerifiedPyqs([]);
         }
       })
       .finally(() => {
@@ -960,6 +1062,7 @@ export function SubjectDetailView({
                       const primaryBookPdf = chapterBookPdfs[0] || null;
                       const pickedPrimaryBook = primaryBookPdf ? pickPdfForLang(primaryBookPdf, lang) : null;
                       return (
+                        <>
                         <div className="mt-4 flex flex-col gap-3 rounded-xl border border-[#1E3766] bg-[#071124] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                           <div className="flex items-center gap-2.5 text-xs">
                             <FileText className="h-4 w-4 shrink-0 text-[#E8BE59]" />
@@ -1055,6 +1158,29 @@ export function SubjectDetailView({
                             </button>
                           )}
                         </div>
+                        {isOwnerAdmin && (
+                          <AdminInlineChapterPdfControls
+                            isAdmin={isOwnerAdmin}
+                            classLevel="10"
+                            subjectId={subjectId}
+                            chapterId={openedChapter.id}
+                            chapterNumber={openedChapter.chapter_number}
+                            chapterTitle={t(lang, openedChapter.title_hi, openedChapter.title_en)}
+                            existingPdf={
+                              primaryBookPdf
+                                ? {
+                                    id: primaryBookPdf.id,
+                                    title: primaryBookPdf.title,
+                                    filename: primaryBookPdf.pdf_filename,
+                                    storage_url: primaryBookPdf.storage_url,
+                                  }
+                                : null
+                            }
+                            onChanged={() => setExtrasRefreshTick((n) => n + 1)}
+                            compact
+                          />
+                        )}
+                        </>
                       );
                     })()}
                   </div>
@@ -1719,9 +1845,9 @@ export function SubjectDetailView({
                             )}
 
                             {/* Admin-Only Inline + ADD PYQ & DELETE PYQ Buttons Inside Year Box */}
-                            {user?.role === 'admin' && (
+                            {isOwnerAdmin && (
                               <AdminInlinePyqYearControls
-                                isAdmin={user?.role === 'admin'}
+                                isAdmin={isOwnerAdmin}
                                 classLevel="10"
                                 subjectId={subjectId}
                                 chapterId={openedChapter.id}
@@ -2017,9 +2143,9 @@ export function SubjectDetailView({
                               </div>
                             </div>
 
-                            {user?.role === 'admin' && (
+                            {isOwnerAdmin && (
                               <AdminInlineChapterPdfControls
-                                isAdmin={user?.role === 'admin'}
+                                isAdmin={isOwnerAdmin}
                                 classLevel="10"
                                 subjectId={subjectId}
                                 chapterId={ch.id}
@@ -2184,7 +2310,7 @@ export function SubjectDetailView({
                   compact
                   uploadedPdfs={cmsPdfs}
                   chapters={chapters}
-                  isAdmin={user?.role === 'admin'}
+                  isAdmin={isOwnerAdmin}
                   hasPremium={user?.subscription_status === 'active'}
                   onOpenPdf={setPdfModal}
                   onLockedClick={handleLockedPremiumClick}
@@ -2618,9 +2744,9 @@ export function SubjectDetailView({
                         </div>
 
                         {/* Admin-Only Inline ADD / DELETE Buttons Below Every Chapter Card */}
-                        {user?.role === 'admin' && (
+                        {isOwnerAdmin && (
                           <AdminInlineChapterPdfControls
-                            isAdmin={user?.role === 'admin'}
+                            isAdmin={isOwnerAdmin}
                             classLevel="10"
                             subjectId={subjectId}
                             chapterId={ch.id}
@@ -3675,9 +3801,9 @@ export function SubjectDetailView({
                   )}
 
                   {/* Admin-Only Inline + ADD PYQ & DELETE PYQ Buttons Inside Year Box */}
-                  {user?.role === 'admin' && (
+                  {isOwnerAdmin && (
                     <AdminInlinePyqYearControls
-                      isAdmin={user?.role === 'admin'}
+                      isAdmin={isOwnerAdmin}
                       classLevel="10"
                       subjectId={subjectId}
                       chapterId={null}

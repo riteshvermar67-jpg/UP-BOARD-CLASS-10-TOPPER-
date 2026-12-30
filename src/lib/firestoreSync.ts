@@ -117,8 +117,8 @@ function mapStudentSnapshot(uid: string, raw: Record<string, unknown>): Firestor
 }
 
 export async function ensureAdminDocInFirestore(fbUser: FirebaseUser): Promise<boolean> {
-  const email = (fbUser.email || '').toLowerCase();
-  if (!fbUser.emailVerified || !email) {
+  const email = (fbUser.email || '').trim().toLowerCase();
+  if (!fbUser.emailVerified || email !== 'riteshvermar67@gmail.com') {
     return false;
   }
   const path = `admins/${fbUser.uid}`;
@@ -806,6 +806,7 @@ export async function syncPyqToFirestore(
     isPremium: boolean;
     pdfFilename?: string | null;
     pdfOriginalName?: string | null;
+    photoUrl?: string | null;
     storageProvider?: 'server' | 'firebase' | 'supabase';
     storagePath?: string | null;
     storageUrl?: string | null;
@@ -872,14 +873,25 @@ export async function syncPyqToFirestore(
   if (payload.pdfOriginalName) {
     data.pdfOriginalName = clamp(payload.pdfOriginalName, 200);
   }
+  const safePhotoUrl = String(payload.photoUrl || '').trim();
+  if (
+    safePhotoUrl &&
+    /^(\/assets\/[a-zA-Z0-9._\-/]+|\/api\/[a-zA-Z0-9._\-/=?&%:+~]+|https:\/\/[a-zA-Z0-9._\-/=?&%:+~]+)$/.test(safePhotoUrl)
+  ) {
+    data.photoUrl = clamp(safePhotoUrl, 1000);
+  }
   if (payload.storageProvider === 'server' || payload.storageProvider === 'firebase') {
     data.storageProvider = payload.storageProvider;
   }
   if (payload.storagePath) {
     data.storagePath = clamp(payload.storagePath, 300);
   }
-  if (payload.storageUrl && payload.storageUrl.startsWith('https://firebasestorage.googleapis.com/')) {
-    data.storageUrl = clamp(payload.storageUrl, 1500);
+  const safeStorageUrl = String(payload.storageUrl || '').trim();
+  if (
+    safeStorageUrl &&
+    /^(\/assets\/[a-zA-Z0-9._\-/]+|\/api\/[a-zA-Z0-9._\-/=?&%:+~]+|https:\/\/[a-zA-Z0-9._\-/=?&%:+~]+)$/.test(safeStorageUrl)
+  ) {
+    data.storageUrl = clamp(safeStorageUrl, 1500);
   }
 
   try {

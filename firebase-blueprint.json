@@ -678,6 +678,10 @@
           "type": "string",
           "maxLength": 1500
         },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
         "repeatedYears": {
           "type": "array",
           "description": "Verified exam years (2016-2026, max 11) in which this question appeared."
@@ -1927,7 +1931,7 @@
       "description": "Owner-Admin deletion tombstone so deleted subjects, chapters, announcements, or PDFs disappear immediately for all students without republishing.",
       "type": "object",
       "properties": {
-        "itemType": { "type": "string", "enum": ["subject", "chapter", "announcement", "cms_pdf", "quick_item"] },
+        "itemType": { "type": "string", "enum": ["subject", "chapter", "announcement", "cms_pdf", "quick_item", "pyq"] },
         "itemId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

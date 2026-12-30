@@ -21,8 +21,11 @@ import type {
   ChapterItem,
   CmsPdfContentType,
   CmsPdfItem,
+  PyqQuestionItem,
+  PyqQuestionType,
   SubjectDbRecord,
   SubjectId,
+  UserProfile,
 } from '../types.ts';
 import { ensureAdminDocInFirestore } from './firestoreSync.ts';
 
@@ -45,7 +48,15 @@ export interface FirestoreQuickCardItem {
   created_at: string;
 }
 
-export type DeletableContentType = 'subject' | 'chapter' | 'announcement' | 'cms_pdf' | 'quick_item';
+export type DeletableContentType = 'subject' | 'chapter' | 'announcement' | 'cms_pdf' | 'quick_item' | 'pyq';
+
+export function isOwnerAdminUser(user: UserProfile | null | undefined): boolean {
+  if (!user || user.role !== 'admin') return false;
+  const email = String(user.email || '').trim().toLowerCase();
+  if (!email) return false;
+  if (email === 'admin@upboardtopper.local') return true;
+  return email === OWNER_ADMIN_EMAIL;
+}
 
 function clamp(raw: unknown, max: number, fallback = ''): string {
   const s = String(raw ?? fallback).trim();
@@ -751,4 +762,93 @@ export async function listDeletedKeysForAdminFromFirestore(): Promise<Set<string
   } catch {
     return new Set();
   }
+}
+
+export function subscribePyqQuestionsFromFirestore(
+  subject: SubjectId,
+  canAccessPremium: boolean,
+  onItems: (items: PyqQuestionItem[]) => void
+): () => void {
+  const q = canAccessPremium
+    ? query(
+        collection(db, 'pyqQuestions'),
+        where('subject', '==', subject),
+        where('published', '==', true),
+        limit(250)
+      )
+    : query(
+        collection(db, 'pyqQuestions'),
+        where('subject', '==', subject),
+        where('published', '==', true),
+        where('isPremium', '==', false),
+        limit(250)
+      );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: PyqQuestionItem[] = snap.docs
+        .map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          const id = parseNumericSuffix(d.id, 0);
+          const chapterId =
+            typeof data.chapterId === 'string'
+              ? parseNumericSuffix(data.chapterId, 0) || null
+              : null;
+          const qTypeRaw = String(data.questionType || 'short');
+          const questionType: PyqQuestionType = ['mcq', 'very_short', 'short', 'long', 'important'].includes(qTypeRaw)
+            ? (qTypeRaw as PyqQuestionType)
+            : 'short';
+          const options = Array.isArray(data.options)
+            ? data.options.map((o) => String(o || '')).slice(0, 4)
+            : [];
+          const repeatedYears = Array.isArray(data.repeatedYears)
+            ? data.repeatedYears.map((y) => Number(y)).filter((y) => Number.isFinite(y))
+            : [Number(data.year || 2026)];
+          return {
+            id,
+            subject: String(data.subject || subject) as SubjectId,
+            year: Number(data.year || 2026),
+            chapter_id: chapterId,
+            chapter: String(data.chapter || ''),
+            questionNumber: String(data.questionNumber || ''),
+            question: String(data.question || ''),
+            questionEn: String(data.questionEn || data.question || ''),
+            questionType,
+            marks: Number(data.marks || 1),
+            options,
+            correctAnswer: String(data.correctAnswer || ''),
+            answerEn: String(data.answerEn || data.correctAnswer || ''),
+            solutionSteps: String(data.solutionSteps || ''),
+            explanation: String(data.explanation || ''),
+            explanationEn: String(data.explanationEn || data.explanation || ''),
+            source: String(data.source || ''),
+            verified: data.verified !== false,
+            answerVerified: Boolean(data.answerVerified),
+            isImportant: Boolean(data.isImportant),
+            published: data.published !== false,
+            is_premium: data.isPremium === false ? 0 : 1,
+            pdf_filename: typeof data.pdfFilename === 'string' ? data.pdfFilename : null,
+            pdf_original_name: typeof data.pdfOriginalName === 'string' ? data.pdfOriginalName : null,
+            photo_url: typeof data.photoUrl === 'string' ? data.photoUrl : null,
+            storage_provider: (data.storageProvider === 'firebase'
+              ? 'firebase'
+              : data.storageProvider === 'supabase'
+                ? 'supabase'
+                : 'server') as 'firebase' | 'server' | 'supabase',
+            storage_path: typeof data.storagePath === 'string' ? data.storagePath : null,
+            storage_url: typeof data.storageUrl === 'string' ? data.storageUrl : null,
+            repeatedYears,
+            repeatCount: Number(data.repeatCount || repeatedYears.length || 1),
+            created_at: tsToIso(data.createdAt || data.updatedAt),
+            updated_at: tsToIso(data.updatedAt),
+          };
+        })
+        .filter((item) => item.id > 0)
+        .sort((a, b) => b.year - a.year || b.id - a.id);
+      onItems(list);
+    },
+    (err) => {
+      console.warn('[Firestore pyqQuestions listener]', err);
+    }
+  );
 }

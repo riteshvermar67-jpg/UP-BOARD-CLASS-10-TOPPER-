@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Lock, X } from 'lucide-react';
+import { signInWithPopup, signOut } from 'firebase/auth';
 import type { UserProfile } from '../types.ts';
-import { apiRequest } from '../lib/api.ts';
+import { apiRequest, setManualAuthInProgress } from '../lib/api.ts';
+import { auth, googleProvider } from '../firebase.ts';
+import { ensureAdminDocInFirestore } from '../lib/firestoreSync.ts';
+import { OWNER_ADMIN_EMAIL } from '../lib/firestoreAdminContent.ts';
 
 interface Props {
   open: boolean;
@@ -12,6 +16,7 @@ interface Props {
 export function SecretAdminModeModal({ open, onClose, onSuccess }: Props) {
   const [passcode, setPasscode] = useState('');
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
@@ -19,6 +24,7 @@ export function SecretAdminModeModal({ open, onClose, onSuccess }: Props) {
       setPasscode('');
       setErrorMsg('');
       setLoading(false);
+      setGoogleLoading(false);
     }
   }, [open]);
 
@@ -32,6 +38,41 @@ export function SecretAdminModeModal({ open, onClose, onSuccess }: Props) {
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const handleGoogleOwnerLogin = async () => {
+    setErrorMsg('');
+    setGoogleLoading(true);
+    setManualAuthInProgress(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const email = (cred.user.email || '').trim().toLowerCase();
+      if (!cred.user.emailVerified || email !== OWNER_ADMIN_EMAIL) {
+        await signOut(auth).catch(() => {});
+        setErrorMsg(
+          `Sirf Owner Admin Gmail (${OWNER_ADMIN_EMAIL}) se hi Admin Login hoga. Dusre Gmail se ADD / DELETE nahi chalega.`
+        );
+        return;
+      }
+      const idToken = await cred.user.getIdToken(true);
+      const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/firebase-session', {
+        method: 'POST',
+        body: JSON.stringify({ idToken, mode: 'admin' }),
+      });
+      if (!res?.token || !res?.user || res.user.role !== 'admin') {
+        await signOut(auth).catch(() => {});
+        setErrorMsg('Admin Login safal nahi hua. Kripya Owner Admin Gmail se dobara koshish karein.');
+        return;
+      }
+      await ensureAdminDocInFirestore(cred.user).catch(() => {});
+      setPasscode('');
+      onSuccess(res.token, res.user);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Google Admin Login me samasya aayi. Dobara koshish karein.');
+    } finally {
+      setManualAuthInProgress(false);
+      setGoogleLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,13 +137,29 @@ export function SecretAdminModeModal({ open, onClose, onSuccess }: Props) {
           </button>
         </div>
 
+        <button
+          type="button"
+          disabled={googleLoading || loading}
+          onClick={() => void handleGoogleOwnerLogin()}
+          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/60 bg-emerald-950/60 px-4 text-xs font-bold text-emerald-200 transition-colors hover:bg-emerald-900/70 disabled:opacity-60"
+        >
+          <span>
+            {googleLoading ? 'Checking Gmail...' : 'Owner Admin Gmail se Login Karein'}
+          </span>
+        </button>
+
+        <div className="flex items-center gap-2 text-[11px] text-[#959BB0]">
+          <div className="h-px flex-1 bg-[#1E3766]" />
+          <span>ya Password se</span>
+          <div className="h-px flex-1 bg-[#1E3766]" />
+        </div>
+
         <div className="space-y-2">
           <label className="block text-xs font-semibold text-[#C7C4B8]">
             Password
           </label>
           <input
             type="password"
-            autoFocus
             autoComplete="off"
             value={passcode}
             onChange={(e) => {
@@ -129,7 +186,7 @@ export function SecretAdminModeModal({ open, onClose, onSuccess }: Props) {
           </button>
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || googleLoading}
             className="min-h-[42px] rounded-xl bg-[#D9A93E] px-4 text-xs font-bold text-[#071124] hover:bg-[#E8BE59] disabled:opacity-60"
           >
             {loading ? 'Checking...' : 'Login'}

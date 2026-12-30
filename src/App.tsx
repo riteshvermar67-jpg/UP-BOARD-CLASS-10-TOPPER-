@@ -38,7 +38,12 @@ import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { apiRequest, getAuthToken, isManualAuthInProgress, setAuthToken, t } from './lib/api.ts';
 import { SUPABASE_PROJECT_REF } from './lib/supabaseConfig.ts';
 import { auth } from './firebase.ts';
-import { ensureStudentDocInFirestore, isFirebaseStudentReady } from './lib/firestoreSync.ts';
+import {
+  ensureAdminDocInFirestore,
+  ensureStudentDocInFirestore,
+  isFirebaseStudentReady,
+} from './lib/firestoreSync.ts';
+import { OWNER_ADMIN_EMAIL } from './lib/firestoreAdminContent.ts';
 import { BrandLogo } from './components/BrandLogo.tsx';
 import { SplashScreen } from './components/SplashScreen.tsx';
 import { HomeView } from './components/HomeView.tsx';
@@ -401,6 +406,9 @@ export default function App() {
       }
       try {
         const idToken = await fbUser.getIdToken();
+        const isOwnerFbUser = Boolean(
+          fbUser.emailVerified && fbUser.email?.trim().toLowerCase() === OWNER_ADMIN_EMAIL
+        );
         const savedRefCode = getSavedReferralCode();
         const res = await apiRequest<{ token: string | null; user: UserProfile | null; requiresAdminLogin?: boolean }>(
           '/api/auth/firebase-session',
@@ -408,12 +416,20 @@ export default function App() {
             method: 'POST',
             body: JSON.stringify({
               idToken,
-              mode: 'auto',
-              ...(savedRefCode ? { referral_code: savedRefCode } : {}),
+              mode: isOwnerFbUser ? 'admin' : 'auto',
+              ...(!isOwnerFbUser && savedRefCode ? { referral_code: savedRefCode } : {}),
             }),
           }
         );
-        if (!res.token || !res.user || res.user.role === 'admin' || res.requiresAdminLogin) {
+        if (!res.token || !res.user || res.requiresAdminLogin) {
+          return;
+        }
+        if (res.user.role === 'admin') {
+          if (!isOwnerFbUser) return;
+          setAuthToken(res.token);
+          setUser(res.user);
+          void ensureAdminDocInFirestore(fbUser).catch(() => {});
+          loadOverview();
           return;
         }
         if (savedRefCode) clearSavedReferralCode();

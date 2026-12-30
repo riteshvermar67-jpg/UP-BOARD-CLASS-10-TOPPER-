@@ -20,10 +20,17 @@ interface Props {
 
 function getSafeSameOriginMediaUrl(url?: string | null): string | null {
   if (!url) return null;
-  const trimmed = url.trim();
+  let trimmed = url.trim();
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const originPrefix = `${window.location.origin}/`;
+    if (trimmed.startsWith(originPrefix)) {
+      trimmed = trimmed.slice(window.location.origin.length);
+    }
+  }
   if (
-    /^\/api\/(?:chapter-media|class12\/files)\/[a-zA-Z0-9._%\-]+(?:\?.*)?$/i.test(trimmed) ||
-    /^\/api\/(?:class12\/)?supabase-pdfs\/[0-9]+\/view(?:\?.*)?$/i.test(trimmed)
+    /^\/api\/(?:chapter-media|class12\/files|pdfs)\/[a-zA-Z0-9._%\-]+(?:\?.*)?$/i.test(trimmed) ||
+    /^\/api\/(?:class12\/)?supabase-pdfs\/[0-9]+\/view(?:\?.*)?$/i.test(trimmed) ||
+    /^\/assets\/(?:quick-uploads|app-control)\/[a-zA-Z0-9._%\-]+(?:\?.*)?$/i.test(trimmed)
   ) {
     return trimmed;
   }

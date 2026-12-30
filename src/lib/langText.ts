@@ -55,8 +55,13 @@ export function pickPdfForLang(
       pdf.pdf_filename_en && pdf.pdf_filename_en !== 'LOCKED_PREMIUM'
         ? pdf.pdf_filename_en
         : null;
+    const safeSameOriginUrl =
+      pdf.storage_url && (pdf.storage_url.startsWith('/api/') || pdf.storage_url.startsWith('/assets/'))
+        ? pdf.storage_url
+        : null;
     const enUrl =
-      pdf.storage_url_en || (pdf.storage_provider === 'firebase' ? toNcertEnglishUrl(pdf.storage_url) : null);
+      pdf.storage_url_en ||
+      (pdf.storage_provider === 'firebase' ? toNcertEnglishUrl(pdf.storage_url) : null);
 
     if (enUrl) {
       return {
@@ -77,15 +82,30 @@ export function pickPdfForLang(
     return {
       title: enTitle,
       filename: pdf.pdf_filename || null,
-      externalUrl: pdf.storage_provider === 'firebase' ? toNcertEnglishUrl(pdf.storage_url) : null,
+      externalUrl:
+        pdf.storage_provider === 'firebase'
+          ? toNcertEnglishUrl(pdf.storage_url)
+          : !pdf.pdf_filename
+            ? safeSameOriginUrl
+            : null,
       downloadName: pdf.pdf_original_name || `${enTitle}.pdf`,
     };
   }
 
+  const sameOriginUrl =
+    pdf.storage_url && (pdf.storage_url.startsWith('/api/') || pdf.storage_url.startsWith('/assets/'))
+      ? pdf.storage_url
+      : null;
+
   return {
     title: pdf.title,
     filename: pdf.pdf_filename || null,
-    externalUrl: pdf.storage_provider === 'firebase' ? pdf.storage_url || null : null,
+    externalUrl:
+      pdf.storage_provider === 'firebase'
+        ? pdf.storage_url || null
+        : !pdf.pdf_filename
+          ? sameOriginUrl
+          : null,
     downloadName: pdf.pdf_original_name || `${pdf.title}.pdf`,
   };
 }

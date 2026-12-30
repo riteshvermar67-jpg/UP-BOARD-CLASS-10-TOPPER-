@@ -30,6 +30,11 @@ import { getSubjectContentLang } from '../lib/langText.ts';
 import { PaperPhotoViewerModal } from './PaperPhotoViewerModal.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
 import { AdminInlinePyqYearControls } from './AdminInlinePyqYearControls.tsx';
+import {
+  isOwnerAdminUser,
+  subscribeDeletedItemsFromFirestore,
+  subscribePyqQuestionsFromFirestore,
+} from '../lib/firestoreAdminContent.ts';
 
 const PAPER_YEARS = [2026, 2025, 2024, 2023, 2022] as const;
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
@@ -82,7 +87,11 @@ export function UpmspPapersSection({
     title: string;
   } | null>(null);
 
-  const [subjectPyqs, setSubjectPyqs] = useState<PyqQuestionItem[]>([]);
+  const isOwnerAdmin = isOwnerAdminUser(user);
+  const canAccessPremium = isOwnerAdmin || user?.subscription_status === 'active';
+  const [baseSubjectPyqs, setBaseSubjectPyqs] = useState<PyqQuestionItem[]>([]);
+  const [fsPyqs, setFsPyqs] = useState<PyqQuestionItem[]>([]);
+  const [deletedKeys, setDeletedKeys] = useState<Set<string>>(() => new Set());
   const [pyqRefreshTick, setPyqRefreshTick] = useState(0);
 
   const qaSectionRef = useRef<HTMLDivElement | null>(null);
@@ -93,15 +102,43 @@ export function UpmspPapersSection({
         `/api/pyq?subject=${encodeURIComponent(selectedSubject)}&t=${Date.now()}`,
         { cache: 'no-store' }
       );
-      setSubjectPyqs(res.questions || []);
+      setBaseSubjectPyqs(res.questions || []);
     } catch {
-      setSubjectPyqs([]);
+      setBaseSubjectPyqs([]);
     }
   }, [selectedSubject]);
 
   useEffect(() => {
     void loadSubjectPyqs();
   }, [loadSubjectPyqs, user?.id, user?.subscription_status, user?.role, pyqRefreshTick]);
+
+  useEffect(() => {
+    const unsubDel = subscribeDeletedItemsFromFirestore(setDeletedKeys);
+    const unsubPyq = subscribePyqQuestionsFromFirestore(selectedSubject, canAccessPremium, setFsPyqs);
+    return () => {
+      unsubDel();
+      unsubPyq();
+    };
+  }, [selectedSubject, canAccessPremium]);
+
+  const subjectPyqs = useMemo(() => {
+    const map = new Map<number, PyqQuestionItem>();
+    for (const q of baseSubjectPyqs) {
+      if (!deletedKeys.has(`pyq:${q.id}`) && !deletedKeys.has(`subject:${q.subject}`)) {
+        map.set(q.id, q);
+      }
+    }
+    for (const q of fsPyqs) {
+      if (
+        q.subject === selectedSubject &&
+        !deletedKeys.has(`pyq:${q.id}`) &&
+        !deletedKeys.has(`subject:${q.subject}`)
+      ) {
+        map.set(q.id, q);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.year - a.year || b.id - a.id);
+  }, [baseSubjectPyqs, fsPyqs, deletedKeys, selectedSubject]);
 
   useEffect(() => {
     const onPyqUpdated = (ev: Event) => {
@@ -539,7 +576,7 @@ export function UpmspPapersSection({
       </div>
 
       {/* Admin-Only Year-Wise (2022–2026) ADD / DELETE PYQ Controls */}
-      {user?.role === 'admin' && (
+      {isOwnerAdmin && (
         <div className="space-y-3 rounded-2xl border border-[#1E3766] bg-[#0B1830] p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E3766] pb-2.5">
             <h2 className="text-sm font-extrabold text-[#F6DC8C] sm:text-base">
@@ -564,7 +601,7 @@ export function UpmspPapersSection({
                     </span>
                   </div>
                   <AdminInlinePyqYearControls
-                    isAdmin={user?.role === 'admin'}
+                    isAdmin={isOwnerAdmin}
                     classLevel="10"
                     subjectId={selectedSubject}
                     chapterId={null}

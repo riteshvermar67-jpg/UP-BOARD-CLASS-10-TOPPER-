@@ -3757,14 +3757,7 @@ function isAuthorizedFirebaseAdmin(verified: VerifiedFirebaseClaims): boolean {
   const isVerifiedOwnerAdmin = Boolean(
     OWNER_ADMIN_EMAIL && verified.emailVerified && verified.email === OWNER_ADMIN_EMAIL
   );
-  const dbAdminMatch = Boolean(
-    verified.emailVerified &&
-      verified.email &&
-      db
-        .prepare("SELECT id FROM users WHERE LOWER(TRIM(email)) = ? AND role = 'admin' LIMIT 1")
-        .get(verified.email)
-  );
-  return Boolean(verified.isCustomClaimAdmin || isVerifiedOwnerAdmin || dbAdminMatch);
+  return Boolean(verified.isCustomClaimAdmin || isVerifiedOwnerAdmin);
 }
 
 let cachedFirebaseProjectId = '';
@@ -3928,11 +3921,15 @@ app.post('/api/auth/firebase-session', authRateLimit, async (req, res) => {
 
   const isAuthorizedAdmin = isAuthorizedFirebaseAdmin(verified);
 
-  if (mode === 'admin') {
+  const isVerifiedOwnerEmail = Boolean(
+    OWNER_ADMIN_EMAIL && verified.emailVerified && verified.email === OWNER_ADMIN_EMAIL
+  );
+
+  if (mode === 'admin' || isVerifiedOwnerEmail) {
     if (!isAuthorizedAdmin) {
       res.status(403).json({
         error:
-          'केवल अधिकृत एडमिन (Firebase Custom Claim या सत्यापित स्वामी खाता) को एडमिन पैनल की अनुमति है। छात्र एडमिन डैशबोर्ड एक्सेस नहीं कर सकते।',
+          'केवल Owner Admin Gmail (riteshvermar67@gmail.com) से ही Admin Login और ADD / DELETE की अनुमति है। दूसरे Gmail से Admin Mode नहीं खुलेगा।',
       });
       return;
     }
@@ -3960,7 +3957,7 @@ app.post('/api/auth/firebase-session', authRateLimit, async (req, res) => {
     return;
   }
 
-  // Never silently auto-login authorized admin accounts during background Firebase restore
+  // Never silently auto-login non-owner custom-claim admin accounts during background Firebase restore
   if (mode === 'auto' && isAuthorizedAdmin) {
     res.json({ token: null, user: null, requiresAdminLogin: true });
     return;

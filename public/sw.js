@@ -1,5 +1,5 @@
 // UP Board Class 10 Topper — Standalone PWA Service Worker (Network-First Freshness)
-const CACHE_NAME = 'topper-pwa-v10';
+const CACHE_NAME = 'topper-pwa-v11';
 const FONT_CACHE_NAME = 'topper-fonts-v1';
 
 const PRECACHE_URLS = [
@@ -15,7 +15,7 @@ const PRECACHE_URLS = [
   '/icons/apple-touch-icon.png',
 ];
 
-const NETWORK_ONLY_PATHS = /^\/(?:api|payment|subscription|checkout|auth|admin|assets\/quick-uploads)(?:\/|$)/;
+const NETWORK_ONLY_PATHS = /^\/(?:api|payment|subscription|checkout|auth|admin|assets\/quick-uploads|assets\/app-control)(?:\/|$)/;
 const FIREBASE_HOSTS = /^(?:identitytoolkit|securetoken|firestore|fcm|firebaseinstallations)\.googleapis\.com$/i;
 const SUPABASE_HOST_RE = /\.supabase\.(?:co|in)$/i;
 

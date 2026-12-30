@@ -17,6 +17,12 @@ import {
   type DirectUploadProgressState,
 } from '../lib/supabaseDirectUpload.ts';
 import { DirectUploadProgress } from './DirectUploadProgress.tsx';
+import { deletePyqFromFirestore, syncPyqToFirestore } from '../lib/firestoreSync.ts';
+import {
+  isCurrentUserOwnerAdminFirebase,
+  markItemDeletedInFirestore,
+} from '../lib/firestoreAdminContent.ts';
+import type { PyqQuestionItem, SubjectId } from '../types.ts';
 
 export interface InlinePyqListItem {
   id: number;
@@ -180,23 +186,71 @@ function AdminInlinePyqYearControlsInner({
       const effectiveSubjectId =
         subjectOptions && subjectOptions.length > 0 ? selectedSubject || subjectId : subjectId;
 
+      let liveSynced = true;
       if (classLevel === '10') {
-        await apiRequest('/api/admin/pyq-inline', {
-          method: 'POST',
-          body: JSON.stringify({
-            subject: effectiveSubjectId,
-            chapter_id: chapterId !== null && effectiveSubjectId === subjectId ? chapterId : undefined,
-            year,
-            marks: marks.trim() || '2',
-            question: q || undefined,
-            correctAnswer: a || undefined,
-            photo_url: uploadedPhotoUrl || undefined,
-            pdf_url: uploadedPdfUrl || undefined,
-            storage_path: uploadedPdfPath || undefined,
-            uploaded_filename: uploadedPdfFilename || undefined,
-            pdf_original_name: uploadedPdfName || undefined,
-          }),
-        });
+        const resp = await apiRequest<{ ok?: boolean; id?: number; question?: PyqQuestionItem }>(
+          '/api/admin/pyq-inline',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              subject: effectiveSubjectId,
+              chapter_id: chapterId !== null && effectiveSubjectId === subjectId ? chapterId : undefined,
+              year,
+              marks: marks.trim() || '2',
+              question: q || undefined,
+              correctAnswer: a || undefined,
+              photo_url: uploadedPhotoUrl || undefined,
+              pdf_url: uploadedPdfUrl || undefined,
+              storage_path: uploadedPdfPath || undefined,
+              uploaded_filename: uploadedPdfFilename || undefined,
+              pdf_original_name: uploadedPdfName || undefined,
+            }),
+          }
+        );
+        const savedQ = resp?.question;
+        const savedId = resp?.id || savedQ?.id;
+        if (savedId && savedQ) {
+          if (isCurrentUserOwnerAdminFirebase()) {
+            const resolvedUrl =
+              savedQ.storage_url ||
+              (savedQ.pdf_filename ? `/api/pdfs/${savedQ.pdf_filename}?mode=view` : undefined);
+            await syncPyqToFirestore(savedId, {
+              subject: (savedQ.subject || effectiveSubjectId) as SubjectId,
+              year: Number(savedQ.year || year),
+              chapter: savedQ.chapter || `अध्याय`,
+              chapterId: savedQ.chapter_id ?? chapterId,
+              questionNumber: savedQ.questionNumber || '',
+              question: savedQ.question || q || 'PYQ',
+              questionEn: savedQ.questionEn || savedQ.question || q || 'PYQ',
+              questionType: savedQ.questionType || 'short',
+              marks: Number(savedQ.marks || marks || 2),
+              options: savedQ.options || [],
+              correctAnswer: savedQ.correctAnswer || a || '',
+              answerEn: savedQ.answerEn || savedQ.correctAnswer || a || '',
+              solutionSteps: savedQ.solutionSteps || '',
+              explanation: savedQ.explanation || '',
+              explanationEn: savedQ.explanationEn || '',
+              source: savedQ.source || `UP Board ${year} Admin Upload`,
+              verified: savedQ.verified !== false,
+              answerVerified: Boolean(savedQ.answerVerified),
+              isImportant: Boolean(savedQ.isImportant),
+              published: savedQ.published !== false,
+              isPremium: savedQ.is_premium !== 0,
+              pdfFilename: savedQ.pdf_filename || undefined,
+              pdfOriginalName: savedQ.pdf_original_name || undefined,
+              photoUrl: savedQ.photo_url || uploadedPhotoUrl || undefined,
+              storageProvider: 'server',
+              storagePath: savedQ.storage_path || undefined,
+              storageUrl: resolvedUrl,
+              repeatedYears: savedQ.repeatedYears || [year],
+              repeatCount: savedQ.repeatCount || 1,
+            }).catch(() => {
+              liveSynced = false;
+            });
+          } else {
+            liveSynced = false;
+          }
+        }
       } else {
         await apiRequest('/api/admin/class12/pyqs', {
           method: 'POST',
@@ -217,7 +271,12 @@ function AdminInlinePyqYearControlsInner({
 
       resetAddForm();
       setOpenPanel(null);
-      setNotice({ type: 'ok', text: `${year} me PYQ safalta se jud gaya!` });
+      setNotice({
+        type: 'ok',
+        text: liveSynced
+          ? `${year} me PYQ safalta se jud gaya! Students ko turant dikhega.`
+          : `${year} me PYQ save ho gaya. Live sync ke liye Owner Admin Gmail se login karein.`,
+      });
       window.dispatchEvent(
         new CustomEvent('topper:pyq-updated', {
           detail: { classLevel, subjectId: effectiveSubjectId, year },
@@ -241,8 +300,26 @@ function AdminInlinePyqYearControlsInner({
       const url =
         classLevel === '10' ? `/api/admin/pyq/${id}` : `/api/admin/class12/pyqs/${id}`;
       await apiRequest(url, { method: 'DELETE' });
+      let liveDeleted = true;
+      if (classLevel === '10') {
+        if (isCurrentUserOwnerAdminFirebase()) {
+          await deletePyqFromFirestore(id).catch(() => {
+            liveDeleted = false;
+          });
+          await markItemDeletedInFirestore('pyq', id).catch(() => {
+            liveDeleted = false;
+          });
+        } else {
+          liveDeleted = false;
+        }
+      }
       setConfirmDeleteId(null);
-      setNotice({ type: 'ok', text: 'PYQ safalta se delete ho gaya.' });
+      setNotice({
+        type: 'ok',
+        text: liveDeleted
+          ? 'PYQ safalta se delete ho gaya! Students ke paas se turant hat gaya.'
+          : 'PYQ delete ho gaya. Live sync ke liye Owner Admin Gmail se login karein.',
+      });
       window.dispatchEvent(
         new CustomEvent('topper:pyq-updated', {
           detail: { classLevel, subjectId, year },

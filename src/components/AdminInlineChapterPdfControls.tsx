@@ -18,7 +18,10 @@ import {
 } from '../lib/supabaseDirectUpload.ts';
 import { DirectUploadProgress } from './DirectUploadProgress.tsx';
 import { deleteCmsPdfFromFirestore, syncCmsPdfToFirestore } from '../lib/firestoreSync.ts';
-import { markItemDeletedInFirestore } from '../lib/firestoreAdminContent.ts';
+import {
+  isCurrentUserOwnerAdminFirebase,
+  markItemDeletedInFirestore,
+} from '../lib/firestoreAdminContent.ts';
 import type { CmsPdfItem } from '../types.ts';
 
 export interface InlineChapterExistingPdf {
@@ -181,34 +184,51 @@ function AdminInlineChapterPdfControlsInner({
             body: form,
           });
         }
+        let liveSynced = true;
         const savedPdf = uploadedResp?.pdf;
         if (savedPdf?.id) {
-          const resolvedUrl =
-            savedPdf.storage_url ||
-            (savedPdf.pdf_filename
-              ? `${window.location.origin}/api/pdfs/${savedPdf.pdf_filename}?mode=view`
-              : undefined);
-          await syncCmsPdfToFirestore(savedPdf.id, {
-            title: savedPdf.title,
-            description: savedPdf.description,
-            subject: savedPdf.subject,
-            chapterId: savedPdf.chapter_id,
-            chapter: savedPdf.chapter,
-            examYear: savedPdf.exam_year,
-            contentType: savedPdf.content_type,
-            storageProvider: 'server',
-            pdfFilename: savedPdf.pdf_filename,
-            pdfOriginalName: savedPdf.pdf_original_name,
-            storagePath: savedPdf.storage_path,
-            storageUrl: resolvedUrl,
-            fileSizeBytes: savedPdf.file_size_bytes,
-            fileHash: savedPdf.file_hash,
-            source: savedPdf.source,
-            verified: savedPdf.verified,
-            published: savedPdf.published,
-            isPremium: savedPdf.is_premium === 1,
-          }).catch(() => {});
+          if (isCurrentUserOwnerAdminFirebase()) {
+            const resolvedUrl =
+              savedPdf.storage_url ||
+              (savedPdf.pdf_filename
+                ? `${window.location.origin}/api/pdfs/${savedPdf.pdf_filename}?mode=view`
+                : undefined);
+            await syncCmsPdfToFirestore(savedPdf.id, {
+              title: savedPdf.title,
+              description: savedPdf.description,
+              subject: savedPdf.subject,
+              chapterId: savedPdf.chapter_id,
+              chapter: savedPdf.chapter,
+              examYear: savedPdf.exam_year,
+              contentType: savedPdf.content_type,
+              storageProvider: 'server',
+              pdfFilename: savedPdf.pdf_filename,
+              pdfOriginalName: savedPdf.pdf_original_name,
+              storagePath: savedPdf.storage_path,
+              storageUrl: resolvedUrl,
+              fileSizeBytes: savedPdf.file_size_bytes,
+              fileHash: savedPdf.file_hash,
+              source: savedPdf.source,
+              verified: savedPdf.verified,
+              published: savedPdf.published,
+              isPremium: savedPdf.is_premium === 1,
+            }).catch(() => {
+              liveSynced = false;
+            });
+          } else {
+            liveSynced = false;
+          }
         }
+        resetForm();
+        setAddOpen(false);
+        setNotice({
+          type: 'ok',
+          text: liveSynced
+            ? 'PDF Uplabdh! Students ko turant dikhegi.'
+            : 'PDF save ho gayi. Live sync ke liye Owner Admin Gmail se login karein.',
+        });
+        emitUpdate();
+        return;
       } else {
         if (selectedFile.size > DIRECT_UPLOAD_MAX_BYTES && !isImg) {
           const uploaded = await uploadFileDirectToSupabase({
@@ -276,12 +296,26 @@ function AdminInlineChapterPdfControlsInner({
           ? `/api/admin/pdfs/${existingPdf.id}`
           : `/api/admin/class12/pdfs/${existingPdf.id}`;
       await apiRequest(url, { method: 'DELETE' });
+      let liveDeleted = true;
       if (classLevel === '10') {
-        await deleteCmsPdfFromFirestore(existingPdf.id).catch(() => {});
-        await markItemDeletedInFirestore('cms_pdf', existingPdf.id).catch(() => {});
+        if (isCurrentUserOwnerAdminFirebase()) {
+          await deleteCmsPdfFromFirestore(existingPdf.id).catch(() => {
+            liveDeleted = false;
+          });
+          await markItemDeletedInFirestore('cms_pdf', existingPdf.id).catch(() => {
+            liveDeleted = false;
+          });
+        } else {
+          liveDeleted = false;
+        }
       }
       setConfirmDeleteOpen(false);
-      setNotice({ type: 'ok', text: 'Sirf is chapter ki PDF delete ho gayi.' });
+      setNotice({
+        type: 'ok',
+        text: liveDeleted
+          ? 'Sirf is chapter ki PDF delete ho gayi! Students ke paas se turant hat gayi.'
+          : 'PDF delete ho gayi. Live sync ke liye Owner Admin Gmail se login karein.',
+      });
       emitUpdate();
     } catch (err: any) {
       setNotice({

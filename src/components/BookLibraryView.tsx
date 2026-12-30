@@ -36,6 +36,11 @@ import { getSubjectContentLang, pickPdfForLang } from '../lib/langText.ts';
 import { SubjectArtwork } from './SubjectArtwork.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
 import { OfficialTextbookCatalogSection } from './OfficialTextbookCatalogSection.tsx';
+import {
+  subscribeChaptersFromFirestore,
+  subscribeCmsPdfsFromFirestore,
+  subscribeDeletedItemsFromFirestore,
+} from '../lib/firestoreAdminContent.ts';
 
 export interface SubjectBookSummary {
   subject_id: SubjectId;
@@ -82,9 +87,12 @@ export function BookLibraryView({
   onOpenAdmin,
   onOpenAdminUpload,
 }: Props) {
-  const [summaries, setSummaries] = useState<SubjectBookSummary[]>([]);
-  const [allChapters, setAllChapters] = useState<ChapterItem[]>([]);
-  const [publishedPdfs, setPublishedPdfs] = useState<CmsPdfItem[]>([]);
+  const [baseSummaries, setBaseSummaries] = useState<SubjectBookSummary[]>([]);
+  const [baseChapters, setBaseChapters] = useState<ChapterItem[]>([]);
+  const [basePdfs, setBasePdfs] = useState<CmsPdfItem[]>([]);
+  const [fsChapters, setFsChapters] = useState<ChapterItem[]>([]);
+  const [fsPdfs, setFsPdfs] = useState<CmsPdfItem[]>([]);
+  const [deletedKeys, setDeletedKeys] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -93,6 +101,9 @@ export function BookLibraryView({
     externalUrl?: string | null;
     title: string;
   } | null>(null);
+
+  const canAccessPremium =
+    user?.role === 'admin' || user?.subscription_status === 'active';
 
   useEffect(() => {
     let cancelled = false;
@@ -105,9 +116,9 @@ export function BookLibraryView({
     ])
       .then(([sumRes, chRes, pdfRes]) => {
         if (!cancelled) {
-          setSummaries(sumRes.summaries || []);
-          setAllChapters(chRes.chapters || []);
-          setPublishedPdfs(pdfRes.pdfs || []);
+          setBaseSummaries(sumRes.summaries || []);
+          setBaseChapters(chRes.chapters || []);
+          setBasePdfs(pdfRes.pdfs || []);
         }
       })
       .catch((err: any) => {
@@ -120,6 +131,116 @@ export function BookLibraryView({
       cancelled = true;
     };
   }, [user?.id, user?.subscription_status, user?.role]);
+
+  useEffect(() => {
+    const unsubDel = subscribeDeletedItemsFromFirestore(setDeletedKeys);
+    const unsubCh = subscribeChaptersFromFirestore(setFsChapters);
+    const unsubPdf = subscribeCmsPdfsFromFirestore(canAccessPremium, setFsPdfs);
+    return () => {
+      unsubDel();
+      unsubCh();
+      unsubPdf();
+    };
+  }, [canAccessPremium]);
+
+  const allChapters = useMemo(() => {
+    const map = new Map<number, ChapterItem>();
+    for (const c of baseChapters) {
+      if (!deletedKeys.has(`chapter:${c.id}`) && !deletedKeys.has(`subject:${c.subject_id}`)) {
+        map.set(c.id, c);
+      }
+    }
+    for (const c of fsChapters) {
+      if (!deletedKeys.has(`chapter:${c.id}`) && !deletedKeys.has(`subject:${c.subject_id}`)) {
+        map.set(c.id, c);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.chapter_number - b.chapter_number);
+  }, [baseChapters, fsChapters, deletedKeys]);
+
+  const publishedPdfs = useMemo(() => {
+    const map = new Map<number, CmsPdfItem>();
+    for (const p of basePdfs) {
+      if (!deletedKeys.has(`cms_pdf:${p.id}`) && !deletedKeys.has(`subject:${p.subject}`)) {
+        map.set(p.id, p);
+      }
+    }
+    for (const p of fsPdfs) {
+      if (!deletedKeys.has(`cms_pdf:${p.id}`) && !deletedKeys.has(`subject:${p.subject}`)) {
+        const locked = p.is_premium === 1 && !canAccessPremium;
+        map.set(p.id, { ...p, locked });
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    );
+  }, [basePdfs, fsPdfs, deletedKeys, canAccessPremium]);
+
+  const summaries = useMemo(() => {
+    return baseSummaries.map((sum) => {
+      const subjectChapters = allChapters.filter((c) => c.subject_id === sum.subject_id);
+      const subjectPdfs = publishedPdfs.filter((p) => p.subject === sum.subject_id);
+      const completeBookPdfs = subjectPdfs.filter(
+        (p) => p.content_type === 'book' && p.chapter_id === null
+      );
+      const chapterBookPdfs = subjectPdfs.filter(
+        (p) => p.content_type === 'book' && p.chapter_id !== null
+      );
+      const hasAnyLivePdfDelta = fsPdfs.length > 0 || fsChapters.length > 0 || deletedKeys.size > 0;
+      if (!hasAnyLivePdfDelta) return sum;
+      const mergedCompleteBookPdfs =
+        completeBookPdfs.length > 0
+          ? completeBookPdfs
+          : sum.complete_book_pdf && !deletedKeys.has(`cms_pdf:${sum.complete_book_pdf.id}`)
+            ? [sum.complete_book_pdf]
+            : [];
+      const completeBookPdf = mergedCompleteBookPdfs[0] || null;
+      const completeCount =
+        basePdfs.length > 0
+          ? mergedCompleteBookPdfs.length
+          : Math.max(
+              mergedCompleteBookPdfs.length,
+              sum.complete_book_pdf && deletedKeys.has(`cms_pdf:${sum.complete_book_pdf.id}`)
+                ? 0
+                : sum.complete_book_count
+            );
+      const fsSubjectChapterBookExtra = fsPdfs.filter(
+        (p) =>
+          p.subject === sum.subject_id &&
+          p.content_type === 'book' &&
+          p.chapter_id !== null &&
+          !deletedKeys.has(`cms_pdf:${p.id}`) &&
+          !deletedKeys.has(`subject:${p.subject}`) &&
+          !basePdfs.some((bp) => bp.id === p.id)
+      ).length;
+      const chapterBookCount =
+        basePdfs.length > 0
+          ? chapterBookPdfs.length
+          : Math.max(0, sum.chapter_book_pdfs_count + fsSubjectChapterBookExtra);
+      const fsSubjectExtra = fsPdfs.filter(
+        (p) =>
+          p.subject === sum.subject_id &&
+          !deletedKeys.has(`cms_pdf:${p.id}`) &&
+          !deletedKeys.has(`subject:${p.subject}`) &&
+          !basePdfs.some((bp) => bp.id === p.id)
+      ).length;
+      const totalSubjectPdfsCount =
+        basePdfs.length > 0
+          ? subjectPdfs.length
+          : Math.max(0, sum.total_subject_pdfs + fsSubjectExtra);
+      return {
+        ...sum,
+        total_chapters: subjectChapters.length > 0 ? subjectChapters.length : sum.total_chapters,
+        complete_book_uploaded: Boolean(sum.bookPdfUrl || completeCount > 0),
+        complete_book_count: completeCount,
+        chapter_book_pdfs_count: chapterBookCount,
+        total_book_pdfs: completeCount + chapterBookCount,
+        total_subject_pdfs: totalSubjectPdfsCount,
+        complete_book_pdf: completeBookPdf,
+        complete_book_pdfs: mergedCompleteBookPdfs,
+      };
+    });
+  }, [baseSummaries, allChapters, basePdfs, publishedPdfs, fsPdfs, fsChapters.length, deletedKeys]);
 
   const summaryMap = useMemo(() => {
     const map = new Map<SubjectId, SubjectBookSummary>();

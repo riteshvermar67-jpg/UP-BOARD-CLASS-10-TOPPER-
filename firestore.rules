@@ -88,8 +88,7 @@ service cloud.firestore {
       return isVerifiedEmailUser() && (
         request.auth.token.admin == true ||
         request.auth.token.role == 'admin' ||
-        request.auth.token.email == 'riteshvermar67@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        (request.auth.token.email is string && request.auth.token.email.lower() == 'riteshvermar67@gmail.com')
       );
     }
 
@@ -330,7 +329,7 @@ service cloud.firestore {
           'options', 'correctAnswer', 'answerEn', 'solutionSteps',
           'explanation', 'explanationEn', 'source',
           'verified', 'answerVerified', 'isImportant', 'published', 'isPremium',
-          'pdfFilename', 'pdfOriginalName',
+          'pdfFilename', 'pdfOriginalName', 'photoUrl',
           'storageProvider', 'storagePath', 'storageUrl',
           'repeatedYears', 'repeatCount', 'updatedAt'
         ]) &&
@@ -358,9 +357,10 @@ service cloud.firestore {
         data.isPremium is bool &&
         (!('pdfFilename' in data) || (data.pdfFilename is string && data.pdfFilename.size() <= 200)) &&
         (!('pdfOriginalName' in data) || (data.pdfOriginalName is string && data.pdfOriginalName.size() <= 200)) &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1000 && data.photoUrl.matches('^(/assets/[a-zA-Z0-9._\\-/]+|/api/[a-zA-Z0-9._\\-/=?&%:+~]+|https://[a-zA-Z0-9._\\-/=?&%:+~]+)$'))) &&
         (!('storageProvider' in data) || data.storageProvider in ['server', 'firebase']) &&
         (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300)) &&
-        (!('storageUrl' in data) || (data.storageUrl is string && data.storageUrl.size() <= 1500 && data.storageUrl.matches('^https://firebasestorage\\.googleapis\\.com/.*'))) &&
+        (!('storageUrl' in data) || (data.storageUrl is string && data.storageUrl.size() <= 1500 && data.storageUrl.matches('^(/assets/[a-zA-Z0-9._\\-/]+|/api/[a-zA-Z0-9._\\-/=?&%:+~]+|https://[a-zA-Z0-9._\\-/=?&%:+~]+)$'))) &&
         (!('repeatedYears' in data) || (
           data.repeatedYears is list &&
           data.repeatedYears.size() <= 11 &&
@@ -836,7 +836,7 @@ service cloud.firestore {
     function isValidDeletedContentItem(data) {
       return data.keys().hasAll(['itemType', 'itemId', 'updatedAt']) &&
         data.keys().hasOnly(['itemType', 'itemId', 'updatedAt']) &&
-        data.itemType in ['subject', 'chapter', 'announcement', 'cms_pdf', 'quick_item'] &&
+        data.itemType in ['subject', 'chapter', 'announcement', 'cms_pdf', 'quick_item', 'pyq'] &&
         data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 128 &&
         data.updatedAt is timestamp;
     }
@@ -1298,7 +1298,7 @@ service cloud.firestore {
           'options', 'correctAnswer', 'answerEn', 'solutionSteps',
           'explanation', 'explanationEn', 'source',
           'verified', 'answerVerified', 'isImportant', 'published', 'isPremium',
-          'pdfFilename', 'pdfOriginalName',
+          'pdfFilename', 'pdfOriginalName', 'photoUrl',
           'storageProvider', 'storagePath', 'storageUrl',
           'repeatedYears', 'repeatCount', 'updatedAt'
         ]) &&
