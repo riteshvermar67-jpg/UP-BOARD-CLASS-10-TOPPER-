@@ -29,10 +29,11 @@ import { ACADEMIC_SESSION, SUBJECTS, SUBJECT_MAP } from '../data/syllabus.ts';
 import {
   getOfficialBooksForSubject,
   isAuthorizedOfficialUrl,
+  isBlankNcertPortalUrl,
   NCERT_CHAPTER_UNIT_TITLES_FIRST_FLIGHT_POEMS,
 } from '../data/textbookCatalog.ts';
 import { apiRequest, buildPdfUrl, getSafeFirebaseStoragePdfUrl, t } from '../lib/api.ts';
-import { getSubjectContentLang, pickPdfForLang } from '../lib/langText.ts';
+import { getSubjectContentLang, pickPdfForLang, toNcertEnglishUrl } from '../lib/langText.ts';
 import { SubjectArtwork } from './SubjectArtwork.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
 import { OfficialTextbookCatalogSection } from './OfficialTextbookCatalogSection.tsx';
@@ -74,13 +75,6 @@ interface Props {
   onOpenAuth: () => void;
   onOpenAdmin?: () => void;
   onOpenAdminUpload?: (preset: Omit<AdminPdfUploadPreset, 'nonce'>) => void;
-}
-
-function isBlankNcertPortalUrl(url: string | null | undefined): boolean {
-  if (!url) return false;
-  const low = url.toLowerCase().trim();
-  if (low.includes('.pdf')) return false;
-  return low.includes('ncert.nic.in/textbook') || low.includes('ncert.in/textbook');
 }
 
 export function BookLibraryView({
@@ -787,24 +781,39 @@ export function BookLibraryView({
                                       <Lock className="h-3 w-3" />
                                       <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                     </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const picked = pickPdfForLang(uploadedBookForCard, lang);
-                                        setPdfModal({
-                                          filename: picked.filename || '',
-                                          externalUrl: uploadedBookForCard.bookPdfUrl || picked.externalUrl,
-                                          title: picked.title,
-                                        });
-                                      }}
-                                      className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#D9A93E]/90 px-2.5 text-[10px] font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
-                                    >
-                                      <BookOpen className="h-3 w-3" />
-                                      <span>{t(lang, 'Book PDF Kholo', 'Open Book PDF')}</span>
-                                    </button>
-                                  )
-                                ) : unifiedBookPdfUrl ? (
+                                  ) : (() => {
+                                    const picked = pickPdfForLang(uploadedBookForCard, lang);
+                                    const directUrl =
+                                      (uploadedBookForCard.bookPdfUrl && !isBlankNcertPortalUrl(uploadedBookForCard.bookPdfUrl)
+                                        ? uploadedBookForCard.bookPdfUrl
+                                        : null) ||
+                                      (picked.externalUrl && !isBlankNcertPortalUrl(picked.externalUrl)
+                                        ? picked.externalUrl.startsWith('/api/') || picked.externalUrl.startsWith('/assets/')
+                                          ? picked.externalUrl
+                                          : getSafeFirebaseStoragePdfUrl(picked.externalUrl)
+                                        : null) ||
+                                      (picked.filename && picked.filename !== 'LOCKED_PREMIUM'
+                                        ? buildPdfUrl(picked.filename, 'view')
+                                        : null);
+                                    return directUrl ? (
+                                      <a
+                                        href={directUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#D9A93E]/90 px-2.5 text-[10px] font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
+                                      >
+                                        <BookOpen className="h-3 w-3" />
+                                        <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
+                                        <ExternalLink className="h-3 w-3" />
+                                      </a>
+                                    ) : (
+                                      <span className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-amber-500/40 bg-amber-950/30 px-2.5 text-[10px] font-semibold text-amber-200">
+                                        <AlertCircle className="h-3 w-3 text-amber-300" />
+                                        <span>{t(lang, 'Book PDF Jaldi Aa Raha Hai', 'Book PDF Coming Soon')}</span>
+                                      </span>
+                                    );
+                                  })()
+                                ) : unifiedBookPdfUrl && !isBlankNcertPortalUrl(unifiedBookPdfUrl) ? (
                                   !hasPremiumBookAccess ? (
                                     <button
                                       type="button"
@@ -815,24 +824,20 @@ export function BookLibraryView({
                                       <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                     </button>
                                   ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setPdfModal({
-                                          filename: '',
-                                          externalUrl: unifiedBookPdfUrl,
-                                          title: t(lang, book.titleHi, book.titleEn),
-                                        })
-                                      }
+                                    <a
+                                      href={unifiedBookPdfUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
                                       className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#D9A93E]/90 px-2.5 text-[10px] font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
                                     >
                                       <BookOpen className="h-3 w-3" />
-                                      <span>{t(lang, 'Book PDF Kholo', 'Open Book PDF')}</span>
-                                    </button>
+                                      <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
+                                      <ExternalLink className="h-3 w-3" />
+                                    </a>
                                   )
                                 ) : canOpenOfficial && !portalIsBlankNcert ? (
                                   <a
-                                    href={book.officialPortalUrl}
+                                    href={lang === 'en' ? toNcertEnglishUrl(book.officialPortalUrl) || book.officialPortalUrl : book.officialPortalUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className={`inline-flex min-h-[34px] items-center gap-1 rounded-md px-2.5 text-[10px] font-bold transition-colors ${
@@ -843,7 +848,7 @@ export function BookLibraryView({
                                   >
                                     <span>
                                       {book.officialPdfAvailable
-                                        ? t(lang, 'Open Official Book', 'Open Official Book')
+                                        ? t(lang, 'Pustak Kholo', 'Open Book')
                                         : t(lang, 'UPMSP पोर्टल', 'UPMSP Official')}
                                     </span>
                                     <ExternalLink className="h-3 w-3" />
@@ -948,28 +953,39 @@ export function BookLibraryView({
                                 <Lock className="h-3.5 w-3.5" />
                                 <span>{user ? t(lang, '₹49 अनलॉक पुस्तक', 'Unlock Book ₹49') : t(lang, 'लॉगिन करें', 'Login')}</span>
                               </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPdfModal({
-                                    filename: pickedCb.filename || '',
-                                    externalUrl: resolvedExternalUrl,
-                                    title: pickedCb.title,
-                                  })
-                                }
-                                className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59] whitespace-nowrap"
-                              >
-                                <BookOpen className="h-3.5 w-3.5" />
-                                <span>{t(lang, 'Complete Book - PDF Kholo', 'Complete Book - Open PDF')}</span>
-                              </button>
-                            )}
+                            ) : (() => {
+                              const directCbUrl =
+                                (resolvedExternalUrl && !isBlankNcertPortalUrl(resolvedExternalUrl)
+                                  ? resolvedExternalUrl.startsWith('/api/') || resolvedExternalUrl.startsWith('/assets/')
+                                    ? resolvedExternalUrl
+                                    : getSafeFirebaseStoragePdfUrl(resolvedExternalUrl)
+                                  : null) ||
+                                (pickedCb.filename && pickedCb.filename !== 'LOCKED_PREMIUM'
+                                  ? buildPdfUrl(pickedCb.filename, 'view')
+                                  : null);
+                              return directCbUrl ? (
+                                <a
+                                  href={directCbUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59] whitespace-nowrap"
+                                >
+                                  <BookOpen className="h-3.5 w-3.5" />
+                                  <span>{t(lang, 'Complete Book - Pustak Kholo', 'Complete Book - Open Book')}</span>
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              ) : (
+                                <span className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 text-[11px] font-semibold text-amber-200">
+                                  {t(lang, 'Book PDF Jaldi Aa Raha Hai', 'Book PDF Coming Soon')}
+                                </span>
+                              );
+                            })()}
                           </div>
                         </div>
                         );
                       })}
                     </div>
-                  ) : unifiedBookPdfUrl ? (
+                  ) : unifiedBookPdfUrl && !isBlankNcertPortalUrl(unifiedBookPdfUrl) ? (
                     <div className="space-y-2 rounded-xl border border-emerald-500/35 bg-emerald-950/20 p-3">
                       <p className="text-[11px] font-bold text-emerald-300">
                         {t(lang, 'संपूर्ण पुस्तक PDF उपलब्ध', 'Complete Book PDF Ready')}
@@ -985,20 +1001,16 @@ export function BookLibraryView({
                             <span>{user ? t(lang, '₹49 अनलॉक पुस्तक', 'Unlock Book ₹49') : t(lang, 'लॉगिन करें', 'Login')}</span>
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPdfModal({
-                                filename: '',
-                                externalUrl: unifiedBookPdfUrl,
-                                title: t(lang, subject.book_title_hi, subject.book_title_en),
-                              })
-                            }
+                          <a
+                            href={unifiedBookPdfUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59] whitespace-nowrap"
                           >
                             <BookOpen className="h-3.5 w-3.5" />
-                            <span>{t(lang, 'Complete Book - PDF Kholo', 'Complete Book - Open PDF')}</span>
-                          </button>
+                            <span>{t(lang, 'Complete Book - Pustak Kholo', 'Complete Book - Open Book')}</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
                         )}
                       </div>
                     </div>

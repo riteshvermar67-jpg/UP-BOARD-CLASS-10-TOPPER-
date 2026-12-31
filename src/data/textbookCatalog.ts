@@ -182,7 +182,7 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     availabilityStatus: 'available',
     availabilityNoteHi: 'सभी 9 यूनिट (गद्य व सम्बद्ध कविताएँ) सीधे आधिकारिक NCERT पोर्टल पर पढ़ने हेतु उपलब्ध हैं।',
     availabilityNoteEn: 'All 9 First Flight unit PDFs (including all 10 paired poems) are live and available directly from NCERT.',
-    officialPortalUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-9',
+    officialPortalUrl: 'https://ncert.nic.in/textbook/pdf/jeff101.pdf',
     prelimsUrl: 'https://ncert.nic.in/textbook/pdf/jeff1ps.pdf',
     officialSyllabusPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.english.syllabusPdfUrl,
     officialModelPaperPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.english.modelPaperPdfUrl,
@@ -225,7 +225,7 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     availabilityStatus: 'available',
     availabilityNoteHi: 'सभी 9 पूरक अध्याय सीधे आधिकारिक NCERT पोर्टल से पढ़ने व डाउनलोड करने हेतु उपलब्ध हैं।',
     availabilityNoteEn: 'All 9 supplementary reader chapters are live and available directly from NCERT.',
-    officialPortalUrl: 'https://ncert.nic.in/textbook.php?jefp1=0-9',
+    officialPortalUrl: 'https://ncert.nic.in/textbook/pdf/jefp101.pdf',
     prelimsUrl: 'https://ncert.nic.in/textbook/pdf/jefp1ps.pdf',
     officialSyllabusPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.english.syllabusPdfUrl,
     officialModelPaperPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.english.modelPaperPdfUrl,
@@ -290,7 +290,7 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     availabilityStatus: 'available',
     availabilityNoteHi: 'सभी 14 अध्याय सीधे आधिकारिक NCERT पोर्टल से पढ़ने हेतु उपलब्ध हैं।',
     availabilityNoteEn: 'All 14 chapters are live and verified directly on the official NCERT portal.',
-    officialPortalUrl: 'https://ncert.nic.in/textbook.php?jhmh1=0-14',
+    officialPortalUrl: 'https://ncert.nic.in/textbook/pdf/jhmh101.pdf',
     prelimsUrl: 'https://ncert.nic.in/textbook/pdf/jhmh1ps.pdf',
     officialSyllabusPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.maths.syllabusPdfUrl,
     officialModelPaperPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.maths.modelPaperPdfUrl,
@@ -332,7 +332,7 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     availabilityStatus: 'available',
     availabilityNoteHi: 'रसायन, जीव व भौतिक विज्ञान के सभी 13 अध्याय सीधे आधिकारिक NCERT पोर्टल पर उपलब्ध हैं।',
     availabilityNoteEn: 'All 13 Science chapters are live and verified directly on the official NCERT portal.',
-    officialPortalUrl: 'https://ncert.nic.in/textbook.php?jhsc1=0-13',
+    officialPortalUrl: 'https://ncert.nic.in/textbook/pdf/jhsc101.pdf',
     prelimsUrl: 'https://ncert.nic.in/textbook/pdf/jhsc1ps.pdf',
     officialSyllabusPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.science.syllabusPdfUrl,
     officialModelPaperPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.science.modelPaperPdfUrl,
@@ -373,7 +373,7 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     availabilityStatus: 'available',
     availabilityNoteHi: 'इतिहास के सभी 5 अध्याय आधिकारिक NCERT पोर्टल पर उपलब्ध हैं।',
     availabilityNoteEn: 'All 5 History chapters are live and verified on the official NCERT portal.',
-    officialPortalUrl: 'https://ncert.nic.in/textbook.php?jhss3=0-5',
+    officialPortalUrl: 'https://ncert.nic.in/textbook/pdf/jhss301.pdf',
     prelimsUrl: 'https://ncert.nic.in/textbook/pdf/jhss3ps.pdf',
     officialSyllabusPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.social_science.syllabusPdfUrl,
     officialModelPaperPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.social_science.modelPaperPdfUrl,
@@ -402,7 +402,7 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     availabilityStatus: 'available',
     availabilityNoteHi: 'भूगोल के सभी 7 अध्याय आधिकारिक NCERT पोर्टल पर उपलब्ध हैं।',
     availabilityNoteEn: 'All 7 Geography chapters are live and verified on the official NCERT portal.',
-    officialPortalUrl: 'https://ncert.nic.in/textbook.php?jhss1=0-7',
+    officialPortalUrl: 'https://ncert.nic.in/textbook/pdf/jhss101.pdf',
     prelimsUrl: 'https://ncert.nic.in/textbook/pdf/jhss1ps.pdf',
     officialSyllabusPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.social_science.syllabusPdfUrl,
     officialModelPaperPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.social_science.modelPaperPdfUrl,
@@ -433,7 +433,7 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     availabilityStatus: 'available',
     availabilityNoteHi: 'नागरिक शास्त्र के सभी 5 अध्याय आधिकारिक NCERT पोर्टल पर उपलब्ध हैं।',
     availabilityNoteEn: 'All 5 Civics chapters are live and verified on the official NCERT portal.',
-    officialPortalUrl: 'https://ncert.nic.in/textbook.php?jhss4=0-5',
+    officialPortalUrl: 'https://ncert.nic.in/textbook/pdf/jhss401.pdf',
     prelimsUrl: 'https://ncert.nic.in/textbook/pdf/jhss4ps.pdf',
     officialSyllabusPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.social_science.syllabusPdfUrl,
     officialModelPaperPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.social_science.modelPaperPdfUrl,
@@ -462,7 +462,7 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     availabilityStatus: 'available',
     availabilityNoteHi: 'अर्थशास्त्र के सभी 5 अध्याय आधिकारिक NCERT पोर्टल पर उपलब्ध हैं।',
     availabilityNoteEn: 'All 5 Economics chapters are live and verified on the official NCERT portal.',
-    officialPortalUrl: 'https://ncert.nic.in/textbook.php?jhss2=0-5',
+    officialPortalUrl: 'https://ncert.nic.in/textbook/pdf/jhss201.pdf',
     prelimsUrl: 'https://ncert.nic.in/textbook/pdf/jhss2ps.pdf',
     officialSyllabusPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.social_science.syllabusPdfUrl,
     officialModelPaperPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.social_science.modelPaperPdfUrl,
@@ -488,8 +488,8 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     publisherHi: 'उत्तर प्रदेश माध्यमिक शिक्षा परिषद (UPMSP), प्रयागराज — अधिकृत प्रकाशक',
     publisherEn: 'Uttar Pradesh Madhyamik Shiksha Parishad (UPMSP), Prayagraj — Authorized Publishers',
     medium: 'Bilingual',
-    roleHi: 'मुख्य निर्धारित पाठ्यक्रम एवं कला पुस्तक (10 अध्याय)',
-    roleEn: 'Prescribed Syllabus & Art Manual (10 Chapters)',
+    roleHi: 'मुख्य निर्धारित पाठ्यक्रम एवं कला पुस्तक (15 अध्याय)',
+    roleEn: 'Prescribed Syllabus & Art Manual (15 Chapters)',
     sourceLabel: 'UPMSP Official',
     officialPdfAvailable: false,
     availabilityStatus: 'unavailable',
@@ -500,7 +500,7 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     officialPortalUrl: UPMSP_OFFICIAL_HOME_URL,
     officialSyllabusPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.drawing.syllabusPdfUrl,
     officialModelPaperPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.drawing.modelPaperPdfUrl,
-    totalChaptersInBook: 10,
+    totalChaptersInBook: 15,
     chapters: [
       { chapterNumber: 1, titleHi: 'रंग सिद्धांत, ओस्टवाल्ड रंग चक्र एवं रंग संगति', titleEn: 'Colour Theory, Ostwald Colour Wheel & Colour Harmony', available: false },
       { chapterNumber: 2, titleHi: 'ज्यामितीय आकारों (वृत्त, वर्ग, आयत) में भारतीय पुष्प आलेखन', titleEn: 'Indian Floral Design Composition in Circle, Square & Rectangle', available: false },
@@ -512,6 +512,11 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
       { chapterNumber: 8, titleHi: 'साधारण व विकर्ण मापनी तथा ज्यामितीय आलेखन', titleEn: 'Plain & Diagonal Scales and Geometrical Patterns', available: false },
       { chapterNumber: 9, titleHi: 'स्मृति चित्रण — पेंसिल शेडिंग (2B/4B/6B) एवं दैनिक उपयोग की वस्तुएँ', titleEn: 'Memory Drawing — Pencil Shading (2B/4B/6B) & Everyday Objects', available: false },
       { chapterNumber: 10, titleHi: 'स्मृति चित्रण — फल, सब्जियाँ, पक्षी एवं भारतीय कला परिचय', titleEn: 'Memory Drawing — Fruits, Vegetables, Birds & Indian Art Basics', available: false },
+      { chapterNumber: 11, titleHi: 'मानव आकृति एवं अनुपात चित्रण (Human Figure & Proportion)', titleEn: 'Human Figure Drawing & Body Proportion', available: false },
+      { chapterNumber: 12, titleHi: 'प्रक्षेप्य एवं सममितीय चित्रण (Orthographic & Isometric Projection)', titleEn: 'Orthographic & Isometric Projection Drawing', available: false },
+      { chapterNumber: 13, titleHi: 'भारतीय लोक कला — मधुबनी, वर्ली, पट्टचित्र एवं रंगोली', titleEn: 'Indian Folk Art — Madhubani, Warli, Pattachitra & Rangoli', available: false },
+      { chapterNumber: 14, titleHi: 'भारतीय चित्रकला का संक्षिप्त इतिहास — अजन्ता, मुगल एवं राजपूत शैली', titleEn: 'Brief History of Indian Art — Ajanta, Mughal & Rajput Schools', available: false },
+      { chapterNumber: 15, titleHi: 'बोर्ड मॉडल पेपर अभ्यास, आलेखन-प्राविधिक रूपांकन एवं रंग-संयोजन', titleEn: 'Board Model Paper Practice, Layout Design & Colour Mastery', available: false },
     ],
   },
 ];
@@ -564,6 +569,14 @@ export function getAllImportableOfficialChapterSpecs(subjectFilter?: SubjectId |
     }
   }
   return list;
+}
+
+/** Returns true for half-blank NCERT portal pages (textbook.php) instead of direct .pdf files. */
+export function isBlankNcertPortalUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const low = url.toLowerCase().trim();
+  if (low.includes('.pdf')) return false;
+  return low.includes('ncert.nic.in/textbook') || low.includes('ncert.in/textbook');
 }
 
 /** Validates authorized official textbook/portal URLs before rendering anchor links. */

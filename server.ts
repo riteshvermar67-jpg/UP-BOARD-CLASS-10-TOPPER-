@@ -40,6 +40,7 @@ import {
   verifyPdfExistsInSupabaseTable,
 } from './serverChapterPdfSync.ts';
 import { seedDrawingKami4 } from './src/data/drawing/drawingKami4Seeder.ts';
+import { seedClass10Completion } from './src/data/class10CompletionSeeder.ts';
 import { ensureClass10QaCounts } from './scripts/topUpClass10QaLib.mjs';
 import { ensureClass10McqCounts } from './scripts/topUpClass10McqLib.mjs';
 import { ensureHindiOnlyChapters } from './scripts/cleanHindiOnlyLib.mjs';
@@ -55,6 +56,7 @@ import { hasAuthoredStudyPack } from './src/data/studyPacks/index.ts';
 import { remapLegacyChapterNumber } from './src/data/syllabusContentCoverage.ts';
 import {
   getAllImportableOfficialChapterSpecs,
+  getOfficialChapterPdfSpec,
   OFFICIAL_TEXTBOOK_CATALOG,
 } from './src/data/textbookCatalog.ts';
 import {
@@ -3209,6 +3211,13 @@ function removePaymentScreenshotFileSafe(screenshotUrl: string): void {
   }
 }
 
+function normalizeStudentPhone10(raw: unknown): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length > 10) return digits.slice(-10);
+  return digits;
+}
+
 async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
   const supa = getSupabaseServerAdminClient();
   if (!supa || !Number.isInteger(userId) || userId <= 0) return false;
@@ -3254,16 +3263,33 @@ async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
 
     const latestShot = db
       .prepare(
-        "SELECT screenshot_url, created_at FROM manual_upi_payments WHERE student_id = ? ORDER BY id DESC LIMIT 1"
+        "SELECT screenshot_url, utr_number, amount_inr, upi_app, status, created_at FROM manual_upi_payments WHERE student_id = ? ORDER BY id DESC LIMIT 1"
       )
-      .get(userId) as { screenshot_url?: string; created_at?: string } | undefined;
+      .get(userId) as
+      | {
+          screenshot_url?: string;
+          utr_number?: string;
+          amount_inr?: number;
+          upi_app?: string;
+          status?: string;
+          created_at?: string;
+        }
+      | undefined;
+
+    const cleanPhone = normalizeStudentPhone10(row.phone);
+    const hasPayment = Boolean(
+      latestShot?.utr_number ||
+        latestShot?.screenshot_url ||
+        (latestShot?.amount_inr && latestShot.amount_inr > 0) ||
+        row.subscription_status === 'active'
+    );
 
     const payload = {
       local_user_id: row.id,
       firebase_uid: row.firebase_uid || null,
       full_name: String(row.name || 'Student').slice(0, 100),
       email: String(row.email || '').slice(0, 160),
-      phone: String(row.phone || '').slice(0, 24),
+      phone: String(cleanPhone || row.phone || '').slice(0, 24),
       class_name: normalizeStudentClassName(row.class_name),
       account_status: row.account_status === 'inactive' ? 'inactive' : 'active',
       subscription_status: row.subscription_status === 'active' ? 'active' : 'free',
@@ -3278,11 +3304,97 @@ async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
         : 'free',
       subscription_expires_at_12: row.subscription_expires_at_12 || null,
       rejection_reason_12: row.rejection_reason_12 || '',
+      payment_done: hasPayment,
+      utr_number: String(latestShot?.utr_number || '').slice(0, 64),
+      amount_inr: Number(latestShot?.amount_inr || 0),
+      upi_app: String(latestShot?.upi_app || '').slice(0, 40),
       payment_screenshot_url: latestShot?.screenshot_url || '',
       payment_date: latestShot?.created_at || null,
       last_login_at: row.last_login_at || new Date().toISOString(),
       created_at: row.created_at || new Date().toISOString(),
+      updated_at: new Date().toISOString(),
     };
+
+    // Smart deduplication: update existing row by normalized phone or firebase_uid or local_user_id or email
+    // so the same student logging in from a different device NEVER creates a duplicate row.
+    let existingSupaId: number | null = null;
+    if (cleanPhone.length === 10) {
+      const { data: byPhone } = await supa
+        .from('students')
+        .select('id, subscription_status, subscription_expires_at, payment_request_status, utr_number, payment_screenshot_url')
+        .eq('phone', cleanPhone)
+        .order('id', { ascending: true })
+        .limit(1);
+      if (Array.isArray(byPhone) && byPhone[0]?.id) {
+        existingSupaId = Number(byPhone[0].id);
+        // Never accidentally downgrade an existing ACTIVE cloud Premium record when syncing a free device row
+        if (byPhone[0].subscription_status === 'active' && payload.subscription_status !== 'active') {
+          const expMs = byPhone[0].subscription_expires_at
+            ? new Date(byPhone[0].subscription_expires_at).getTime()
+            : 0;
+          if (!byPhone[0].subscription_expires_at || (Number.isFinite(expMs) && expMs > Date.now())) {
+            payload.subscription_status = 'active';
+            payload.payment_request_status = 'active';
+            payload.subscription_expires_at = byPhone[0].subscription_expires_at;
+            payload.payment_done = true;
+          }
+        }
+        if (!payload.utr_number && byPhone[0].utr_number) {
+          payload.utr_number = String(byPhone[0].utr_number);
+          payload.payment_done = true;
+        }
+        if (!payload.payment_screenshot_url && byPhone[0].payment_screenshot_url) {
+          payload.payment_screenshot_url = String(byPhone[0].payment_screenshot_url);
+          payload.payment_done = true;
+        }
+      }
+    }
+    if (!existingSupaId && row.firebase_uid) {
+      const { data: byUid } = await supa
+        .from('students')
+        .select('id')
+        .eq('firebase_uid', row.firebase_uid)
+        .limit(1);
+      if (Array.isArray(byUid) && byUid[0]?.id) {
+        existingSupaId = Number(byUid[0].id);
+      }
+    }
+    if (!existingSupaId && row.email && !row.email.endsWith('@device.local')) {
+      const { data: byEmail } = await supa
+        .from('students')
+        .select('id')
+        .ilike('email', row.email)
+        .limit(1);
+      if (Array.isArray(byEmail) && byEmail[0]?.id) {
+        existingSupaId = Number(byEmail[0].id);
+      }
+    }
+
+    const legacyPayload = {
+      local_user_id: payload.local_user_id,
+      full_name: payload.full_name,
+      email: payload.email,
+      phone: payload.phone,
+      class_name: payload.class_name,
+      account_status: payload.account_status,
+      subscription_status: payload.subscription_status,
+      subscription_expires_at: payload.subscription_expires_at,
+    };
+
+    if (existingSupaId) {
+      const { error: updErr } = await supa
+        .from('students')
+        .update(payload)
+        .eq('id', existingSupaId);
+      if (updErr) {
+        const { error: fallbackUpdErr } = await supa
+          .from('students')
+          .update(legacyPayload)
+          .eq('id', existingSupaId);
+        return !fallbackUpdErr;
+      }
+      return true;
+    }
 
     const { error } = await supa
       .from('students')
@@ -3291,24 +3403,34 @@ async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
       // Fallback for older schemas missing optional columns
       const { error: fallbackErr } = await supa
         .from('students')
-        .upsert(
-          {
-            local_user_id: payload.local_user_id,
-            full_name: payload.full_name,
-            email: payload.email,
-            phone: payload.phone,
-            class_name: payload.class_name,
-            account_status: payload.account_status,
-            subscription_status: payload.subscription_status,
-            subscription_expires_at: payload.subscription_expires_at,
-          },
-          { onConflict: 'local_user_id' }
-        );
+        .upsert(legacyPayload, { onConflict: 'local_user_id' });
       return !fallbackErr;
     }
     return true;
   } catch {
     return false;
+  }
+}
+
+let lastStudentBackfillMs = 0;
+async function syncAllStudentsToSupabaseSafely(force = false): Promise<number> {
+  const supa = getSupabaseServerAdminClient();
+  if (!supa) return 0;
+  const now = Date.now();
+  if (!force && now - lastStudentBackfillMs < 60_000) return 0;
+  lastStudentBackfillMs = now;
+  try {
+    const studentIds = db
+      .prepare("SELECT id FROM users WHERE role = 'student' ORDER BY id ASC LIMIT 1000")
+      .all() as Array<{ id: number }>;
+    let synced = 0;
+    for (const s of studentIds) {
+      const ok = await syncStudentToSupabaseSafely(s.id);
+      if (ok) synced++;
+    }
+    return synced;
+  } catch {
+    return 0;
   }
 }
 
@@ -3329,15 +3451,16 @@ async function fetchStudentsFromSupabaseAdmin(searchLower: string): Promise<any[
     const { data, error } = await supa
       .from('students')
       .select('*')
-      .order('created_at', { ascending: false })
-      .limit(500);
+      .order('last_login_at', { ascending: false, nullsFirst: false })
+      .limit(1000);
     if (error || !Array.isArray(data)) return null;
     if (!searchLower) return data;
     return data.filter(
       (s: any) =>
         String(s.full_name || '').toLowerCase().includes(searchLower) ||
         String(s.phone || '').toLowerCase().includes(searchLower) ||
-        String(s.class_name || '').toLowerCase().includes(searchLower)
+        String(s.class_name || '').toLowerCase().includes(searchLower) ||
+        String(s.email || '').toLowerCase().includes(searchLower)
     );
   } catch {
     return null;
@@ -3671,6 +3794,25 @@ app.post('/api/auth/logout', (req, res) => {
 app.get('/api/auth/me', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ user: req.authCtx?.user || null });
+});
+
+// Auto-sync returning students into the Central Cloud students table on app open
+app.post('/api/auth/sync-student-record', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const authCtx = req.authCtx;
+  if (!authCtx || authCtx.role !== 'student' || !authCtx.userId) {
+    res.status(401).json({ ok: false, error: 'Login required' });
+    return;
+  }
+  try {
+    db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ? AND role = 'student'").run(
+      authCtx.userId
+    );
+    const supabaseSynced = await syncStudentToSupabaseSafely(authCtx.userId);
+    res.json({ ok: true, supabase_synced: supabaseSynced });
+  } catch {
+    res.json({ ok: false, supabase_synced: false });
+  }
 });
 
 // --- Single-Source-of-Truth Premium Refresh from Firestore students/{uid} ---
@@ -5038,12 +5180,18 @@ app.get('/api/subjects/:subjectId/chapters', (req, res) => {
   const enrichedChapters = (chapters as any[]).map((ch) => {
     const cmsBookCount = bookPdfCountByChapter.get(Number(ch.id)) || 0;
     const matPdfCount = Number(ch.pdf_count || 0);
-    const totalPdfCount = Math.max(matPdfCount, cmsBookCount);
+    const officialSpec = getOfficialChapterPdfSpec(subjectId as any, Number(ch.chapter_number));
+    const hasOfficialDirectPdf = Boolean(
+      officialSpec?.chapter?.available &&
+        officialSpec.chapter.pdfUrl &&
+        officialSpec.chapter.pdfUrl.toLowerCase().endsWith('.pdf')
+    );
+    const effectiveBookPdfCount = Math.max(cmsBookCount, matPdfCount, hasOfficialDirectPdf ? 1 : 0);
     return {
       ...ch,
-      pdf_count: totalPdfCount,
-      book_pdf_count: cmsBookCount,
-      has_book_pdf: cmsBookCount > 0,
+      pdf_count: effectiveBookPdfCount,
+      book_pdf_count: effectiveBookPdfCount,
+      has_book_pdf: effectiveBookPdfCount > 0,
     };
   });
 
@@ -8850,9 +8998,10 @@ app.delete('/api/admin/mcqs/:id', requireAdmin, (req, res) => {
 });
 
 // --- Admin Student & Premium Subscription Management ---
-app.get('/api/admin/students', requireAdmin, (req, res) => {
+app.get('/api/admin/students', requireAdmin, async (req, res) => {
   enforceSubscriptionExpiry();
   const q = String(req.query.q || '').trim();
+  const qLower = q.toLowerCase();
   const status = String(req.query.status || '').trim();
   const where: string[] = ["u.role = 'student'"];
   const params: unknown[] = [];
@@ -8898,11 +9047,17 @@ app.get('/api/admin/students', requireAdmin, (req, res) => {
        FROM users u
        WHERE ${where.join(' AND ')}
        ORDER BY u.id DESC
-       LIMIT 300`
+       LIMIT 1000`
     )
     .all(...params) as Array<any>;
 
+  const seenPhones = new Set<string>();
+  const seenLocalIds = new Set<number>();
+
   const students = rawStudents.map((st) => {
+    seenLocalIds.add(Number(st.id));
+    const normPhone = normalizeStudentPhone10(st.phone);
+    if (normPhone.length === 10) seenPhones.add(normPhone);
     const remaining_days =
       st.subscription_status === 'active' ? computeRemainingDays(st.subscription_expires_at) : 0;
     const is_expired =
@@ -8943,7 +9098,59 @@ app.get('/api/admin/students', requireAdmin, (req, res) => {
     };
   });
 
-  res.json({ students });
+  // Merge any cloud-only students from Supabase that are missing from local SQLite
+  const supaRows = await fetchStudentsFromSupabaseAdmin(qLower);
+  if (supaRows && supaRows.length > 0) {
+    for (const sr of supaRows) {
+      const localId = Number(sr.local_user_id || 0);
+      const normPhone = normalizeStudentPhone10(sr.phone);
+      if ((localId > 0 && seenLocalIds.has(localId)) || (normPhone.length === 10 && seenPhones.has(normPhone))) {
+        continue;
+      }
+      if (localId > 0) seenLocalIds.add(localId);
+      if (normPhone.length === 10) seenPhones.add(normPhone);
+      const isActive =
+        sr.subscription_status === 'active' &&
+        (!sr.subscription_expires_at || new Date(sr.subscription_expires_at).getTime() > Date.now());
+      const hasPending = !isActive && sr.payment_request_status === 'pending';
+      const displayStatus: 'active' | 'expired' | 'pending' | 'free' = isActive
+        ? 'active'
+        : hasPending
+          ? 'pending'
+          : 'free';
+      if (status === 'active' && !isActive) continue;
+      if (status === 'pending' && !hasPending) continue;
+      if (status === 'free' && (isActive || hasPending)) continue;
+      if (status === 'inactive_account' && sr.account_status !== 'inactive') continue;
+      if (status === 'active_account' && sr.account_status === 'inactive') continue;
+      students.push({
+        id: localId > 0 ? localId : -Number(sr.id || Math.floor(Math.random() * 100000)),
+        name: String(sr.full_name || 'Student'),
+        email: String(sr.email || ''),
+        phone: String(sr.phone || ''),
+        photo_url: '',
+        class_name: normalizeStudentClassName(sr.class_name),
+        account_status: sr.account_status === 'inactive' ? 'inactive' : 'active',
+        subscription_status: isActive ? 'active' : 'free',
+        subscription_display_status: displayStatus,
+        subscription_started_at: sr.payment_date || null,
+        subscription_expires_at: sr.subscription_expires_at || null,
+        razorpay_payment_id: sr.utr_number || '',
+        has_pending_payment: hasPending,
+        pending_order_id: null,
+        pending_order_created_at: null,
+        created_at: sr.created_at || new Date().toISOString(),
+        last_login_at: sr.last_login_at || sr.created_at || null,
+        completed_chapters: 0,
+        test_attempts_count: 0,
+        firebase_uid: sr.firebase_uid || null,
+        is_expired: false,
+        remaining_days: isActive ? computeRemainingDays(sr.subscription_expires_at) : 0,
+      });
+    }
+  }
+
+  res.json({ students, total_count: students.length });
 });
 
 app.patch('/api/admin/students/:id/status', requireAdmin, (req, res) => {
@@ -9252,27 +9459,44 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
 
   // Pull from Supabase students table when server credentials are configured
   const supaByLocalId = new Map<number, any>();
+  const supaByPhone = new Map<string, any>();
+  const supaAllExtra: any[] = [];
   let dataSource: 'supabase' | 'sqlite' = 'sqlite';
   const supaRows = await fetchStudentsFromSupabaseAdmin(q);
   if (supaRows) {
     dataSource = 'supabase';
     for (const sr of supaRows) {
-      if (typeof sr.local_user_id === 'number') {
+      if (typeof sr.local_user_id === 'number' && sr.local_user_id > 0) {
         supaByLocalId.set(sr.local_user_id, sr);
       }
+      const srPhone = normalizeStudentPhone10(sr.phone);
+      if (srPhone.length === 10 && !supaByPhone.has(srPhone)) {
+        supaByPhone.set(srPhone, sr);
+      }
+      supaAllExtra.push(sr);
     }
+    // Backfill local SQLite students into Supabase asynchronously when table is reachable
+    void syncAllStudentsToSupabaseSafely();
   }
 
+  const matchedSupaIds = new Set<any>();
+  const matchedPhones = new Set<string>();
   const nowMs = Date.now();
   const mappedLocal = rows.map((r) => {
-    const sr = supaByLocalId.get(r.id);
-    if (sr) supaByLocalId.delete(r.id);
+    const normPhone = normalizeStudentPhone10(r.phone);
+    if (normPhone.length === 10) matchedPhones.add(normPhone);
+    const sr =
+      supaByLocalId.get(r.id) || (normPhone.length === 10 ? supaByPhone.get(normPhone) : undefined);
+    if (sr) {
+      matchedSupaIds.add(sr.id ?? sr.local_user_id);
+      supaByLocalId.delete(r.id);
+    }
 
     const subStatus = (sr?.subscription_status || r.subscription_status) as string;
     const subExpires = (sr?.subscription_expires_at ?? r.subscription_expires_at) as string | null;
     const reqStatus = (sr?.payment_request_status || r.payment_request_status) as string;
     const isActive =
-      subStatus === 'active' && Boolean(subExpires && new Date(subExpires).getTime() > nowMs);
+      subStatus === 'active' && Boolean(!subExpires || new Date(subExpires).getTime() > nowMs);
     const isPending = !isActive && (reqStatus === 'pending' || r.pending_count_10 > 0);
     const isRejected = !isActive && !isPending && reqStatus === 'rejected';
 
@@ -9280,11 +9504,27 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
     const subExpires12 = (sr?.subscription_expires_at_12 ?? r.subscription_expires_at_12) as string | null;
     const reqStatus12 = (sr?.payment_request_status_12 || r.payment_request_status_12) as string;
     const isActive12 =
-      subStatus12 === 'active' && Boolean(subExpires12 && new Date(subExpires12).getTime() > nowMs);
+      subStatus12 === 'active' && Boolean(!subExpires12 || new Date(subExpires12).getTime() > nowMs);
     const isPending12 = !isActive12 && (reqStatus12 === 'pending' || r.pending_count_12 > 0);
     const isRejected12 = !isActive12 && !isPending12 && reqStatus12 === 'rejected';
 
-    const p10 = latestByStudent10.get(r.id) || null;
+    const p10 =
+      latestByStudent10.get(r.id) ||
+      (sr?.utr_number || sr?.payment_screenshot_url
+        ? {
+            id: Number(sr.id || 0),
+            student_id: r.id,
+            class_level: '10' as const,
+            utr_number: String(sr.utr_number || ''),
+            amount_inr: Number(sr.amount_inr || 0),
+            upi_app: String(sr.upi_app || ''),
+            screenshot_url: String(sr.payment_screenshot_url || ''),
+            screenshot_original_name: '',
+            status: isActive ? ('approved' as const) : isPending ? ('pending' as const) : ('rejected' as const),
+            admin_note: '',
+            created_at: String(sr.payment_date || sr.last_login_at || sr.created_at || ''),
+          }
+        : null);
     const p12 = latestByStudent12.get(r.id) || null;
     const normalizedClass = normalizeStudentClassName(sr?.class_name || r.class_name);
 
@@ -9293,7 +9533,7 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
       name: sr?.full_name || r.name,
       phone: sr?.phone || r.phone,
       email: sr?.email || r.email,
-      firebase_uid: r.firebase_uid || null,
+      firebase_uid: r.firebase_uid || sr?.firebase_uid || null,
       class_name: normalizedClass,
       created_at: sr?.created_at || r.created_at,
       last_login_at: sr?.last_login_at || r.last_login_at || r.created_at,
@@ -9307,21 +9547,99 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
       rejection_reason_12: String(sr?.rejection_reason_12 ?? r.rejection_reason_12 ?? ''),
       latest_payment: p10,
       latest_payment_12: p12,
+      cloud_source: sr ? 'supabase+sqlite' : 'sqlite',
     };
   });
 
-  // Sort: Pending first, then Free/Rejected, then Active
+  // Append Supabase-only cloud students so cross-device logins or restarted containers NEVER hide students!
+  for (const sr of supaAllExtra) {
+    const key = sr.id ?? sr.local_user_id;
+    const srPhone = normalizeStudentPhone10(sr.phone);
+    if (matchedSupaIds.has(key) || (srPhone.length === 10 && matchedPhones.has(srPhone))) {
+      continue;
+    }
+    matchedSupaIds.add(key);
+    if (srPhone.length === 10) matchedPhones.add(srPhone);
+
+    const subStatus = String(sr.subscription_status || 'free');
+    const subExpires = sr.subscription_expires_at as string | null;
+    const reqStatus = String(sr.payment_request_status || 'free');
+    const isActive =
+      subStatus === 'active' && Boolean(!subExpires || new Date(subExpires).getTime() > nowMs);
+    const isPending = !isActive && reqStatus === 'pending';
+    const isRejected = !isActive && !isPending && reqStatus === 'rejected';
+
+    const subStatus12 = String(sr.subscription_status_12 || 'free');
+    const subExpires12 = sr.subscription_expires_at_12 as string | null;
+    const reqStatus12 = String(sr.payment_request_status_12 || 'free');
+    const isActive12 =
+      subStatus12 === 'active' && Boolean(!subExpires12 || new Date(subExpires12).getTime() > nowMs);
+    const isPending12 = !isActive12 && reqStatus12 === 'pending';
+    const isRejected12 = !isActive12 && !isPending12 && reqStatus12 === 'rejected';
+
+    const syntheticId =
+      typeof sr.local_user_id === 'number' && sr.local_user_id > 0
+        ? sr.local_user_id
+        : -Math.abs(Number(sr.id || Math.floor(Math.random() * 1_000_000)));
+
+    mappedLocal.push({
+      id: syntheticId,
+      name: String(sr.full_name || 'Student'),
+      phone: String(sr.phone || ''),
+      email: String(sr.email || ''),
+      firebase_uid: sr.firebase_uid || null,
+      class_name: normalizeStudentClassName(sr.class_name),
+      created_at: String(sr.created_at || new Date().toISOString()),
+      last_login_at: String(sr.last_login_at || sr.created_at || new Date().toISOString()),
+      subscription_status: isActive ? 'active' : 'free',
+      payment_request_status: isActive ? 'active' : isPending ? 'pending' : isRejected ? 'rejected' : 'free',
+      computed_status: isActive ? 'ACTIVE' : isPending ? 'PENDING' : isRejected ? 'REJECTED' : 'FREE',
+      rejection_reason: String(sr.rejection_reason || ''),
+      subscription_status_12: isActive12 ? 'active' : 'free',
+      payment_request_status_12: isActive12 ? 'active' : isPending12 ? 'pending' : isRejected12 ? 'rejected' : 'free',
+      computed_status_12: isActive12 ? 'ACTIVE' : isPending12 ? 'PENDING' : isRejected12 ? 'REJECTED' : 'FREE',
+      rejection_reason_12: String(sr.rejection_reason_12 || ''),
+      latest_payment:
+        sr.utr_number || sr.payment_screenshot_url || sr.payment_done
+          ? {
+              id: Number(sr.id || 0),
+              student_id: syntheticId,
+              class_level: '10' as const,
+              utr_number: String(sr.utr_number || ''),
+              amount_inr: Number(sr.amount_inr || 0),
+              upi_app: String(sr.upi_app || ''),
+              screenshot_url: String(sr.payment_screenshot_url || ''),
+              screenshot_original_name: '',
+              status: isActive ? ('approved' as const) : isPending ? ('pending' as const) : ('rejected' as const),
+              admin_note: '',
+              created_at: String(sr.payment_date || sr.last_login_at || sr.created_at || ''),
+            }
+          : null,
+      latest_payment_12: null,
+      cloud_source: 'supabase',
+    });
+  }
+
+  // Sort: Pending first, then Free/Rejected, then Active; newest login/id first inside each group
   const statusRank = (s: { computed_status: string; computed_status_12: string }) => {
     if (s.computed_status === 'PENDING' || s.computed_status_12 === 'PENDING') return 0;
     if (s.computed_status === 'ACTIVE' || s.computed_status_12 === 'ACTIVE') return 2;
     return 1;
   };
-  mappedLocal.sort((a, b) => statusRank(a) - statusRank(b) || b.id - a.id);
+  mappedLocal.sort(
+    (a, b) =>
+      statusRank(a) - statusRank(b) ||
+      new Date(b.last_login_at || b.created_at || 0).getTime() -
+        new Date(a.last_login_at || a.created_at || 0).getTime() ||
+      b.id - a.id
+  );
 
   res.json({
     students: mappedLocal,
+    total_count: mappedLocal.length,
     data_source: dataSource,
     supabase_configured: Boolean(getSupabaseServerAdminClient()),
+    supabase_table_ready: supaRows !== null,
   });
 });
 
@@ -21627,6 +21945,9 @@ app.get('/api/supabase/test', async (_req, res) => {
 // KAMI NO. 4: Idempotent additive fill for Class 10 Drawing/Art before Free/Premium locks
 seedDrawingKami4(db);
 
+// Complete all 126 Class 10 chapters (Drawing 15, Hindi 31, English 31, Maths 14, Science 13, SST 22)
+seedClass10Completion(db);
+
 // Synchronously ensure all Hindi subject chapters (starting with Ch 1 Mitrata) are strictly Hindi-only
 ensureHindiOnlyChapters(db);
 ensureEnglishOnlyChapters(db);
@@ -21795,6 +22116,7 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`UP BOARD CLASS 10 TOPPER running on http://0.0.0.0:${PORT}`);
+    void syncAllStudentsToSupabaseSafely(true);
   });
 
   let shuttingDown = false;

@@ -34,9 +34,40 @@ function getOrCreateDeviceKey(): string {
   }
 }
 
+export const SAVED_STUDENT_RECORD_KEY = 'topper_saved_student_record';
+export const MANUAL_LOGOUT_FLAG_KEY = 'topper_manual_logout';
+
+interface SavedStudentRecord {
+  name: string;
+  phone: string;
+  class_name: string;
+  first_login_at: string;
+  last_login_at: string;
+}
+
+function readSavedStudentRecord(): SavedStudentRecord | null {
+  try {
+    const raw = window.localStorage.getItem(SAVED_STUDENT_RECORD_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedStudentRecord>;
+    if (!parsed || typeof parsed.name !== 'string' || typeof parsed.phone !== 'string') return null;
+    const digits = parsed.phone.replace(/\D/g, '');
+    if (parsed.name.trim().length < 3 || digits.length !== 10) return null;
+    return {
+      name: parsed.name.trim(),
+      phone: digits,
+      class_name: parsed.class_name === 'Class 12' ? 'Class 12' : 'Class 10',
+      first_login_at: typeof parsed.first_login_at === 'string' ? parsed.first_login_at : new Date().toISOString(),
+      last_login_at: typeof parsed.last_login_at === 'string' ? parsed.last_login_at : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onOpenPrivacy }: Props) {
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
+  const [name, setName] = useState(() => readSavedStudentRecord()?.name || '');
+  const [phone, setPhone] = useState(() => readSavedStudentRecord()?.phone || '');
   const [referralCode, setReferralCode] = useState(() => captureReferralCodeFromUrl());
   const classLevel: '10' = '10';
   const [loading, setLoading] = useState(false);
@@ -100,7 +131,21 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
       });
       if (cleanRef) clearSavedReferralCode();
       try {
-        window.localStorage.removeItem('topper_local_student_profile');
+        // Keep student identity safely in localStorage — never delete old records!
+        const existingRecord = readSavedStudentRecord();
+        const nowIso = new Date().toISOString();
+        const savedRecord: SavedStudentRecord = {
+          name: cleanName,
+          phone: rawDigits,
+          class_name: className,
+          first_login_at:
+            existingRecord && existingRecord.phone === rawDigits
+              ? existingRecord.first_login_at
+              : res.user?.created_at || nowIso,
+          last_login_at: nowIso,
+        };
+        window.localStorage.setItem(SAVED_STUDENT_RECORD_KEY, JSON.stringify(savedRecord));
+        window.localStorage.removeItem(MANUAL_LOGOUT_FLAG_KEY);
         window.localStorage.setItem('topper_selected_class', classLevel);
       } catch {
         // ignore storage errors

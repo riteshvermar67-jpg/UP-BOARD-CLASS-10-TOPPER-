@@ -471,6 +471,84 @@ export default function App() {
     loadDashboard(user);
   }, [user, loadDashboard]);
 
+  // Auto-sync returning students into the Central Cloud students table on every app open
+  // (never deletes localStorage, never asks existing students to re-create accounts!)
+  const lastCloudSyncedUserIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!user || user.role !== 'student') return;
+    // Keep student's non-sensitive identity safely updated in localStorage
+    try {
+      const cleanPhone = String(user.phone || '').replace(/\D/g, '').slice(-10);
+      if (user.name && user.name.trim().length >= 3 && cleanPhone.length === 10) {
+        const existingRaw = window.localStorage.getItem('topper_saved_student_record');
+        let firstLoginAt = user.created_at || new Date().toISOString();
+        if (existingRaw) {
+          const parsed = JSON.parse(existingRaw) as { phone?: string; first_login_at?: string };
+          if (parsed?.phone === cleanPhone && parsed?.first_login_at) {
+            firstLoginAt = parsed.first_login_at;
+          }
+        }
+        window.localStorage.setItem(
+          'topper_saved_student_record',
+          JSON.stringify({
+            name: user.name.trim(),
+            phone: cleanPhone,
+            class_name: user.class_name === 'Class 12' ? 'Class 12' : 'Class 10',
+            first_login_at: firstLoginAt,
+            last_login_at: new Date().toISOString(),
+          })
+        );
+      }
+    } catch {
+      // ignore storage errors
+    }
+    if (lastCloudSyncedUserIdRef.current === user.id) return;
+    lastCloudSyncedUserIdRef.current = user.id;
+    void apiRequest('/api/auth/sync-student-record', {
+      method: 'POST',
+      cache: 'no-store',
+    }).catch(() => {});
+  }, [user]);
+
+  // If a returning phone-login student reopens the app after a server restart/reset
+  // (and did NOT click Logout), auto-sync their existing saved record into the Central Cloud table
+  // without forcing them to make a new account.
+  const returningRestoreAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (!authChecked || user || returningRestoreAttemptedRef.current) return;
+    if (page === 'admin') return;
+    returningRestoreAttemptedRef.current = true;
+    try {
+      if (window.localStorage.getItem('topper_manual_logout') === '1') return;
+      const raw = window.localStorage.getItem('topper_saved_student_record');
+      const deviceKey = window.localStorage.getItem('topper_device_key') || '';
+      if (!raw || !/^[a-zA-Z0-9_-]{16,128}$/.test(deviceKey)) return;
+      const parsed = JSON.parse(raw) as { name?: string; phone?: string; class_name?: string };
+      const cleanName = String(parsed?.name || '').trim();
+      const cleanPhone = String(parsed?.phone || '').replace(/\D/g, '');
+      if (cleanName.length < 3 || cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) return;
+      void apiRequest<{ token: string; user: UserProfile }>('/api/auth/phone-login', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: cleanName,
+          phone: cleanPhone,
+          class_name: parsed?.class_name === 'Class 12' ? 'Class 12' : 'Class 10',
+          device_key: deviceKey,
+        }),
+      })
+        .then((res) => {
+          if (res?.token && res?.user) {
+            setAuthToken(res.token);
+            setUser(res.user);
+            void loadOverview();
+          }
+        })
+        .catch(() => {});
+    } catch {
+      // ignore storage errors
+    }
+  }, [authChecked, user, page, loadOverview]);
+
   // Single-source-of-truth live Premium sync:
   // 1) For Firebase-linked students: real-time Firestore onSnapshot on students/{uid} + fresh getDocFromServer on app open/focus
   //    + tamper-proof backend reconciliation via /api/auth/refresh-premium (so all PDFs unlock immediately without logout/re-login!).
@@ -769,7 +847,8 @@ export default function App() {
       // continue local cleanup
     }
     try {
-      window.localStorage.removeItem('topper_local_student_profile');
+      // Never delete student's saved local record; only mark explicit logout so auto-restore waits for user login
+      window.localStorage.setItem('topper_manual_logout', '1');
     } catch {
       // ignore storage errors
     }

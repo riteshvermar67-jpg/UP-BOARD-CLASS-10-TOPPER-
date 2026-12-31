@@ -140,8 +140,8 @@ export interface SeedChapter {
  * 3. Mathematics (928): 14 chapters
  * 4. Science (931): 13 chapters
  * 5. Social Science (932): 22 chapters
- * 6. Art & Drawing (936): 10 chapters
- * Total: 121 official syllabus chapters.
+ * 6. Art & Drawing (936): 15 chapters
+ * Total: 126 official syllabus chapters.
  */
 export const OFFICIAL_SYLLABUS_2026_27: SeedChapter[] = [
   // =========================================================================
@@ -1525,5 +1525,61 @@ export const OFFICIAL_SYLLABUS_2026_27: SeedChapter[] = [
     marks_weightage: '20 अंक + OMR कला ज्ञान',
     syllabus_notes_hi: 'पत्तियों सहित आम, अमरूद, अनार, पपीता, बैंगन, मूली, लौकी, तोता व बतख का शेडिंग चित्रण तथा अजन्ता-मधुबनी-वर्ली परिचय।',
     syllabus_notes_en: 'Pencil sketching of mango, guava, brinjal, radish, parrot & duck plus Ajanta, Madhubani & Warli art basics.',
+  },
+  // Unit 5: खण्ड ग — आकृति चित्रण, प्रक्षेप्य, लोक कला एवं इतिहास (5 Chapters)
+  {
+    subject_id: 'drawing',
+    unit_hi: 'खण्ड ग: आकृति चित्रण एवं लोक कला (Figure & Folk Art)',
+    unit_en: 'Section C: Figure Drawing & Folk Art',
+    chapter_number: 11,
+    title_hi: 'मानव आकृति एवं अनुपात चित्रण (Human Figure & Proportion)',
+    title_en: 'Human Figure Drawing & Body Proportion',
+    marks_weightage: '10–15 अंक अभ्यास',
+    syllabus_notes_hi: 'साढ़े सात-सिर (7.5 Heads) अनुपात सिद्धांत, मुद्रा संतुलन, हाथ-पैर की संरचना, चेहरे के भाव एवं गतिमान मानव आकृतियाँ।',
+    syllabus_notes_en: '7.5-head canon of human proportion, balance line, limbs structure, facial expressions & action figures.',
+  },
+  {
+    subject_id: 'drawing',
+    unit_hi: 'खण्ड ग: प्राविधिक एवं यांत्रिक प्रक्षेप्य (Projection Drawing)',
+    unit_en: 'Section C: Orthographic & Isometric Projection',
+    chapter_number: 12,
+    title_hi: 'प्रक्षेप्य एवं सममितीय चित्रण (Orthographic & Isometric Projection)',
+    title_en: 'Orthographic & Isometric Projection Drawing',
+    marks_weightage: '15–30 अंक (प्राविधिक)',
+    syllabus_notes_hi: 'उत्सेध (Elevation), अनुविक्षेप (Plan), पार्श्व दृश्य (Side View), 30° सममितीय अक्ष एवं ठोस आकृतियों का प्रक्षेपण।',
+    syllabus_notes_en: 'Elevation, Plan, Side View, 30° isometric axes and projection of simple geometric solids.',
+  },
+  {
+    subject_id: 'drawing',
+    unit_hi: 'खण्ड ग: भारतीय लोक कला एवं संस्कृति (Indian Folk Art)',
+    unit_en: 'Section C: Indian Folk & Traditional Art',
+    chapter_number: 13,
+    title_hi: 'भारतीय लोक कला — मधुबनी, वर्ली, पट्टचित्र एवं रंगोली',
+    title_en: 'Indian Folk Art — Madhubani, Warli, Pattachitra & Rangoli',
+    marks_weightage: 'OMR + आलेखन ज्ञान',
+    syllabus_notes_hi: 'मिथिला (मधुबनी) की दोहरी रेखाएँ, महाराष्ट्र की वर्ली ज्यामितीय आकृतियाँ, ओडिशा पट्टचित्र एवं पारंपरिक रंगोली-ऐपण डिज़ाइन।',
+    syllabus_notes_en: 'Double-line Madhubani motifs, Warli geometric art, Odisha Pattachitra and traditional Rangoli/Aipan patterns.',
+  },
+  {
+    subject_id: 'drawing',
+    unit_hi: 'खण्ड ग: भारतीय चित्रकला का इतिहास (Indian Art History)',
+    unit_en: 'Section C: History of Indian Painting',
+    chapter_number: 14,
+    title_hi: 'भारतीय चित्रकला का संक्षिप्त इतिहास — अजन्ता, मुगल एवं राजपूत शैली',
+    title_en: 'Brief History of Indian Art — Ajanta, Mughal & Rajput Schools',
+    marks_weightage: 'OMR अनिवार्य प्रश्न',
+    syllabus_notes_hi: 'प्रागैतिहासिक गुफा चित्र (भीमबेटका), अजन्ता-एलोरा भित्तिचित्र, मुगल लघुचित्र एवं राजपूत-कांगड़ा शैली की प्रमुख विशेषताएँ।',
+    syllabus_notes_en: 'Prehistoric Bhimbetka cave art, Ajanta-Ellora murals, Mughal miniatures, and Rajput-Kangra painting features.',
+  },
+  {
+    subject_id: 'drawing',
+    unit_hi: 'खण्ड ग: बोर्ड परीक्षा एवं मॉडल पेपर अभ्यास (Board Mastery)',
+    unit_en: 'Section C: Board Model Paper & Design Mastery',
+    chapter_number: 15,
+    title_hi: 'बोर्ड मॉडल पेपर अभ्यास, आलेखन-प्राविधिक रूपांकन एवं रंग-संयोजन',
+    title_en: 'Board Model Paper Practice, Layout Design & Colour Mastery',
+    marks_weightage: '70 अंक पूर्ण तैयारी',
+    syllabus_notes_hi: 'UP Board 70-अंक प्रश्नपत्र रणनीति, समय प्रबंधन, 20 OMR अभ्यास, सीमा रेखा, स्वच्छता एवं अंतिम रंग-संतुलन नियम।',
+    syllabus_notes_en: '70-mark UP Board strategy, time management, OMR drill, neat border framing and final colour harmony checklist.',
   },
 ];

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { Language } from '../types.ts';
 import { apiRequest, t } from '../lib/api.ts';
-import { syncStudentSubToFirestore } from '../lib/firestoreSync.ts';
+import { loadAllStudentsFromFirestore, syncStudentSubToFirestore } from '../lib/firestoreSync.ts';
 import { AuthProtectedImage } from './AuthProtectedImage.tsx';
 
 interface StudentPaymentSummary {
@@ -49,6 +49,7 @@ interface AdminSimpleStudent {
   rejection_reason_12?: string;
   latest_payment?: StudentPaymentSummary | null;
   latest_payment_12?: StudentPaymentSummary | null;
+  cloud_source?: 'sqlite' | 'supabase' | 'supabase+sqlite' | 'firestore';
 }
 
 type FilterId = 'ALL' | 'CLASS_10' | 'CLASS_12' | 'PENDING' | 'ACTIVE' | 'REJECTED' | 'FREE';
@@ -101,6 +102,8 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
   const [students, setStudents] = useState<AdminSimpleStudent[]>([]);
   const [dataSource, setDataSource] = useState<'supabase' | 'sqlite'>('sqlite');
   const [supabaseConfigured, setSupabaseConfigured] = useState(false);
+  const [supabaseTableReady, setSupabaseTableReady] = useState(false);
+  const [firestoreCount, setFirestoreCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterId>('ALL');
@@ -132,12 +135,73 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
         : `?t=${Date.now()}`;
       const res = await apiRequest<{
         students: AdminSimpleStudent[];
+        total_count?: number;
         data_source?: 'supabase' | 'sqlite';
         supabase_configured?: boolean;
+        supabase_table_ready?: boolean;
       }>(`/api/admin/students-simple${qs}`, { cache: 'no-store' });
-      setStudents(res.students || []);
+
+      const merged: AdminSimpleStudent[] = [...(res.students || [])];
+
+      // Also merge Firestore cloud students when Owner Admin is linked, so zero cloud records are ever hidden
+      if (firebaseAdminLinked) {
+        const fsStudents = await loadAllStudentsFromFirestore().catch(() => []);
+        setFirestoreCount(fsStudents.length);
+        if (fsStudents.length > 0) {
+          const seenUids = new Set(
+            merged.map((s) => s.firebase_uid).filter((u): u is string => Boolean(u))
+          );
+          const seenPhones = new Set(
+            merged
+              .map((s) => String(s.phone || '').replace(/\D/g, '').slice(-10))
+              .filter((p) => p.length === 10)
+          );
+          const qLower = q.trim().toLowerCase();
+          let syntheticIdx = -900_000;
+          for (const fsDoc of fsStudents) {
+            const normPhone = String(fsDoc.phone || '').replace(/\D/g, '').slice(-10);
+            if (seenUids.has(fsDoc.uid) || (normPhone.length === 10 && seenPhones.has(normPhone))) {
+              continue;
+            }
+            if (
+              qLower &&
+              !String(fsDoc.name || '').toLowerCase().includes(qLower) &&
+              !String(fsDoc.phone || '').toLowerCase().includes(qLower) &&
+              !String(fsDoc.className || '').toLowerCase().includes(qLower) &&
+              !String(fsDoc.email || '').toLowerCase().includes(qLower)
+            ) {
+              continue;
+            }
+            seenUids.add(fsDoc.uid);
+            if (normPhone.length === 10) seenPhones.add(normPhone);
+            const isActive = fsDoc.subscriptionStatus === 'active';
+            merged.push({
+              id: syntheticIdx--,
+              name: fsDoc.name || 'Student',
+              phone: fsDoc.phone || '',
+              email: fsDoc.email || '',
+              firebase_uid: fsDoc.uid,
+              class_name: fsDoc.className || 'Class 10',
+              created_at: fsDoc.createdAtIso || new Date().toISOString(),
+              last_login_at: fsDoc.lastLoginAtIso || fsDoc.updatedAtIso || fsDoc.createdAtIso || new Date().toISOString(),
+              subscription_status: isActive ? 'active' : 'free',
+              payment_request_status: isActive ? 'active' : 'free',
+              computed_status: isActive ? 'ACTIVE' : 'FREE',
+              subscription_status_12: 'free',
+              payment_request_status_12: 'free',
+              computed_status_12: 'FREE',
+              latest_payment: null,
+              latest_payment_12: null,
+              cloud_source: 'firestore',
+            });
+          }
+        }
+      }
+
+      setStudents(merged);
       if (res.data_source) setDataSource(res.data_source);
       setSupabaseConfigured(Boolean(res.supabase_configured));
+      setSupabaseTableReady(Boolean(res.supabase_table_ready));
     } catch (err: any) {
       if (!silent) {
         setFeedback({
@@ -148,7 +212,7 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [lang]);
+  }, [lang, firebaseAdminLinked]);
 
   useEffect(() => {
     void loadStudents(search);
@@ -314,43 +378,53 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E3766] pb-4">
         <div>
           <h2 className="text-lg font-bold text-[#E8BE59] sm:text-xl">
-            {t(lang, 'Payment / Students List (MR, RITESH BABU)', 'Payment / Students List (MR, RITESH BABU)')}
+            {t(lang, 'Sabhi Bachhe / Students List', 'All Students List')}
           </h2>
           <p className="mt-0.5 text-xs text-[#959BB0]">
             {lang === 'en' ? (
               <>
-                Filter by Class 10 / 12, Pending, or Active. Search by name, mobile, or class. Approve unlocks immediately for that class only.
+                Filter by Class 10 / 12, Pending, Active, or Free. Search by name, mobile, or class. Approve unlocks immediately for that class only.
               </>
             ) : (
               <>
-                Naam, Mobile number ya Class se khojein. <strong>APPROVE</strong> dabate hi usi second us class ka Premium khul jayega.
+                Sabhi login kiye hue bachhon ki list — Naam, Mobile Number, Date aur Premium / Free status. <strong>APPROVE</strong> dabate hi usi second Premium khul jayega.
               </>
             )}
           </p>
-          {!supabaseConfigured && (
+          {(!supabaseConfigured || !supabaseTableReady) && (
             <p className="mt-1 text-[11px] text-amber-300/90">
               {t(
                 lang,
-                'Note: Live server database active hai. External Supabase table sync tabhi chalega jab server secrets set hon.',
-                'Note: Serving from live server database. External Supabase table sync activates once server secrets are configured.'
+                !supabaseConfigured
+                  ? `Live database active hai${firestoreCount > 0 ? ` + Cloud Backup (${firestoreCount})` : ''}. Supabase "students" table sync tabhi chalu hoga jab SUPABASE_SERVICE_ROLE_KEY aur table set hon.`
+                  : `Live database active hai. Supabase "students" table abhi bana nahi hai (supabase/schema.sql run karein).`,
+                !supabaseConfigured
+                  ? `Serving from live server database${firestoreCount > 0 ? ` + Cloud Backup (${firestoreCount})` : ''}. Supabase "students" table sync activates once SUPABASE_SERVICE_ROLE_KEY and table are configured.`
+                  : `Serving from live server database. Create the Supabase "students" table (see supabase/schema.sql) to enable cloud table sync.`
               )}
             </p>
           )}
-          {supabaseConfigured && dataSource === 'supabase' && (
+          {supabaseConfigured && supabaseTableReady && dataSource === 'supabase' && (
             <p className="mt-1 text-[11px] text-emerald-300">
-              {t(lang, 'Supabase students table connected hai.', 'Synced with Supabase students table.')}
+              {t(lang, 'Central Supabase "students" table connected hai.', 'Synced with Central Supabase "students" table.')}
             </p>
           )}
         </div>
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => void loadStudents(search)}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 text-xs font-semibold text-[#C7C4B8] hover:border-[#D9A93E]/60 hover:text-white disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 text-[#E8BE59] ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#D9A93E]/55 bg-[#071124] px-3.5 text-xs font-bold text-[#F6DC8C]">
+            <span>{t(lang, 'Total Bachhe', 'Total Students')}:</span>
+            <span className="font-mono text-sm text-[#E8BE59]">{students.length}</span>
+          </div>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadStudents(search)}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 text-xs font-semibold text-[#C7C4B8] hover:border-[#D9A93E]/60 hover:text-white disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-[#E8BE59] ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -452,7 +526,7 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
                     </div>
 
                     <div>
-                      <p className="text-[10px] uppercase text-[#959BB0]">{t(lang, 'Payment Date / Time', 'Payment Date / Time')}</p>
+                      <p className="text-[10px] uppercase text-[#959BB0]">{t(lang, 'Login Date / Time', 'Login Date / Time')}</p>
                       <p className="font-mono text-[11px] text-[#C7C4B8]">
                         {formatDateTime(latestShot?.created_at || s.last_login_at || s.created_at)}
                       </p>
@@ -461,11 +535,21 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
                           UTR: {latestShot.utr_number}
                         </p>
                       )}
+                      {s.cloud_source === 'firestore' && (
+                        <span className="mt-0.5 inline-flex rounded border border-sky-400/40 bg-sky-950/40 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
+                          Cloud Backup
+                        </span>
+                      )}
+                      {s.cloud_source === 'supabase' && (
+                        <span className="mt-0.5 inline-flex rounded border border-emerald-400/40 bg-emerald-950/40 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200">
+                          Supabase Cloud
+                        </span>
+                      )}
                     </div>
 
                     <div>
                       <p className="text-[10px] uppercase text-[#959BB0]">
-                        {t(lang, `Status (Class ${primaryClass})`, `Status (Class ${primaryClass})`)}
+                        {t(lang, `Premium / Free (C${primaryClass})`, `Premium / Free (C${primaryClass})`)}
                       </p>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                         <StatusBadge status={activeStatus} />
@@ -503,44 +587,50 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
                   </div>
 
                   {/* 3 Required Buttons: APPROVE / ACTIVATE, REJECT, DELETE */}
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={busy || activeStatus === 'ACTIVE'}
-                      onClick={() => void handleAction(s, primaryClass, 'activate')}
-                      className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-[#051410] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>{t(lang, 'APPROVE / ACTIVATE', 'APPROVE / ACTIVATE')}</span>
-                    </button>
+                  {s.id > 0 ? (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busy || activeStatus === 'ACTIVE'}
+                        onClick={() => void handleAction(s, primaryClass, 'activate')}
+                        className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-[#051410] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>{t(lang, 'APPROVE / ACTIVATE', 'APPROVE / ACTIVATE')}</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setConfirmDeleteStudent(null);
-                        setRejectReason('');
-                        setConfirmReject({ student: s, classLevel: primaryClass });
-                      }}
-                      className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-amber-400/55 bg-amber-950/40 px-3 text-xs font-bold text-amber-200 hover:bg-amber-950/70 disabled:opacity-40 whitespace-nowrap"
-                    >
-                      <XCircle className="h-3.5 w-3.5" />
-                      <span>REJECT</span>
-                    </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setConfirmDeleteStudent(null);
+                          setRejectReason('');
+                          setConfirmReject({ student: s, classLevel: primaryClass });
+                        }}
+                        className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-amber-400/55 bg-amber-950/40 px-3 text-xs font-bold text-amber-200 hover:bg-amber-950/70 disabled:opacity-40 whitespace-nowrap"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        <span>REJECT</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setConfirmReject(null);
-                        setConfirmDeleteStudent(s);
-                      }}
-                      className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-rose-500/55 bg-rose-950/45 px-3 text-xs font-bold text-rose-200 hover:bg-rose-950/75 disabled:opacity-40 whitespace-nowrap"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>DELETE</span>
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setConfirmReject(null);
+                          setConfirmDeleteStudent(s);
+                        }}
+                        className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-rose-500/55 bg-rose-950/45 px-3 text-xs font-bold text-rose-200 hover:bg-rose-950/75 disabled:opacity-40 whitespace-nowrap"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>DELETE</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="shrink-0 rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 py-2 text-[11px] font-semibold text-[#C7C4B8]">
+                      {t(lang, 'Cloud Record (Safe)', 'Cloud Record (Safe)')}
+                    </div>
+                  )}
                 </div>
 
                 {/* Optional quick secondary class toggle (strictly isolated) */}

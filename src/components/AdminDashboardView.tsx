@@ -2192,7 +2192,7 @@ export function AdminDashboardView({
         <div className="flex flex-wrap items-center gap-2">
           {[
             { id: 'super_admin', hi: '0. सुपर एडमिन (Super Admin)', en: '0. Super Admin' },
-            { id: 'students', hi: `1. छात्र खाते (${summary?.counts.students ?? students.length})`, en: `1. Students (${summary?.counts.students ?? students.length})` },
+            { id: 'students', hi: `1. Sabhi Bachhe / Students List (${summary?.counts.students ?? students.length})`, en: `1. All Students List (${summary?.counts.students ?? students.length})` },
             { id: 'activity_reports', hi: 'गतिविधि रिपोर्ट (Activity)', en: 'Activity Reports' },
             { id: 'status', hi: '2. विषय (6 विषय)', en: '2. 6 Subjects' },
             { id: 'chapter', hi: editingChapterId ? '3. अध्याय संपादित' : '3. अध्याय प्रबंधन', en: editingChapterId ? '3. Edit Chapter' : '3. Chapters' },

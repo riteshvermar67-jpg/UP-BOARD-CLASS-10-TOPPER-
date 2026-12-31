@@ -830,6 +830,15 @@ export async function deleteStudentFromFirestore(firebaseUid: string | null | un
   }
 }
 
+export async function loadAllStudentsFromFirestore(): Promise<FirestoreStudentDoc[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'students'), limit(500)));
+    return snap.docs.map((d) => mapStudentSnapshot(d.id, d.data() as Record<string, unknown>));
+  } catch {
+    return [];
+  }
+}
+
 export interface FirestoreCloudStats {
   subjectsCount: number;
   studentsCount: number;

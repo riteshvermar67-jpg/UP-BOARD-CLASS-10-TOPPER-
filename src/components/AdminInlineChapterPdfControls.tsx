@@ -363,7 +363,7 @@ function AdminInlineChapterPdfControlsInner({
           className="inline-flex min-h-[34px] flex-1 min-w-[90px] cursor-pointer items-center justify-center gap-1 rounded-lg border border-emerald-500/60 bg-emerald-950/70 px-3 py-1.5 text-[11px] font-extrabold text-emerald-200 transition-colors hover:bg-emerald-900"
         >
           <Plus className="h-3.5 w-3.5 shrink-0" />
-          <span>ADD</span>
+          <span>{existingPdf?.id ? 'ADD' : 'PDF Upload Karo'}</span>
         </button>
 
         <button
