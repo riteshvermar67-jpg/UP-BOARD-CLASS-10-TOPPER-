@@ -19,6 +19,7 @@ import { DirectUploadProgress } from './DirectUploadProgress.tsx';
 import {
   deleteAnnouncementFromFirestoreLive,
   deleteQuickItemFromFirestore,
+  isCurrentUserOwnerAdminFirebase,
   listAnnouncementsForAdminFromFirestore,
   listChaptersForAdminFromFirestore,
   listQuickItemsForAdminFromFirestore,
@@ -154,38 +155,86 @@ export function AppControlPanel({
         }));
         setRows(mapped);
       } else if (category === 'custom') {
-        const items = await listQuickItemsForAdminFromFirestore(query);
-        setRows(
-          items.map((r) => ({
-            id: r.id,
-            title: r.title,
-            subtitle: `${r.section_label} · ${r.is_premium ? 'Premium' : 'Free'}`,
-            extra: r.description || r.pdf_name || '',
+        const needle = query.trim().toLowerCase();
+        const [srvRes, fsItems] = await Promise.all([
+          apiRequest<{ items?: Array<any> }>(`/api/quick-items?t=${Date.now()}`, { cache: 'no-store' }).catch(
+            () => ({ items: [] })
+          ),
+          isCurrentUserOwnerAdminFirebase()
+            ? listQuickItemsForAdminFromFirestore(query).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        const byId = new Map<number, RemovableRow>();
+        for (const r of [...(srvRes.items || []), ...fsItems]) {
+          const numId = Number(r?.id);
+          if (!numId || byId.has(numId)) continue;
+          const title = String(r.title || '');
+          const subtitle = `${String(r.section_label || '')} · ${r.is_premium ? 'Premium' : 'Free'}`;
+          const extra = String(r.description || r.pdf_name || '');
+          if (needle && !`${title} ${subtitle} ${extra}`.toLowerCase().includes(needle)) continue;
+          byId.set(numId, {
+            id: numId,
+            title,
+            subtitle,
+            extra,
             image_url: r.image_url,
             created_at: r.created_at,
-          }))
-        );
+          });
+        }
+        setRows(Array.from(byId.values()));
       } else if (category === 'announcement') {
-        const items = await listAnnouncementsForAdminFromFirestore(query);
-        setRows(
-          items.map((r) => ({
-            id: r.id,
-            title: r.title_hi,
-            subtitle: `${r.priority.toUpperCase()} · ${r.published === 1 ? 'Live' : 'Draft'}`,
-            extra: r.message_hi,
+        const needle = query.trim().toLowerCase();
+        const [srvRes, fsItems] = await Promise.all([
+          apiRequest<{ announcements?: Array<any> }>(`/api/admin/announcements?t=${Date.now()}`, {
+            cache: 'no-store',
+          }).catch(() => ({ announcements: [] })),
+          isCurrentUserOwnerAdminFirebase()
+            ? listAnnouncementsForAdminFromFirestore(query).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        const byId = new Map<number, RemovableRow>();
+        for (const r of [...(srvRes.announcements || []), ...fsItems]) {
+          const numId = Number(r?.id);
+          if (!numId || byId.has(numId)) continue;
+          const title = String(r.title_hi || r.title_en || '');
+          const subtitle = `${String(r.priority || 'info').toUpperCase()} · ${r.published === 1 ? 'Live' : 'Draft'}`;
+          const extra = String(r.message_hi || r.message_en || '');
+          if (needle && !`${title} ${subtitle} ${extra}`.toLowerCase().includes(needle)) continue;
+          byId.set(numId, {
+            id: numId,
+            title,
+            subtitle,
+            extra,
             created_at: r.created_at,
-          }))
-        );
+          });
+        }
+        setRows(Array.from(byId.values()));
       } else if (category === 'chapter') {
-        const items = await listChaptersForAdminFromFirestore(undefined, query);
-        setRows(
-          items.map((r) => ({
-            id: r.id,
-            title: `${r.chapter_number}. ${r.title_hi}`,
-            subtitle: `${r.subject_id.toUpperCase()} · ${r.unit_hi}`,
-            extra: r.title_en,
-          }))
-        );
+        const needle = query.trim().toLowerCase();
+        const [srvRes, fsItems] = await Promise.all([
+          apiRequest<{ chapters?: Array<any> }>(`/api/admin/chapters?t=${Date.now()}`, {
+            cache: 'no-store',
+          }).catch(() => ({ chapters: [] })),
+          isCurrentUserOwnerAdminFirebase()
+            ? listChaptersForAdminFromFirestore(undefined, query).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        const byId = new Map<number, RemovableRow>();
+        for (const r of [...(srvRes.chapters || []), ...fsItems]) {
+          const numId = Number(r?.id);
+          if (!numId || byId.has(numId)) continue;
+          const title = `${r.chapter_number}. ${r.title_hi}`;
+          const subtitle = `${String(r.subject_id || '').toUpperCase()} · ${String(r.unit_hi || '')}`;
+          const extra = String(r.title_en || '');
+          if (needle && !`${title} ${subtitle} ${extra}`.toLowerCase().includes(needle)) continue;
+          byId.set(numId, {
+            id: numId,
+            title,
+            subtitle,
+            extra,
+          });
+        }
+        setRows(Array.from(byId.values()));
       } else {
         const res = await apiRequest<{ items: RemovableRow[] }>(
           `/api/admin/quick-box/items?type=${encodeURIComponent(category)}&q=${encodeURIComponent(query.trim())}`
@@ -283,17 +332,23 @@ export function AppControlPanel({
     setNotice(null);
     try {
       if (deleteCategory === 'custom') {
-        await deleteQuickItemFromFirestore(id);
-        await markItemDeletedInFirestore('quick_item', id).catch(() => {});
-        void apiRequest(`/api/admin/quick-items/${id}`, { method: 'DELETE' }).catch(() => {});
+        await apiRequest(`/api/admin/quick-items/${id}`, { method: 'DELETE' });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          await deleteQuickItemFromFirestore(id).catch(() => {});
+          await markItemDeletedInFirestore('quick_item', id).catch(() => {});
+        }
       } else if (deleteCategory === 'announcement') {
-        await deleteAnnouncementFromFirestoreLive(id);
-        await markItemDeletedInFirestore('announcement', id).catch(() => {});
-        void apiRequest(`/api/admin/announcements/${id}`, { method: 'DELETE' }).catch(() => {});
+        await apiRequest(`/api/admin/announcements/${id}`, { method: 'DELETE' });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          await deleteAnnouncementFromFirestoreLive(id).catch(() => {});
+          await markItemDeletedInFirestore('announcement', id).catch(() => {});
+        }
       } else if (deleteCategory === 'chapter') {
-        await deleteChapterFromFirestore(id);
-        await markItemDeletedInFirestore('chapter', id).catch(() => {});
-        void apiRequest(`/api/admin/chapters/${id}`, { method: 'DELETE' }).catch(() => {});
+        await apiRequest(`/api/admin/chapters/${id}`, { method: 'DELETE' });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          await deleteChapterFromFirestore(id).catch(() => {});
+          await markItemDeletedInFirestore('chapter', id).catch(() => {});
+        }
       } else {
         await apiRequest(DELETE_ENDPOINT_BY_CATEGORY[deleteCategory](id), {
           method: 'DELETE',

@@ -23,20 +23,28 @@ import {
   type DirectUploadProgressState,
 } from '../lib/supabaseDirectUpload.ts';
 import { DirectUploadProgress } from './DirectUploadProgress.tsx';
+import { signInWithPopup } from 'firebase/auth';
+import { auth, googleProvider } from '../firebase.ts';
 import {
   createAnnouncementInFirestore,
   createQuickItemInFirestore,
   deleteAnnouncementFromFirestoreLive,
   deleteQuickItemFromFirestore,
+  isCurrentUserOwnerAdminFirebase,
   listAnnouncementsForAdminFromFirestore,
   listChaptersForAdminFromFirestore,
   listCmsPdfsForAdminFromFirestore,
   listDeletedKeysForAdminFromFirestore,
   listQuickItemsForAdminFromFirestore,
   markItemDeletedInFirestore,
+  OWNER_ADMIN_EMAIL,
   saveChapterDirectlyToFirestore,
 } from '../lib/firestoreAdminContent.ts';
-import { deleteChapterFromFirestore, deleteCmsPdfFromFirestore } from '../lib/firestoreSync.ts';
+import {
+  deleteChapterFromFirestore,
+  deleteCmsPdfFromFirestore,
+  ensureAdminDocInFirestore,
+} from '../lib/firestoreSync.ts';
 
 type QuickItemType =
   | 'custom'
@@ -170,6 +178,7 @@ function FrontPageQuickBoxInner({
   const [mode, setMode] = useState<'add' | 'delete' | 'my_uploads'>('add');
   const [itemType, setItemType] = useState<QuickItemType>(defaultItemType);
   const [saving, setSaving] = useState(false);
+  const [googleLinking, setGoogleLinking] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -267,44 +276,89 @@ function FrontPageQuickBoxInner({
   const fetchList = useCallback(async (type: QuickItemType, q: string) => {
     setLoadingList(true);
     try {
+      const needle = q.trim().toLowerCase();
       if (type === 'custom') {
-        const items = await listQuickItemsForAdminFromFirestore(q);
-        setListItems(
-          items.map((x) => ({
-            id: x.id,
-            title: x.title,
-            subtitle: x.section_label,
-            extra: x.description,
+        const [srvRes, fsItems] = await Promise.all([
+          apiRequest<{ items?: Array<any> }>(`/api/quick-items?t=${Date.now()}`, { cache: 'no-store' }).catch(
+            () => ({ items: [] })
+          ),
+          isCurrentUserOwnerAdminFirebase()
+            ? listQuickItemsForAdminFromFirestore(q).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        const byId = new Map<number, QuickBoxRow>();
+        for (const x of [...(srvRes.items || []), ...fsItems]) {
+          const numId = Number(x?.id);
+          if (!numId || byId.has(numId)) continue;
+          const title = String(x.title || '');
+          const subtitle = String(x.section_label || '');
+          const extra = String(x.description || '');
+          if (needle && !`${title} ${subtitle} ${extra}`.toLowerCase().includes(needle)) continue;
+          byId.set(numId, {
+            id: numId,
+            title,
+            subtitle,
+            extra,
             image_url: x.image_url,
             created_at: x.created_at,
-          }))
-        );
+          });
+        }
+        setListItems(Array.from(byId.values()));
         return;
       }
       if (type === 'announcement') {
-        const items = await listAnnouncementsForAdminFromFirestore(q);
-        setListItems(
-          items.map((x) => ({
-            id: x.id,
-            title: x.title_hi,
-            subtitle: x.priority,
-            extra: x.message_hi,
+        const [srvRes, fsItems] = await Promise.all([
+          apiRequest<{ announcements?: Array<any> }>(`/api/admin/announcements?t=${Date.now()}`, {
+            cache: 'no-store',
+          }).catch(() => ({ announcements: [] })),
+          isCurrentUserOwnerAdminFirebase()
+            ? listAnnouncementsForAdminFromFirestore(q).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        const byId = new Map<number, QuickBoxRow>();
+        for (const x of [...(srvRes.announcements || []), ...fsItems]) {
+          const numId = Number(x?.id);
+          if (!numId || byId.has(numId)) continue;
+          const title = String(x.title_hi || x.title_en || '');
+          const subtitle = String(x.priority || 'info');
+          const extra = String(x.message_hi || x.message_en || '');
+          if (needle && !`${title} ${subtitle} ${extra}`.toLowerCase().includes(needle)) continue;
+          byId.set(numId, {
+            id: numId,
+            title,
+            subtitle,
+            extra,
             created_at: x.updated_at || x.created_at,
-          }))
-        );
+          });
+        }
+        setListItems(Array.from(byId.values()));
         return;
       }
       if (type === 'chapter') {
-        const items = await listChaptersForAdminFromFirestore(undefined, q);
-        if (items.length > 0) {
-          setListItems(
-            items.map((x) => ({
-              id: x.id,
-              title: `${x.chapter_number}. ${x.title_hi}`,
-              subtitle: `${x.subject_id} · ${x.unit_hi}`,
-              extra: x.marks_weightage,
-            }))
-          );
+        const [srvRes, fsItems] = await Promise.all([
+          apiRequest<{ chapters?: Array<any> }>(`/api/admin/chapters?t=${Date.now()}`, {
+            cache: 'no-store',
+          }).catch(() => ({ chapters: [] })),
+          isCurrentUserOwnerAdminFirebase()
+            ? listChaptersForAdminFromFirestore(undefined, q).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        const byId = new Map<number, QuickBoxRow>();
+        for (const x of [...(srvRes.chapters || []), ...fsItems]) {
+          const numId = Number(x?.id);
+          if (!numId || byId.has(numId)) continue;
+          const title = `${x.chapter_number}. ${x.title_hi}`;
+          const subtitle = `${x.subject_id} · ${x.unit_hi}`;
+          if (needle && !`${title} ${subtitle}`.toLowerCase().includes(needle)) continue;
+          byId.set(numId, {
+            id: numId,
+            title,
+            subtitle,
+            extra: x.marks_weightage,
+          });
+        }
+        if (byId.size > 0) {
+          setListItems(Array.from(byId.values()));
           return;
         }
       }
@@ -339,7 +393,7 @@ function FrontPageQuickBoxInner({
           apiRequest<{
             items: Array<{
               id: number;
-              type: 'cms_pdf' | 'pyq_paper' | 'material' | 'mcq' | 'mock_test' | 'chapter';
+              type: MyUploadCategory;
               title: string;
               subtitle: string;
               photo_count?: number;
@@ -450,6 +504,44 @@ function FrontPageQuickBoxInner({
     setTimeout(() => setStatusMsg(''), 4000);
   };
 
+  const handleInlineGoogleLogin = async () => {
+    if (googleLinking) return;
+    setGoogleLinking(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const email = String(cred.user?.email || '').trim().toLowerCase();
+      if (email !== OWNER_ADMIN_EMAIL) {
+        setErrorMsg(
+          t(
+            lang,
+            `केवल Owner Admin (${OWNER_ADMIN_EMAIL}) से Login करें।`,
+            `Please sign in with Owner Admin (${OWNER_ADMIN_EMAIL}).`
+          )
+        );
+        return;
+      }
+      await ensureAdminDocInFirestore(cred.user).catch(() => {});
+      showSuccess(
+        t(
+          lang,
+          'Google Owner Login हो गया! अब Save या Delete करें।',
+          'Google Owner Login complete! You can save or delete now.'
+        )
+      );
+    } catch (err: any) {
+      setErrorMsg(
+        err?.message ||
+          t(
+            lang,
+            'Google Login पूरा नहीं हो सका। कृपया दोबारा प्रयास करें।',
+            'Google login did not complete. Please try again.'
+          )
+      );
+    } finally {
+      setGoogleLinking(false);
+    }
+  };
+
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (mode !== 'add' || submittingRef.current || saving) return;
@@ -512,23 +604,43 @@ function FrontPageQuickBoxInner({
           uploadedImageUrl = up.publicUrl;
         }
 
-        const savedItem = await createQuickItemInFirestore({
+        const finalBtnLabel = customBtnLabel.trim() || 'PDF Kholo';
+        const finalSectionLabel = customSection.trim() || t(lang, 'नया अपडेट', 'New Update');
+        const payload = {
           title: customTitle.trim(),
           description: customDesc.trim(),
-          section_label: customSection.trim() || t(lang, 'नया अपडेट', 'New Update'),
-          button_label: customBtnLabel.trim() || 'PDF Kholo',
+          section_label: finalSectionLabel,
+          button_label: finalBtnLabel,
           target_url: customTargetUrl.trim(),
           media_type: wasPdf ? 'pdf' : 'image',
           is_premium: 1,
           image_url: uploadedImageUrl || '',
           pdf_url: uploadedPdfUrl || '',
           pdf_name: uploadedPdfName || '',
-        });
+        };
 
-        // Notify parent immediately with verified Firestore doc
+        // Primary save via verified Admin Mode backend session (never blocked by Google Login loop)
+        const srvRes = await apiRequest<{ item?: any }>('/api/admin/quick-items', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        const savedItem = srvRes?.item;
+        if (!savedItem || !savedItem.id) {
+          throw new Error('Upload Fail - Dobara Koshish Karo');
+        }
+
+        // Silent non-blocking Firestore mirror only if Owner Admin Google session is already active
+        if (isCurrentUserOwnerAdminFirebase()) {
+          void createQuickItemInFirestore({
+            ...payload,
+            media_type: wasPdf ? 'pdf' : 'image',
+          }).catch(() => {});
+        }
+
+        // Notify parent immediately with verified saved card
         onQuickItemAdded?.(savedItem);
 
-        // Clear form ONCE only after verified Firestore save
+        // Clear form ONCE only after verified save
         setCustomTitle('');
         setCustomDesc('');
         setCustomBtnLabel('');
@@ -541,26 +653,41 @@ function FrontPageQuickBoxInner({
 
         showSuccess(
           wasPdf
-            ? t(lang, 'Save Ho Gaya! PDF Card Firebase Firestore me pakka Save ho gaya!', 'Saved! PDF Card saved to Firebase Firestore!')
-            : t(lang, 'Save Ho Gaya! Front Page Card Firebase Firestore me pakka Save ho gaya!', 'Saved! Front Page Card saved to Firebase Firestore!')
+            ? t(lang, 'Save Ho Gaya! PDF Card Home Page par dikh raha hai!', 'Saved! PDF Card is now live on the Home Page!')
+            : t(lang, 'Save Ho Gaya! Front Page Card Home Page par dikh raha hai!', 'Saved! Front Page Card is now live on the Home Page!')
         );
       } else if (itemType === 'announcement') {
         if (!annTitle.trim() || !annMsg.trim()) {
           throw new Error(t(lang, 'कृपया सूचना का शीर्षक और संदेश लिखें।', 'Please enter the announcement title and message.'));
         }
-        await createAnnouncementInFirestore({
-          title_hi: annTitle.trim(),
-          title_en: annTitle.trim(),
-          message_hi: annMsg.trim(),
-          message_en: annMsg.trim(),
-          priority: 'important',
-          target_audience: 'all',
-          category: 'announcement',
-          published: true,
+        await apiRequest('/api/admin/announcements', {
+          method: 'POST',
+          body: JSON.stringify({
+            title_hi: annTitle.trim(),
+            title_en: annTitle.trim(),
+            message_hi: annMsg.trim(),
+            message_en: annMsg.trim(),
+            priority: 'important',
+            target_audience: 'all',
+            category: 'announcement',
+            published: true,
+          }),
         });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          void createAnnouncementInFirestore({
+            title_hi: annTitle.trim(),
+            title_en: annTitle.trim(),
+            message_hi: annMsg.trim(),
+            message_en: annMsg.trim(),
+            priority: 'important',
+            target_audience: 'all',
+            category: 'announcement',
+            published: true,
+          }).catch(() => {});
+        }
         setAnnTitle('');
         setAnnMsg('');
-        showSuccess(t(lang, 'Save Ho Gaya! Notice Firebase Firestore me pakka Save ho gaya!', 'Saved! Notice saved to Firebase Firestore!'));
+        showSuccess(t(lang, 'Save Ho Gaya! Notice Home Page par Save ho gaya!', 'Saved! Notice is now live on the Home Page!'));
       } else if (itemType === 'pyq_paper') {
         if (pyqMode === 'upload_photos') {
           if (!selectedPaperId) throw new Error(t(lang, 'कृपया पेपर चुनें।', 'Please select a paper.'));
@@ -675,35 +802,32 @@ function FrontPageQuickBoxInner({
         if (!chTitle.trim()) throw new Error(t(lang, 'कृपया अध्याय का नाम लिखें।', 'Please enter a chapter name.'));
         const unitLabel = chUnit.trim() || 'इकाई 1';
         const chNum = Number(chNumber) || 1;
-        let createdId = Date.now();
-        try {
-          const sqlRes = await apiRequest<{ id?: number }>('/api/admin/chapters', {
-            method: 'POST',
-            body: JSON.stringify({
-              subject_id: subjectId,
-              unit_hi: unitLabel,
-              unit_en: unitLabel,
-              chapter_number: chNum,
-              title_hi: chTitle.trim(),
-              title_en: chTitle.trim(),
-              is_premium: 1,
-              from_quick_box: true,
-            }),
-          });
-          if (sqlRes?.id) createdId = Number(sqlRes.id);
-        } catch {
-          // Non-fatal: Firestore below is authoritative
-        }
-        await saveChapterDirectlyToFirestore(createdId, {
-          subject_id: subjectId,
-          unit_hi: unitLabel,
-          unit_en: unitLabel,
-          chapter_number: chNum,
-          title_hi: chTitle.trim(),
-          title_en: chTitle.trim(),
+        const sqlRes = await apiRequest<{ id?: number }>('/api/admin/chapters', {
+          method: 'POST',
+          body: JSON.stringify({
+            subject_id: subjectId,
+            unit_hi: unitLabel,
+            unit_en: unitLabel,
+            chapter_number: chNum,
+            title_hi: chTitle.trim(),
+            title_en: chTitle.trim(),
+            is_premium: 1,
+            from_quick_box: true,
+          }),
         });
+        const createdId = sqlRes?.id ? Number(sqlRes.id) : Date.now();
+        if (isCurrentUserOwnerAdminFirebase()) {
+          void saveChapterDirectlyToFirestore(createdId, {
+            subject_id: subjectId,
+            unit_hi: unitLabel,
+            unit_en: unitLabel,
+            chapter_number: chNum,
+            title_hi: chTitle.trim(),
+            title_en: chTitle.trim(),
+          }).catch(() => {});
+        }
         setChTitle('');
-        showSuccess(t(lang, 'Save Ho Gaya! Naya Chapter Firebase Firestore me Save ho gaya!', 'Saved! New Chapter saved to Firebase Firestore!'));
+        showSuccess(t(lang, 'Save Ho Gaya! Naya Chapter Save ho gaya!', 'Saved! New Chapter saved!'));
       } else if (itemType === 'mock_test') {
         if (!mockTitle.trim()) {
           throw new Error(t(lang, 'कृपया Mock Test का नाम लिखें।', 'Please enter a mock test title.'));
@@ -752,16 +876,24 @@ function FrontPageQuickBoxInner({
     setErrorMsg('');
     try {
       if (itemType === 'custom') {
-        await deleteQuickItemFromFirestore(id);
-        await markItemDeletedInFirestore('quick_item', id).catch(() => {});
+        await apiRequest(`/api/admin/quick-items/${id}`, { method: 'DELETE' });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          await deleteQuickItemFromFirestore(id).catch(() => {});
+          await markItemDeletedInFirestore('quick_item', id).catch(() => {});
+        }
         onQuickItemDeleted?.(id);
       } else if (itemType === 'announcement') {
-        await deleteAnnouncementFromFirestoreLive(id);
-        await markItemDeletedInFirestore('announcement', id).catch(() => {});
+        await apiRequest(`/api/admin/announcements/${id}`, { method: 'DELETE' });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          await deleteAnnouncementFromFirestoreLive(id).catch(() => {});
+          await markItemDeletedInFirestore('announcement', id).catch(() => {});
+        }
       } else if (itemType === 'chapter') {
-        await deleteChapterFromFirestore(id);
-        await markItemDeletedInFirestore('chapter', id);
-        await apiRequest(`/api/admin/chapters/${id}`, { method: 'DELETE' }).catch(() => {});
+        await apiRequest(`/api/admin/chapters/${id}`, { method: 'DELETE' });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          await deleteChapterFromFirestore(id).catch(() => {});
+          await markItemDeletedInFirestore('chapter', id).catch(() => {});
+        }
       } else {
         const endpointMap: Record<Exclude<QuickItemType, 'custom' | 'announcement' | 'chapter'>, string> = {
           pyq_paper: `/api/admin/upmsp-papers/${id}`,
@@ -790,20 +922,30 @@ function FrontPageQuickBoxInner({
     setErrorMsg('');
     try {
       if (row.type === 'custom') {
-        await deleteQuickItemFromFirestore(row.id);
-        await markItemDeletedInFirestore('quick_item', row.id).catch(() => {});
+        await apiRequest(`/api/admin/quick-items/${row.id}`, { method: 'DELETE' });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          await deleteQuickItemFromFirestore(row.id).catch(() => {});
+          await markItemDeletedInFirestore('quick_item', row.id).catch(() => {});
+        }
         onQuickItemDeleted?.(row.id);
       } else if (row.type === 'announcement') {
-        await deleteAnnouncementFromFirestoreLive(row.id);
-        await markItemDeletedInFirestore('announcement', row.id).catch(() => {});
+        await apiRequest(`/api/admin/announcements/${row.id}`, { method: 'DELETE' });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          await deleteAnnouncementFromFirestoreLive(row.id).catch(() => {});
+          await markItemDeletedInFirestore('announcement', row.id).catch(() => {});
+        }
       } else if (row.type === 'chapter') {
-        await deleteChapterFromFirestore(row.id);
-        await markItemDeletedInFirestore('chapter', row.id).catch(() => {});
-        await apiRequest(`/api/admin/chapters/${row.id}`, { method: 'DELETE' }).catch(() => {});
+        await apiRequest(`/api/admin/chapters/${row.id}`, { method: 'DELETE' });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          await deleteChapterFromFirestore(row.id).catch(() => {});
+          await markItemDeletedInFirestore('chapter', row.id).catch(() => {});
+        }
       } else if (row.type === 'cms_pdf') {
-        await apiRequest(`/api/admin/pdfs/${row.id}`, { method: 'DELETE' }).catch(() => {});
-        await deleteCmsPdfFromFirestore(row.id).catch(() => {});
-        await markItemDeletedInFirestore('cms_pdf', row.id).catch(() => {});
+        await apiRequest(`/api/admin/pdfs/${row.id}`, { method: 'DELETE' });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          await deleteCmsPdfFromFirestore(row.id).catch(() => {});
+          await markItemDeletedInFirestore('cms_pdf', row.id).catch(() => {});
+        }
       } else {
         const endpointMap: Record<'pyq_paper' | 'mcq' | 'material' | 'mock_test', string> = {
           pyq_paper: `/api/admin/upmsp-papers/${row.id}`,
@@ -1032,11 +1174,36 @@ function FrontPageQuickBoxInner({
             </div>
           )}
           {errorMsg && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-2.5 text-xs font-bold text-rose-200">
-              <span>{errorMsg}</span>
-              <button type="button" onClick={() => setErrorMsg('')} aria-label="Close">
-                <X className="h-4 w-4" />
-              </button>
+            <div className="space-y-2 rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-2.5 text-xs font-bold text-rose-200">
+              <div className="flex items-center justify-between gap-2">
+                <span>{errorMsg}</span>
+                <button type="button" onClick={() => setErrorMsg('')} aria-label="Close">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {/google|owner admin|login/i.test(errorMsg) && (
+                <button
+                  type="button"
+                  disabled={googleLinking}
+                  onClick={() => void handleInlineGoogleLogin()}
+                  className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-extrabold text-[#071124] shadow hover:bg-[#E8BE59] disabled:opacity-60"
+                >
+                  {googleLinking ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {googleLinking
+                      ? t(lang, 'Login ho raha hai...', 'Signing in...')
+                      : t(
+                          lang,
+                          `Google se Login Karo (${OWNER_ADMIN_EMAIL})`,
+                          `Sign in with Google (${OWNER_ADMIN_EMAIL})`
+                        )}
+                  </span>
+                </button>
+              )}
             </div>
           )}
 

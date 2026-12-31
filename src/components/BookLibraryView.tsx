@@ -76,6 +76,13 @@ interface Props {
   onOpenAdminUpload?: (preset: Omit<AdminPdfUploadPreset, 'nonce'>) => void;
 }
 
+function isBlankNcertPortalUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const low = url.toLowerCase().trim();
+  if (low.includes('.pdf')) return false;
+  return low.includes('ncert.nic.in/textbook') || low.includes('ncert.in/textbook');
+}
+
 export function BookLibraryView({
   lang,
   subjects = SUBJECTS,
@@ -740,6 +747,14 @@ export function BookLibraryView({
                       <div className="space-y-2">
                         {officialCatalogBooks.map((book) => {
                           const canOpenOfficial = isAuthorizedOfficialUrl(book.officialPortalUrl);
+                          const portalIsBlankNcert = isBlankNcertPortalUrl(book.officialPortalUrl);
+                          const uploadedBookForCard =
+                            completeBookPdfs[0] ||
+                            allChapters
+                              .filter((c) => c.subject_id === subject.id)
+                              .map((c) => getEffectiveChapterBookPdf(c))
+                              .find((p): p is CmsPdfItem => Boolean(p)) ||
+                            null;
                           return (
                             <div
                               key={book.id}
@@ -751,46 +766,93 @@ export function BookLibraryView({
                                 </span>
                                 <span
                                   className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                                    book.officialPdfAvailable
+                                    book.officialPdfAvailable || uploadedBookForCard
                                       ? 'bg-emerald-950/70 text-emerald-300'
                                       : 'bg-amber-950/70 text-amber-300'
                                   }`}
                                 >
-                                  {book.officialPdfAvailable
+                                  {book.officialPdfAvailable || uploadedBookForCard
                                     ? t(lang, 'उपलब्ध', 'Available')
                                     : t(lang, 'अनुपलब्ध', 'Unavailable')}
                                 </span>
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5">
-                                {canOpenOfficial && (
-                                  book.officialPdfAvailable && !hasPremiumBookAccess ? (
+                                {uploadedBookForCard ? (
+                                  uploadedBookForCard.locked && !hasPremiumBookAccess ? (
                                     <button
                                       type="button"
                                       onClick={handleLockedClick}
                                       className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#D9A93E]/90 px-2.5 text-[10px] font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
                                     >
                                       <Lock className="h-3 w-3" />
-                                      <span>{t(lang, 'Open Official Book', 'Open Official Book')}</span>
+                                      <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                     </button>
                                   ) : (
-                                    <a
-                                      href={book.officialPortalUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className={`inline-flex min-h-[34px] items-center gap-1 rounded-md px-2.5 text-[10px] font-bold transition-colors ${
-                                        book.officialPdfAvailable
-                                          ? 'bg-[#D9A93E]/90 text-[#071124] hover:bg-[#E8BE59]'
-                                          : 'border border-[#D9A93E]/45 bg-[#071124] text-[#F6DC8C] hover:bg-[#14284C]'
-                                      }`}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const picked = pickPdfForLang(uploadedBookForCard, lang);
+                                        setPdfModal({
+                                          filename: picked.filename || '',
+                                          externalUrl: uploadedBookForCard.bookPdfUrl || picked.externalUrl,
+                                          title: picked.title,
+                                        });
+                                      }}
+                                      className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#D9A93E]/90 px-2.5 text-[10px] font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
                                     >
-                                      <span>
-                                        {book.officialPdfAvailable
-                                          ? t(lang, 'Open Official Book', 'Open Official Book')
-                                          : t(lang, 'UPMSP पोर्टल', 'UPMSP Official')}
-                                      </span>
-                                      <ExternalLink className="h-3 w-3" />
-                                    </a>
+                                      <BookOpen className="h-3 w-3" />
+                                      <span>{t(lang, 'Book PDF Kholo', 'Open Book PDF')}</span>
+                                    </button>
                                   )
+                                ) : unifiedBookPdfUrl ? (
+                                  !hasPremiumBookAccess ? (
+                                    <button
+                                      type="button"
+                                      onClick={handleLockedClick}
+                                      className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#D9A93E]/90 px-2.5 text-[10px] font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
+                                    >
+                                      <Lock className="h-3 w-3" />
+                                      <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPdfModal({
+                                          filename: '',
+                                          externalUrl: unifiedBookPdfUrl,
+                                          title: t(lang, book.titleHi, book.titleEn),
+                                        })
+                                      }
+                                      className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#D9A93E]/90 px-2.5 text-[10px] font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
+                                    >
+                                      <BookOpen className="h-3 w-3" />
+                                      <span>{t(lang, 'Book PDF Kholo', 'Open Book PDF')}</span>
+                                    </button>
+                                  )
+                                ) : canOpenOfficial && !portalIsBlankNcert ? (
+                                  <a
+                                    href={book.officialPortalUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-md px-2.5 text-[10px] font-bold transition-colors ${
+                                      book.officialPdfAvailable
+                                        ? 'bg-[#D9A93E]/90 text-[#071124] hover:bg-[#E8BE59]'
+                                        : 'border border-[#D9A93E]/45 bg-[#071124] text-[#F6DC8C] hover:bg-[#14284C]'
+                                    }`}
+                                  >
+                                    <span>
+                                      {book.officialPdfAvailable
+                                        ? t(lang, 'Open Official Book', 'Open Official Book')
+                                        : t(lang, 'UPMSP पोर्टल', 'UPMSP Official')}
+                                    </span>
+                                    <ExternalLink className="h-3 w-3" />
+                                  </a>
+                                ) : (
+                                  <span className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-amber-500/40 bg-amber-950/30 px-2.5 text-[10px] font-semibold text-amber-200">
+                                    <AlertCircle className="h-3 w-3 text-amber-300" />
+                                    <span>{t(lang, 'Book PDF Jaldi Aa Raha Hai', 'Book PDF Coming Soon')}</span>
+                                  </span>
                                 )}
                                 <span className="font-mono-tabular text-[10px] text-[#959BB0]">
                                   {book.chapters.filter((c) => c.available).length}/{book.chapters.length}{' '}

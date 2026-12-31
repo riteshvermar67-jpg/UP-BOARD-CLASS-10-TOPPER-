@@ -28,6 +28,7 @@ import { apiRequest, t } from '../lib/api.ts';
 import {
   createAnnouncementInFirestore,
   deleteAnnouncementFromFirestoreLive,
+  isCurrentUserOwnerAdminFirebase,
   listAnnouncementsForAdminFromFirestore,
   markItemDeletedInFirestore,
   updateAnnouncementInFirestore,
@@ -182,26 +183,30 @@ export function AdminAnnouncementsManager({
       };
 
       if (editingId) {
-        await updateAnnouncementInFirestore(editingId, payload);
-        void apiRequest(`/api/admin/announcements/${editingId}`, {
+        await apiRequest(`/api/admin/announcements/${editingId}`, {
           method: 'PUT',
           body: JSON.stringify(payload),
-        }).catch(() => {});
+        });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          void updateAnnouncementInFirestore(editingId, payload).catch(() => {});
+        }
         onFeedback({
           type: 'success',
-          text: t(lang, 'Save Ho Gaya! सूचना Firebase Firestore में अपडेट हो गई।', 'Announcement updated in Firebase Firestore.'),
+          text: t(lang, 'Save Ho Gaya! सूचना अपडेट हो गई।', 'Announcement updated.'),
         });
       } else {
-        await createAnnouncementInFirestore(payload);
-        void apiRequest('/api/admin/announcements', {
+        await apiRequest('/api/admin/announcements', {
           method: 'POST',
           body: JSON.stringify(payload),
-        }).catch(() => {});
+        });
+        if (isCurrentUserOwnerAdminFirebase()) {
+          void createAnnouncementInFirestore(payload).catch(() => {});
+        }
         onFeedback({
           type: 'success',
           text: published
-            ? t(lang, 'Save Ho Gaya! नई सूचना Firebase Firestore से सभी छात्रों को तुरंत दिख रही है।', 'Announcement published live to students via Firebase Firestore.')
-            : t(lang, 'Save Ho Gaya! सूचना ड्राफ्ट के रूप में Firebase Firestore में सहेजी गई।', 'Announcement saved as draft in Firebase Firestore.'),
+            ? t(lang, 'Save Ho Gaya! नई सूचना सभी छात्रों को तुरंत दिख रही है।', 'Announcement published live to students.')
+            : t(lang, 'Save Ho Gaya! सूचना ड्राफ्ट के रूप में सहेजी गई।', 'Announcement saved as draft.'),
         });
       }
 
@@ -221,23 +226,25 @@ export function AdminAnnouncementsManager({
   const togglePublish = async (item: AnnouncementItem) => {
     const nextPublished = item.published !== 1;
     try {
-      await updateAnnouncementInFirestore(item.id, {
-        title_hi: item.title_hi,
-        title_en: item.title_en,
-        message_hi: item.message_hi,
-        message_en: item.message_en,
-        priority: item.priority,
-        target_audience: item.target_audience,
-        category: item.category || 'announcement',
-        action_tab: item.action_tab || '',
-        subject_id: item.subject_id || '',
-        published: nextPublished,
-        created_by: item.created_by,
-      });
-      void apiRequest(`/api/admin/announcements/${item.id}/publish`, {
+      await apiRequest(`/api/admin/announcements/${item.id}/publish`, {
         method: 'PATCH',
         body: JSON.stringify({ published: nextPublished }),
-      }).catch(() => {});
+      });
+      if (isCurrentUserOwnerAdminFirebase()) {
+        void updateAnnouncementInFirestore(item.id, {
+          title_hi: item.title_hi,
+          title_en: item.title_en,
+          message_hi: item.message_hi,
+          message_en: item.message_en,
+          priority: item.priority,
+          target_audience: item.target_audience,
+          category: item.category || 'announcement',
+          action_tab: item.action_tab || '',
+          subject_id: item.subject_id || '',
+          published: nextPublished,
+          created_by: item.created_by,
+        }).catch(() => {});
+      }
       await loadAnnouncements();
       onChanged?.();
     } catch (err: any) {
@@ -250,14 +257,16 @@ export function AdminAnnouncementsManager({
 
   const handleDelete = async (id: number) => {
     try {
-      await deleteAnnouncementFromFirestoreLive(id);
-      await markItemDeletedInFirestore('announcement', id).catch(() => {});
-      void apiRequest(`/api/admin/announcements/${id}`, { method: 'DELETE' }).catch(() => {});
+      await apiRequest(`/api/admin/announcements/${id}`, { method: 'DELETE' });
+      if (isCurrentUserOwnerAdminFirebase()) {
+        await deleteAnnouncementFromFirestoreLive(id).catch(() => {});
+        await markItemDeletedInFirestore('announcement', id).catch(() => {});
+      }
       setConfirmDeleteId(null);
       if (editingId === id) resetForm();
       onFeedback({
         type: 'success',
-        text: t(lang, 'सूचना Firebase Firestore से हटा दी गई है।', 'Announcement deleted from Firebase Firestore.'),
+        text: t(lang, 'सूचना हटा दी गई है।', 'Announcement deleted.'),
       });
       await loadAnnouncements();
       onChanged?.();

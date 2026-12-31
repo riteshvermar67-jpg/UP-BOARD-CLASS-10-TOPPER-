@@ -249,7 +249,7 @@ function AdminInlineChapterPdfControlsInner({
           type: 'ok',
           text: liveSynced
             ? 'PDF Uplabdh! Students ko turant dikhegi.'
-            : 'PDF save ho gayi. Live sync ke liye Owner Admin Gmail se login karein.',
+            : 'Save Ho Gaya! PDF Student aur Admin dono ko turant dikhegi.',
         });
         emitUpdate();
         return;

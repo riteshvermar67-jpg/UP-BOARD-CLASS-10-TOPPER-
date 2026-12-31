@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, ExternalLink, FileText, Loader2, X } from 'lucide-react';
+import { AlertCircle, ExternalLink, FileText, Loader2, RotateCcw, X } from 'lucide-react';
 import type { Language } from '../types.ts';
 import {
   fetchPdfBlob,
@@ -38,12 +38,12 @@ function getSafeSameOriginMediaUrl(url?: string | null): string | null {
   return null;
 }
 
-function isSupabasePublicObjectUrl(url: string): boolean {
-  return /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\//i.test(url);
-}
-
 function looksLikeImageUrl(url: string): boolean {
   return /\.(?:jpe?g|png|webp)(?:$|[?#])/i.test(url);
+}
+
+function isBlankNcertPortalUrl(url: string): boolean {
+  return /ncert\.(?:nic\.)?in\/textbook\.php/i.test(url);
 }
 
 export function PdfViewerModal({
@@ -55,10 +55,24 @@ export function PdfViewerModal({
   lang,
   onClose,
 }: Props) {
-  const safeSameOrigin = localFile ? null : getSafeSameOriginMediaUrl(externalUrl);
-  const safeExternal = localFile || safeSameOrigin ? null : getSafeFirebaseStoragePdfUrl(externalUrl);
+  const safeFilename =
+    filename && filename !== 'LOCKED_PREMIUM' && /^[a-zA-Z0-9._\-]+\.pdf$/i.test(filename)
+      ? filename
+      : '';
+  const directFromFilename = safeFilename
+    ? `/api/pdfs/${encodeURIComponent(safeFilename)}?mode=view`
+    : null;
+  const safeSameOrigin = localFile
+    ? null
+    : getSafeSameOriginMediaUrl(externalUrl) || directFromFilename;
+  const rawSafeExternal =
+    localFile || safeSameOrigin ? null : getSafeFirebaseStoragePdfUrl(externalUrl);
+  const safeExternal =
+    rawSafeExternal && !isBlankNcertPortalUrl(rawSafeExternal) ? rawSafeExternal : null;
+
+  const [attempt, setAttempt] = useState(0);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [verifiedExternalUrl, setVerifiedExternalUrl] = useState<string | null>(null);
+  const [directUrl, setDirectUrl] = useState<string | null>(null);
   const [isImageBlob, setIsImageBlob] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(!localFile);
   const [errorMsg, setErrorMsg] = useState<string>('');
@@ -74,11 +88,13 @@ export function PdfViewerModal({
 
   useEffect(() => {
     const notUploadedMsg = t(lang, 'PDF Abhi Upload Nahi Hua', 'PDF Not Uploaded Yet');
+    const retryMsg = t(lang, 'PDF Nahi Khuli - Dobara Dabao', 'PDF Did Not Open - Tap Retry');
+    const comingSoonMsg = t(lang, 'Book PDF Jaldi Aa Raha Hai', 'Book PDF Coming Soon');
 
     if (localFile) {
       const createdLocalUrl = URL.createObjectURL(localFile);
       setBlobUrl(createdLocalUrl);
-      setVerifiedExternalUrl(null);
+      setDirectUrl(null);
       setIsImageBlob(/^image\//i.test(localFile.type));
       setLoading(false);
       setErrorMsg('');
@@ -87,154 +103,144 @@ export function PdfViewerModal({
       };
     }
 
-    if (safeExternal) {
-      let cancelled = false;
-      let createdUrl: string | null = null;
+    if (rawSafeExternal && isBlankNcertPortalUrl(rawSafeExternal)) {
       setBlobUrl(null);
-      setVerifiedExternalUrl(null);
-      setIsImageBlob(looksLikeImageUrl(safeExternal));
-      setErrorMsg('');
-
-      if (!isSupabasePublicObjectUrl(safeExternal)) {
-        setVerifiedExternalUrl(safeExternal);
-        setLoading(false);
-        return;
-      }
-
-      setLoading(true);
-      fetch(safeExternal, { method: 'HEAD', cache: 'no-store' })
-        .then(async (resp) => {
-          if (cancelled) return;
-          if (resp.ok || resp.status === 405) {
-            setVerifiedExternalUrl(safeExternal);
-            setLoading(false);
-            return;
-          }
-          // Supabase URL returned 400/404 (e.g. private bucket / missing object) — fall back to local filename if available
-          if (filename) {
-            const blob = await fetchPdfBlob(filename, 'view');
-            if (cancelled) return;
-            createdUrl = URL.createObjectURL(blob);
-            setBlobUrl(createdUrl);
-            setLoading(false);
-            return;
-          }
-          setErrorMsg(notUploadedMsg);
-          setLoading(false);
-        })
-        .catch(async () => {
-          if (cancelled) return;
-          if (filename) {
-            try {
-              const blob = await fetchPdfBlob(filename, 'view');
-              if (cancelled) return;
-              createdUrl = URL.createObjectURL(blob);
-              setBlobUrl(createdUrl);
-              setLoading(false);
-              return;
-            } catch {
-              // fall through
-            }
-          }
-          // Keep direct link usable for CORS-blocked hosts only if not confirmed missing
-          setVerifiedExternalUrl(safeExternal);
-          setLoading(false);
-        });
-      return () => {
-        cancelled = true;
-        if (createdUrl) URL.revokeObjectURL(createdUrl);
-      };
+      setDirectUrl(null);
+      setLoading(false);
+      setErrorMsg(comingSoonMsg);
+      return;
     }
 
     if (safeSameOrigin) {
       let cancelled = false;
       let createdUrl: string | null = null;
-      setVerifiedExternalUrl(null);
-      setLoading(true);
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => {
+        controller.abort();
+      }, 8000);
+
       setErrorMsg('');
-      const headers = new Headers();
-      const token = getAuthToken();
-      if (token) headers.set('Authorization', `Bearer ${token}`);
-      fetch(safeSameOrigin, { credentials: 'same-origin', headers })
-        .then(async (res) => {
-          if (!res.ok) {
-            const errData = await res.json().catch(() => ({}));
-            if (res.status === 404) {
-              throw new Error(notUploadedMsg);
-            }
-            throw new Error(errData?.error || notUploadedMsg);
+      setBlobUrl(null);
+      setIsImageBlob(looksLikeImageUrl(safeSameOrigin));
+      setLoading(true);
+
+      const bearerToken = getAuthToken();
+      const authHeaders = new Headers();
+      if (bearerToken) authHeaders.set('Authorization', `Bearer ${bearerToken}`);
+
+      // First verify cookie access quickly with a 1-byte Range request so the iframe streams
+      // directly from App Server Storage without buffering the entire PDF into a JS Blob.
+      const probe = async () => {
+        try {
+          const cookieRes = await fetch(safeSameOrigin, {
+            method: 'GET',
+            credentials: 'same-origin',
+            headers: { Range: 'bytes=0-1' },
+            signal: controller.signal,
+          });
+          if (cancelled) return;
+          if (cookieRes.ok || cookieRes.status === 206) {
+            setDirectUrl(safeSameOrigin);
+            setIsImageBlob(
+              (cookieRes.headers.get('content-type') || '').toLowerCase().startsWith('image/') ||
+                looksLikeImageUrl(safeSameOrigin)
+            );
+            setLoading(false);
+            return;
           }
-          const ct = (res.headers.get('content-type') || '').toLowerCase();
-          const blob = await res.blob();
-          if (cancelled) return;
-          createdUrl = URL.createObjectURL(blob);
-          setIsImageBlob(ct.startsWith('image/') || looksLikeImageUrl(safeSameOrigin));
-          setBlobUrl(createdUrl);
+          if (cookieRes.status === 404) {
+            setErrorMsg(notUploadedMsg);
+            setLoading(false);
+            return;
+          }
+          // Cookie missing/blocked inside iframe? Try Bearer token and load blob with strict timeout.
+          if ((cookieRes.status === 401 || cookieRes.status === 403) && bearerToken) {
+            const authRes = await fetch(safeSameOrigin, {
+              method: 'GET',
+              credentials: 'same-origin',
+              headers: authHeaders,
+              signal: controller.signal,
+            });
+            if (cancelled) return;
+            if (!authRes.ok) {
+              const errData = await authRes.json().catch(() => ({}));
+              setErrorMsg(
+                authRes.status === 404
+                  ? notUploadedMsg
+                  : errData?.error || (authRes.status === 403 ? 'यह प्रीमियम PDF है। ₹49 वार्षिक सदस्यता के बाद उपलब्ध होगी।' : retryMsg)
+              );
+              setLoading(false);
+              return;
+            }
+            const ct = (authRes.headers.get('content-type') || '').toLowerCase();
+            const blob = await authRes.blob();
+            if (cancelled) return;
+            createdUrl = URL.createObjectURL(blob);
+            setIsImageBlob(ct.startsWith('image/') || looksLikeImageUrl(safeSameOrigin));
+            setBlobUrl(createdUrl);
+            setLoading(false);
+            return;
+          }
+          const errData = await cookieRes.json().catch(() => ({}));
+          setErrorMsg(errData?.error || retryMsg);
           setLoading(false);
-        })
-        .catch(async (err: unknown) => {
+        } catch (err: any) {
           if (cancelled) return;
-          if (filename) {
+          if (safeFilename && err?.name !== 'AbortError') {
             try {
-              const blob = await fetchPdfBlob(filename, 'view');
+              const blob = await fetchPdfBlob(safeFilename, 'view');
               if (cancelled) return;
               createdUrl = URL.createObjectURL(blob);
               setBlobUrl(createdUrl);
               setLoading(false);
               return;
             } catch {
-              // fall through to clean message
+              // fall through to clean retry message
             }
           }
-          setErrorMsg(
-            err instanceof Error && err.message ? err.message : notUploadedMsg
-          );
+          setErrorMsg(retryMsg);
           setLoading(false);
-        });
+        } finally {
+          window.clearTimeout(timeoutId);
+        }
+      };
+
+      void probe();
+
       return () => {
         cancelled = true;
+        window.clearTimeout(timeoutId);
+        controller.abort();
         if (createdUrl) URL.revokeObjectURL(createdUrl);
       };
     }
 
-    if (!filename) {
-      setVerifiedExternalUrl(null);
+    if (safeExternal) {
+      let cancelled = false;
+      setBlobUrl(null);
+      setIsImageBlob(looksLikeImageUrl(safeExternal));
+      setErrorMsg('');
+      setDirectUrl(safeExternal);
       setLoading(false);
-      setErrorMsg(notUploadedMsg);
-      return;
+      return () => {
+        cancelled = true;
+        void cancelled;
+      };
     }
-    let cancelled = false;
-    let createdUrl: string | null = null;
-    setVerifiedExternalUrl(null);
-    setLoading(true);
-    setErrorMsg('');
-    setIsImageBlob(false);
 
-    void fetchPdfBlob(filename, 'view')
-      .then((blob) => {
-        if (cancelled) return;
-        createdUrl = URL.createObjectURL(blob);
-        setBlobUrl(createdUrl);
-        setLoading(false);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        const rawMsg = err instanceof Error ? err.message : '';
-        const isNotFound = /nahi mili|नहीं मिली|not found|404/i.test(rawMsg);
-        setErrorMsg(isNotFound ? notUploadedMsg : rawMsg || notUploadedMsg);
-        setLoading(false);
-      });
+    setDirectUrl(null);
+    setBlobUrl(null);
+    setLoading(false);
+    setErrorMsg(notUploadedMsg);
+  }, [safeSameOrigin, safeExternal, rawSafeExternal, safeFilename, localFile, lang, attempt]);
 
-    return () => {
-      cancelled = true;
-      if (createdUrl) {
-        URL.revokeObjectURL(createdUrl);
-      }
-    };
-  }, [filename, safeSameOrigin, safeExternal, localFile, lang]);
-
-  const previewUrl = verifiedExternalUrl || blobUrl || '';
-  const readerUrl = previewUrl ? (isImageBlob ? previewUrl : `${previewUrl}#toolbar=0&navpanes=0`) : '';
+  const previewUrl = directUrl || blobUrl || '';
+  const readerUrl = previewUrl
+    ? isImageBlob
+      ? previewUrl
+      : `${previewUrl}${previewUrl.includes('#') ? '' : '#toolbar=0&navpanes=0'}`
+    : '';
+  const openDirectHref = safeSameOrigin || safeExternal || previewUrl;
 
   return (
     <div
@@ -253,9 +259,9 @@ export function PdfViewerModal({
             <h3 className="truncate text-sm font-semibold text-[#F4F1E8] sm:text-base">{title}</h3>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {previewUrl && (
+            {openDirectHref && (
               <a
-                href={readerUrl}
+                href={openDirectHref}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-[#1E3766] bg-[#071124] px-3 py-2 text-xs font-semibold text-[#F6DC8C] transition-colors hover:border-[#D9A93E]/60 whitespace-nowrap shrink-0"
@@ -279,17 +285,44 @@ export function PdfViewerModal({
           {loading ? (
             <div className="flex flex-col items-center gap-3 p-6 text-center text-xs text-[#C7C4B8]">
               <Loader2 className="h-7 w-7 animate-spin text-[#E8BE59]" />
-              <span>{t(lang, 'PDF प्रीव्यू सुरक्षित रूप से लोड हो रहा है...', 'Loading secure PDF preview...')}</span>
+              <span>{t(lang, 'PDF khul rahi hai...', 'Opening PDF...')}</span>
             </div>
           ) : errorMsg ? (
-            <div className="max-w-md space-y-3 rounded-2xl border border-rose-500/40 bg-rose-950/30 p-6 text-center text-xs text-rose-200">
+            <div className="max-w-md space-y-4 rounded-2xl border border-rose-500/40 bg-rose-950/30 p-6 text-center text-xs text-rose-200">
               <AlertCircle className="mx-auto h-7 w-7 text-rose-400" />
-              <p className="font-semibold">{errorMsg}</p>
+              <p className="text-sm font-bold">{errorMsg}</p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAttempt((n) => n + 1)}
+                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>{t(lang, 'Dobara Dabao', 'Retry')}</span>
+                </button>
+                {openDirectHref && !/नहीं हुआ|not uploaded|jaldi aa raha|coming soon/i.test(errorMsg) && (
+                  <a
+                    href={openDirectHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#D9A93E]/60 bg-[#0B1830] px-4 py-2 text-xs font-bold text-[#F6DC8C] hover:bg-[#14284C]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>{t(lang, 'Seedha Kholo', 'Open Directly')}</span>
+                  </a>
+                )}
+              </div>
             </div>
           ) : isImageBlob ? (
             <img src={readerUrl} alt={title} className="max-h-full max-w-full object-contain p-2" />
           ) : (
-            <iframe src={readerUrl} title={title} className="h-full w-full border-0" />
+            <iframe
+              key={`${readerUrl}:${attempt}`}
+              src={readerUrl}
+              title={title}
+              className="h-full w-full border-0"
+              onError={() => setErrorMsg(t(lang, 'PDF Nahi Khuli - Dobara Dabao', 'PDF Did Not Open - Tap Retry'))}
+            />
           )}
         </div>
 
@@ -297,14 +330,14 @@ export function PdfViewerModal({
           <span className="text-[11px] text-[#959BB0]">
             {t(
               lang,
-              'आप इस PDF को केवल ऐप के अंदर पढ़ सकते हैं।',
-              'This PDF is available for reading inside the app only.'
+              'आप इस PDF को ऐप के अंदर सीधे पढ़ सकते हैं।',
+              'Read this PDF directly inside the app.'
             )}
           </span>
           <div className="flex flex-wrap items-center gap-2 sm:hidden">
-            {previewUrl && (
+            {openDirectHref && (
               <a
-                href={readerUrl}
+                href={openDirectHref}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#D9A93E]/60 bg-[#0B1830] px-3 text-xs font-bold text-[#F6DC8C]"

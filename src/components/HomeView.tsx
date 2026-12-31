@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -9,10 +9,12 @@ import {
   Download,
   FileArchive,
   FileText,
+  Loader2,
   Lock,
   Megaphone,
   Search,
   ShieldCheck,
+  Upload,
 } from 'lucide-react';
 import type {
   AnnouncementItem,
@@ -35,6 +37,7 @@ import {
   subscribeAnnouncementsFromFirestore,
   subscribeQuickItemsFromFirestore,
 } from '../lib/firestoreAdminContent.ts';
+import { uploadFileDirectToSupabase } from '../lib/supabaseDirectUpload.ts';
 import { ReferralOfferCard } from './ReferralOfferCard.tsx';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
@@ -139,14 +142,27 @@ function sortAndNormalizeQuickItems(
   const byId = new Map<string, QuickFrontItem>();
   for (const raw of rows) {
     if (!raw || !raw.title) continue;
+    const normalized = normalizeQuickItemAccess(raw, canAccessPremium);
     const key = raw.id
       ? String(raw.id)
       : `${raw.title.trim().toLowerCase()}|${raw.created_at || ''}`;
-    if (!byId.has(key)) {
-      byId.set(key, normalizeQuickItemAccess(raw, canAccessPremium));
+    const existing = byId.get(key);
+    if (!existing || (normalized.pdf_url && !existing.pdf_url)) {
+      byId.set(key, normalized);
     }
   }
-  return Array.from(byId.values()).sort((a, b) => {
+  const byTitle = new Map<string, QuickFrontItem>();
+  for (const item of byId.values()) {
+    const tKey = item.title.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!tKey) continue;
+    const existing = byTitle.get(tKey);
+    if (!existing) {
+      byTitle.set(tKey, item);
+    } else if (item.pdf_url && !existing.pdf_url) {
+      byTitle.set(tKey, item);
+    }
+  }
+  return Array.from(byTitle.values()).sort((a, b) => {
     const ta = new Date(a.created_at || 0).getTime() || 0;
     const tb = new Date(b.created_at || 0).getTime() || 0;
     if (tb !== ta) return tb - ta;
@@ -207,9 +223,13 @@ export function HomeView({
   const [searchText, setSearchText] = useState('');
   const canAccessPremium =
     user?.role === 'admin' || user?.subscription_status === 'active';
-  const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
-  const [quickItems, setQuickItems] = useState<QuickFrontItem[]>([]);
+  const [serverAnnouncements, setServerAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [fsAnnouncements, setFsAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [serverQuickItems, setServerQuickItems] = useState<QuickFrontItem[]>([]);
+  const [fsQuickItems, setFsQuickItems] = useState<QuickFrontItem[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [attachingCardId, setAttachingCardId] = useState<number | null>(null);
+  const [attachCardStatus, setAttachCardStatus] = useState<{ id: number; ok: boolean; msg: string } | null>(null);
   const [quickPdfModal, setQuickPdfModal] = useState<{
     filename: string;
     externalUrl?: string | null;
@@ -283,31 +303,135 @@ export function HomeView({
   }, []);
 
   useEffect(() => {
+    let active = true;
+    apiRequest<{ items?: QuickFrontItem[] }>(`/api/quick-items?t=${Date.now()}`, {
+      cache: 'no-store',
+    })
+      .then((res) => {
+        if (!active) return;
+        setServerQuickItems(Array.isArray(res?.items) ? res.items : []);
+      })
+      .catch(() => {});
+
+    apiRequest<{ announcements?: AnnouncementItem[] }>(`/api/announcements?t=${Date.now()}`, {
+      cache: 'no-store',
+    })
+      .then((res) => {
+        if (!active) return;
+        setServerAnnouncements(Array.isArray(res?.announcements) ? res.announcements : []);
+      })
+      .catch(() => {});
+
     const unsubAnnouncements = subscribeAnnouncementsFromFirestore(
       canAccessPremium,
       (rows) => {
-        setAnnouncements(Array.isArray(rows) ? rows : []);
+        if (active) setFsAnnouncements(Array.isArray(rows) ? rows : []);
       },
       () => {
-        setAnnouncements([]);
+        if (active) setFsAnnouncements([]);
       }
     );
 
     const unsubQuickItems = subscribeQuickItemsFromFirestore(
       canAccessPremium,
       (rows) => {
-        setQuickItems(sortAndNormalizeQuickItems(rows as QuickFrontItem[], canAccessPremium));
+        if (active) setFsQuickItems(Array.isArray(rows) ? (rows as QuickFrontItem[]) : []);
       },
       () => {
-        setQuickItems([]);
+        if (active) setFsQuickItems([]);
       }
     );
 
     return () => {
+      active = false;
       unsubAnnouncements();
       unsubQuickItems();
     };
   }, [user?.id, user?.subscription_status, canAccessPremium, refreshTick]);
+
+  const quickItems = useMemo(
+    () => sortAndNormalizeQuickItems([...serverQuickItems, ...fsQuickItems], canAccessPremium),
+    [serverQuickItems, fsQuickItems, canAccessPremium]
+  );
+
+  const announcements = useMemo(() => {
+    const seen = new Set<string>();
+    const out: AnnouncementItem[] = [];
+    for (const row of [...serverAnnouncements, ...fsAnnouncements]) {
+      if (!row || !row.title_hi) continue;
+      const key = `${String(row.title_hi).trim().toLowerCase()}|${String(row.message_hi || '').trim().toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(row);
+    }
+    return out.sort((a, b) => {
+      const ta = new Date(a.created_at || 0).getTime() || 0;
+      const tb = new Date(b.created_at || 0).getTime() || 0;
+      return tb - ta;
+    });
+  }, [serverAnnouncements, fsAnnouncements]);
+
+  const handleAttachPdfToCard = async (item: QuickFrontItem, file: File | null) => {
+    if (!file || user?.role !== 'admin') return;
+    const lowerName = file.name.toLowerCase();
+    if (!lowerName.endsWith('.pdf') && file.type !== 'application/pdf') {
+      setAttachCardStatus({
+        id: item.id,
+        ok: false,
+        msg: t(lang, 'केवल असली .pdf फाइल चुनें।', 'Please select a valid .pdf file.'),
+      });
+      return;
+    }
+    setAttachingCardId(item.id);
+    setAttachCardStatus(null);
+    try {
+      const up = await uploadFileDirectToSupabase({
+        file,
+        kind: 'pdf',
+        folder: 'quick-pdfs',
+        classLevel: '10',
+        target: 'pdf',
+      });
+      if (!up.publicUrl || (!up.publicUrl.startsWith('/api/') && !up.publicUrl.startsWith('https://'))) {
+        throw new Error('Upload Fail - Dobara Koshish Karo');
+      }
+      const res = await apiRequest<{ item?: QuickFrontItem }>(`/api/admin/quick-items/${item.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: item.title,
+          description: item.description || '',
+          section_label: item.section_label || t(lang, 'नया अपडेट', 'New Update'),
+          button_label: item.button_label?.trim() || 'PDF Kholo',
+          target_url: item.target_url || '',
+          image_url: item.image_url || '',
+          pdf_url: up.publicUrl,
+          pdf_name: up.originalName || file.name,
+          media_type: 'pdf',
+          is_premium: item.is_premium ?? 1,
+        }),
+      });
+      if (res?.item) {
+        setServerQuickItems((prev) => [
+          res.item as QuickFrontItem,
+          ...prev.filter((x) => Number(x.id) !== Number(item.id)),
+        ]);
+      }
+      setAttachCardStatus({
+        id: item.id,
+        ok: true,
+        msg: t(lang, 'Save Ho Gaya! PDF Card se jud gayi!', 'Saved! PDF attached to this card!'),
+      });
+      setRefreshTick((n) => n + 1);
+    } catch (err: any) {
+      setAttachCardStatus({
+        id: item.id,
+        ok: false,
+        msg: err?.message || 'Upload Fail - Dobara Koshish Karo',
+      });
+    } finally {
+      setAttachingCardId(null);
+    }
+  };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -441,12 +565,14 @@ export function HomeView({
           onDataChanged={() => setRefreshTick((n) => n + 1)}
           onQuickItemAdded={(savedItem) => {
             if (!savedItem || !savedItem.id) return;
-            setQuickItems((prev) =>
-              sortAndNormalizeQuickItems([savedItem, ...prev], canAccessPremium)
-            );
+            setServerQuickItems((prev) => [
+              savedItem as QuickFrontItem,
+              ...prev.filter((x) => Number(x.id) !== Number(savedItem.id)),
+            ]);
           }}
           onQuickItemDeleted={(deletedId) => {
-            setQuickItems((prev) => prev.filter((x) => Number(x.id) !== Number(deletedId)));
+            setServerQuickItems((prev) => prev.filter((x) => Number(x.id) !== Number(deletedId)));
+            setFsQuickItems((prev) => prev.filter((x) => Number(x.id) !== Number(deletedId)));
           }}
         />
       )}
@@ -557,31 +683,69 @@ export function HomeView({
                     );
                   }
                   return (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (fallbackBook?.url) {
-                          setQuickPdfModal({
-                            filename: fallbackBook.filename,
-                            externalUrl: fallbackBook.url,
-                            title: fallbackBook.title || item.title,
-                          });
-                        } else if (matchedSubject) {
-                          onSelectSubject(matchedSubject);
-                        } else {
-                          setQuickPdfModal({
-                            filename: '',
-                            externalUrl: null,
-                            title: `${item.title || 'PDF'} — ${t(lang, 'PDF Jaldi Aa Raha Hai (Admin dobara upload karein)', 'PDF Coming Soon (Admin can re-upload)')}`,
-                          });
-                        }
-                      }}
-                      className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 py-2.5 text-sm font-extrabold text-[#071124] shadow hover:bg-[#E8BE59]"
-                    >
-                      <FileText className="h-4 w-4 shrink-0" />
-                      <span>{btnLabel}</span>
-                      <ArrowRight className="h-4 w-4 shrink-0" />
-                    </button>
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (fallbackBook?.url) {
+                            setQuickPdfModal({
+                              filename: fallbackBook.filename,
+                              externalUrl: fallbackBook.url,
+                              title: fallbackBook.title || item.title,
+                            });
+                          } else if (matchedSubject) {
+                            onSelectSubject(matchedSubject);
+                          } else {
+                            setQuickPdfModal({
+                              filename: '',
+                              externalUrl: null,
+                              title: `${item.title || 'PDF'} — ${t(lang, 'PDF Jaldi Aa Raha Hai (Admin dobara upload karein)', 'PDF Coming Soon (Admin can re-upload)')}`,
+                            });
+                          }
+                        }}
+                        className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 py-2.5 text-sm font-extrabold text-[#071124] shadow hover:bg-[#E8BE59]"
+                      >
+                        <FileText className="h-4 w-4 shrink-0" />
+                        <span>{btnLabel}</span>
+                        <ArrowRight className="h-4 w-4 shrink-0" />
+                      </button>
+                      {user?.role === 'admin' && (
+                        <div className="space-y-1.5">
+                          <label className="inline-flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-950/35 px-3 py-2 text-xs font-extrabold text-emerald-200 hover:bg-emerald-900/40">
+                            {attachingCardId === item.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Upload className="h-4 w-4" />
+                            )}
+                            <span>
+                              {attachingCardId === item.id
+                                ? t(lang, 'PDF upload ho raha hai...', 'Uploading PDF...')
+                                : t(lang, 'PDF Jod Do (Upload Karo)', 'Attach PDF (Upload)')}
+                            </span>
+                            <input
+                              type="file"
+                              accept="application/pdf,.pdf"
+                              className="sr-only"
+                              disabled={attachingCardId === item.id}
+                              onChange={(e) => {
+                                const f = e.target.files?.[0] || null;
+                                e.currentTarget.value = '';
+                                void handleAttachPdfToCard(item, f);
+                              }}
+                            />
+                          </label>
+                          {attachCardStatus && attachCardStatus.id === item.id && (
+                            <p
+                              className={`text-center text-[11px] font-bold ${
+                                attachCardStatus.ok ? 'text-emerald-300' : 'text-rose-300'
+                              }`}
+                            >
+                              {attachCardStatus.msg}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   );
                 })()}
               </div>

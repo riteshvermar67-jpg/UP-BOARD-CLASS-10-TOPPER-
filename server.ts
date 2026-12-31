@@ -9842,10 +9842,26 @@ app.get('/api/announcements', async (req, res) => {
     supabaseError = 'Supabase is not configured.';
   }
 
-  // Deduplicate real Supabase rows and filter out any stray E2E test rows
+  // Merge published announcements from SQLite (saved via Admin Mode) and Supabase, deduplicated.
+  let localAnnRows: Array<any> = [];
+  try {
+    localAnnRows = db
+      .prepare(
+        `SELECT id, title_hi, title_en, message_hi, message_en, priority, target_audience,
+                category, action_tab, subject_id, is_premium, published, created_by, created_at, updated_at
+         FROM announcements
+         WHERE published = 1
+         ORDER BY id DESC
+         LIMIT 30`
+      )
+      .all() as Array<any>;
+  } catch {
+    localAnnRows = [];
+  }
+
   const seenKeys = new Set<string>();
   const rows: Array<any> = [];
-  for (const row of sourceRows) {
+  for (const row of [...localAnnRows, ...sourceRows]) {
     if (!row || !row.title_hi || isE2ETestAnnouncement(row)) continue;
     const key = `${String(row.title_hi).trim().toLowerCase()}|${String(row.message_hi || '').trim().toLowerCase()}`;
     if (seenKeys.has(key)) continue;
@@ -9886,7 +9902,7 @@ app.get('/api/announcements', async (req, res) => {
 
   res.json({
     announcements: visible,
-    source: loadedFromSupabase ? 'supabase' : 'unavailable',
+    source: loadedFromSupabase && localAnnRows.length > 0 ? 'hybrid' : localAnnRows.length > 0 ? 'local' : loadedFromSupabase ? 'supabase' : 'unavailable',
     ...(supabaseError ? { supabaseError } : {}),
   });
 });
@@ -11046,6 +11062,9 @@ function sanitizeQuickPdfUrl(raw: unknown): string {
   if (/^\/api\/pdfs\/[a-zA-Z0-9._-]+\.pdf(?:\?mode=(?:view|download))?$/i.test(val)) {
     return val;
   }
+  if (/^\/assets\/quick-uploads\/[a-zA-Z0-9._-]+\.pdf$/i.test(val)) {
+    return val;
+  }
   try {
     const u = new URL(val);
     if (u.protocol === 'https:') return u.toString();
@@ -11234,21 +11253,36 @@ app.get('/api/quick-items/:id/pdf', async (req, res) => {
   const isAdmin = req.authCtx?.role === 'admin';
   const hasPremium = Boolean(req.authCtx?.hasPremium);
 
-  const sbRead = getSupabaseServerAdminClient() || getSupabaseAnonClient();
-  if (!sbRead) {
-    res.status(503).json({ error: 'Supabase configured nahi hai.' });
-    return;
+  let row: any = null;
+  try {
+    const localRow = db
+      .prepare('SELECT id, pdf_url, is_premium, published FROM admin_quick_items WHERE id = ?')
+      .get(id) as any;
+    if (localRow && Number(localRow.published ?? 0) === 1 && sanitizeQuickPdfUrl(localRow.pdf_url)) {
+      row = localRow;
+    }
+  } catch {
+    row = null;
   }
 
-  const { data: row, error } = await sbRead
-    .from('admin_quick_items')
-    .select('id, pdf_url, is_premium, published')
-    .eq('id', id)
-    .maybeSingle();
+  if (!row) {
+    const sbRead = getSupabaseServerAdminClient() || getSupabaseAnonClient();
+    if (!sbRead) {
+      res.status(404).json({ error: 'PDF उपलब्ध नहीं है।' });
+      return;
+    }
 
-  if (error || !row || Number(row.published ?? 0) !== 1) {
-    res.status(404).json({ error: 'PDF उपलब्ध नहीं है।' });
-    return;
+    const { data: sbRow, error } = await sbRead
+      .from('admin_quick_items')
+      .select('id, pdf_url, is_premium, published')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (error || !sbRow || Number(sbRow.published ?? 0) !== 1) {
+      res.status(404).json({ error: 'PDF उपलब्ध नहीं है।' });
+      return;
+    }
+    row = sbRow;
   }
 
   const isPrem = Number(row.is_premium ?? 1) === 1;
@@ -11269,6 +11303,23 @@ app.get('/api/quick-items/:id/pdf', async (req, res) => {
     const localName = path.basename(localPdfMatch[1]);
     const localPath = path.resolve(UPLOAD_PDF_DIR, localName);
     if (!localName.includes('..') && localPath.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(localPath)) {
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${localName}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.sendFile(localPath);
+      return;
+    }
+    res.status(404).json({ error: 'PDF Abhi Upload Nahi Hua' });
+    return;
+  }
+
+  // If stored in local quick-uploads folder (/assets/quick-uploads/<filename>.pdf), stream it directly
+  const quickLocalMatch = rawPdfUrl.match(/^\/assets\/quick-uploads\/([a-zA-Z0-9._\-]+\.pdf)$/i);
+  if (quickLocalMatch) {
+    const localName = path.basename(quickLocalMatch[1]);
+    const localPath = path.resolve(QUICK_UPLOAD_DIR, localName);
+    if (!localName.includes('..') && localPath.startsWith(QUICK_UPLOAD_DIR + path.sep) && fs.existsSync(localPath)) {
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `inline; filename="${localName}"`);
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -11304,6 +11355,21 @@ app.get('/api/quick-items', async (req, res) => {
   const isAdmin = req.authCtx?.role === 'admin';
   const hasPremium = Boolean(req.authCtx?.hasPremium);
 
+  let localRows: any[] = [];
+  try {
+    localRows = db
+      .prepare(
+        `SELECT id, title, description, section_label, button_label, target_url, image_url, pdf_url, pdf_name, media_type, is_premium, published, created_at
+         FROM admin_quick_items
+         WHERE published = 1
+         ORDER BY id DESC
+         LIMIT 50`
+      )
+      .all() as any[];
+  } catch {
+    localRows = [];
+  }
+
   const sbServer = getSupabaseServerAdminClient();
   const sbAnon = getSupabaseAnonClient();
   const sbClient = sbServer || sbAnon;
@@ -11313,7 +11379,7 @@ app.get('/api/quick-items', async (req, res) => {
   const selectCols = sbServer
     ? 'id, local_id, title, description, section_label, button_label, target_url, image_url, pdf_url, pdf_name, media_type, is_premium, published, created_at'
     : publicSelectCols;
-  let rows: any[] = [];
+  let sbRows: any[] = [];
   let loadedFromSupabase = false;
   let supabaseError = '';
 
@@ -11334,7 +11400,7 @@ app.get('/api/quick-items', async (req, res) => {
             .order('created_at', { ascending: false })
             .limit(50);
           if (!fallback.error && Array.isArray(fallback.data)) {
-            rows = fallback.data;
+            sbRows = fallback.data;
             loadedFromSupabase = true;
           } else {
             supabaseError = fallback.error?.message || error.message || 'Supabase query failed';
@@ -11343,7 +11409,7 @@ app.get('/api/quick-items', async (req, res) => {
           supabaseError = error.message || 'Supabase query failed';
         }
       } else if (Array.isArray(data)) {
-        rows = data;
+        sbRows = data;
         loadedFromSupabase = true;
       }
     } catch (err: any) {
@@ -11364,7 +11430,7 @@ app.get('/api/quick-items', async (req, res) => {
       if (resp.ok) {
         const data = await resp.json();
         if (Array.isArray(data)) {
-          rows = data;
+          sbRows = data;
           loadedFromSupabase = true;
         }
       } else {
@@ -11378,10 +11444,49 @@ app.get('/api/quick-items', async (req, res) => {
     supabaseError = 'Supabase is not configured.';
   }
 
-  const items = rows.map((row) => redactQuickItemForViewer(row, isAdmin, hasPremium));
+  // Merge SQLite (local Admin Mode saves) and Supabase rows cleanly.
+  // SQLite rows take priority on matching ID or matching normalized title when they carry a real PDF.
+  const mergedById = new Map<number, any>();
+  const rowHasPdf = (r: any) => Boolean(sanitizeQuickPdfUrl(r?.pdf_url));
+  const normTitle = (r: any) => String(r?.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+  for (const r of sbRows) {
+    const numId = Number(r?.id);
+    if (Number.isFinite(numId) && numId > 0) mergedById.set(numId, r);
+  }
+  for (const r of localRows) {
+    const numId = Number(r?.id);
+    if (!Number.isFinite(numId) || numId <= 0) continue;
+    const prev = mergedById.get(numId);
+    if (!prev || rowHasPdf(r) || !rowHasPdf(prev)) {
+      mergedById.set(numId, r);
+    }
+  }
+
+  // Deduplicate by normalized title, keeping any row that has a real PDF over an empty duplicate (e.g., old empty SST card)
+  const byTitle = new Map<string, any>();
+  for (const r of Array.from(mergedById.values())) {
+    const tKey = normTitle(r);
+    if (!tKey) continue;
+    const existing = byTitle.get(tKey);
+    if (!existing) {
+      byTitle.set(tKey, r);
+    } else if (rowHasPdf(r) && !rowHasPdf(existing)) {
+      byTitle.set(tKey, r);
+    }
+  }
+
+  const mergedRows = Array.from(byTitle.values()).sort((a, b) => {
+    const ta = new Date(a.created_at || 0).getTime() || 0;
+    const tb = new Date(b.created_at || 0).getTime() || 0;
+    if (tb !== ta) return tb - ta;
+    return Number(b.id || 0) - Number(a.id || 0);
+  });
+
+  const items = mergedRows.map((row) => redactQuickItemForViewer(row, isAdmin, hasPremium));
   res.json({
     items,
-    source: loadedFromSupabase ? 'supabase' : 'unavailable',
+    source: localRows.length > 0 && loadedFromSupabase ? 'hybrid' : localRows.length > 0 ? 'local' : loadedFromSupabase ? 'supabase' : 'unavailable',
     ...(supabaseError ? { supabaseError } : {}),
   });
 });
@@ -11470,34 +11575,38 @@ app.post(
         }
       }
 
+      const finalButtonLabel = buttonLabel || (mediaType === 'pdf' ? 'PDF Kholo' : '');
       const isPremium =
         req.body?.is_premium === '0' || req.body?.is_premium === 0 || req.body?.is_premium === false
           ? 0
           : 1;
       const nowIso = new Date().toISOString();
 
-      const info = db
-        .prepare(
-          `INSERT INTO admin_quick_items (title, description, section_label, button_label, target_url, image_url, pdf_url, pdf_name, media_type, is_premium, published, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
-        )
-        .run(
-          title,
-          description,
-          sectionLabel,
-          buttonLabel,
-          targetUrl,
-          imageUrl,
-          pdfUrl,
-          pdfName,
-          mediaType,
-          isPremium,
-          nowIso
-        );
+      // Use high numeric ID (>= 100001) on new inserts to avoid colliding with Supabase legacy IDs (1..99999)
+      const maxRow = db.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM admin_quick_items').get() as any;
+      const nextId = Math.max(100001, Number(maxRow?.max_id || 0) + 1);
+
+      db.prepare(
+        `INSERT INTO admin_quick_items (id, title, description, section_label, button_label, target_url, image_url, pdf_url, pdf_name, media_type, is_premium, published, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+      ).run(
+        nextId,
+        title,
+        description,
+        sectionLabel,
+        finalButtonLabel,
+        targetUrl,
+        imageUrl,
+        pdfUrl,
+        pdfName,
+        mediaType,
+        isPremium,
+        nowIso
+      );
 
       const insertedRow = db
         .prepare('SELECT * FROM admin_quick_items WHERE id = ?')
-        .get(Number(info.lastInsertRowid)) as any;
+        .get(nextId) as any;
 
       res.status(201).json({
         item: redactQuickItemForViewer(insertedRow, true, true),
@@ -11508,6 +11617,68 @@ app.post(
     }
   }
 );
+
+app.put('/api/admin/quick-items/:id', requireAdmin, (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'अमान्य ID।' });
+      return;
+    }
+
+    const existing = db.prepare('SELECT * FROM admin_quick_items WHERE id = ?').get(id) as any;
+    const title = String(req.body?.title ?? existing?.title ?? '').trim().slice(0, 180);
+    if (title.length < 2) {
+      res.status(400).json({ error: 'कृपया शीर्षक (Title) लिखें।' });
+      return;
+    }
+
+    const description = String(req.body?.description ?? existing?.description ?? '').trim().slice(0, 2000);
+    const sectionLabel = String(req.body?.section_label ?? existing?.section_label ?? 'नया अपडेट').trim().slice(0, 60) || 'नया अपडेट';
+    const targetUrl = req.body?.target_url !== undefined ? sanitizeQuickTargetUrl(req.body.target_url) : String(existing?.target_url || '');
+    const rawImg = req.body?.image_url !== undefined ? String(req.body.image_url).trim() : String(existing?.image_url || '');
+    const imageUrl = rawImg && (rawImg.startsWith('/assets/') || rawImg.startsWith('/api/') || sanitizeQuickImageUrl(rawImg))
+      ? rawImg.slice(0, 1000)
+      : '';
+    const rawPdf = req.body?.pdf_url !== undefined ? String(req.body.pdf_url).trim() : String(existing?.pdf_url || '');
+    const pdfUrl = rawPdf && (rawPdf.startsWith('/assets/') || rawPdf.startsWith('/api/') || sanitizeQuickPdfUrl(rawPdf))
+      ? rawPdf.slice(0, 1500)
+      : '';
+    const pdfName = req.body?.pdf_name !== undefined
+      ? (String(req.body.pdf_name || 'document.pdf').replace(/[^a-zA-Z0-9._\-\u0900-\u097F ]/g, '').trim().slice(0, 120) || 'document.pdf')
+      : String(existing?.pdf_name || '');
+    const mediaType: 'image' | 'pdf' = pdfUrl ? 'pdf' : req.body?.media_type === 'pdf' ? 'pdf' : (existing?.media_type === 'pdf' ? 'pdf' : 'image');
+    const rawBtnLabel = String(req.body?.button_label ?? existing?.button_label ?? '').trim().slice(0, 60);
+    const buttonLabel = rawBtnLabel || (mediaType === 'pdf' ? 'PDF Kholo' : '');
+    const isPremium =
+      req.body?.is_premium !== undefined
+        ? (req.body.is_premium === '0' || req.body.is_premium === 0 || req.body.is_premium === false ? 0 : 1)
+        : Number(existing?.is_premium ?? 1);
+    const nowIso = String(existing?.created_at || new Date().toISOString());
+
+    if (existing) {
+      db.prepare(
+        `UPDATE admin_quick_items
+         SET title = ?, description = ?, section_label = ?, button_label = ?, target_url = ?,
+             image_url = ?, pdf_url = ?, pdf_name = ?, media_type = ?, is_premium = ?, published = 1
+         WHERE id = ?`
+      ).run(title, description, sectionLabel, buttonLabel, targetUrl, imageUrl, pdfUrl, pdfName, mediaType, isPremium, id);
+    } else {
+      db.prepare(
+        `INSERT INTO admin_quick_items (id, title, description, section_label, button_label, target_url, image_url, pdf_url, pdf_name, media_type, is_premium, published, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+      ).run(id, title, description, sectionLabel, buttonLabel, targetUrl, imageUrl, pdfUrl, pdfName, mediaType, isPremium, nowIso);
+    }
+
+    const savedRow = db.prepare('SELECT * FROM admin_quick_items WHERE id = ?').get(id) as any;
+    res.json({
+      item: redactQuickItemForViewer(savedRow, true, true),
+      source: 'local',
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Save Nahi Hua - Dobara Try Karo' });
+  }
+});
 
 app.delete('/api/admin/quick-items/:id', requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
@@ -11936,14 +12107,44 @@ app.get('/api/admin/my-uploads', requireAdmin, (_req, res) => {
       )
       .all() as any[];
 
+    const quickRows = db
+      .prepare(
+        `SELECT id, title, section_label, media_type, is_premium, created_at
+         FROM admin_quick_items
+         ORDER BY id DESC LIMIT 80`
+      )
+      .all() as any[];
+
+    const annRows = db
+      .prepare(
+        `SELECT id, title_hi, priority, created_at, updated_at
+         FROM announcements
+         ORDER BY id DESC LIMIT 80`
+      )
+      .all() as any[];
+
     const items: Array<{
       id: number;
-      type: 'cms_pdf' | 'pyq_paper' | 'material' | 'mcq' | 'mock_test' | 'chapter';
+      type: 'custom' | 'announcement' | 'cms_pdf' | 'pyq_paper' | 'material' | 'mcq' | 'mock_test' | 'chapter';
       title: string;
       subtitle: string;
       photo_count?: number;
       created_at?: string;
     }> = [
+      ...quickRows.map((r) => ({
+        id: Number(r.id),
+        type: 'custom' as const,
+        title: String(r.title || `Card #${r.id}`),
+        subtitle: `${r.section_label || 'Front Page Card'} · ${r.media_type === 'pdf' ? 'PDF' : 'Image'}`,
+        created_at: r.created_at || undefined,
+      })),
+      ...annRows.map((r) => ({
+        id: Number(r.id),
+        type: 'announcement' as const,
+        title: String(r.title_hi || `Notice #${r.id}`),
+        subtitle: String(r.priority || 'Notice'),
+        created_at: r.updated_at || r.created_at || undefined,
+      })),
       ...pdfRows.map((r) => ({
         id: Number(r.id),
         type: 'cms_pdf' as const,
@@ -18055,8 +18256,8 @@ function serializeCmsPdfRow(row: any, opts: { hasPremium: boolean; isAdmin: bool
   };
 }
 
-// Student / Public Published PDFs Library (Subject / Chapter / Year / Content Type filtered)
-app.get('/api/pdfs-library', requireStudent, async (req, res) => {
+// Student / Public Published PDFs Library (Single unified source for Admin & Students; Premium gating enforced inside)
+app.get('/api/pdfs-library', async (req, res) => {
   const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
   const chapterId = typeof req.query.chapterId === 'string' && req.query.chapterId !== 'all' ? Number(req.query.chapterId) : null;
   const year = typeof req.query.year === 'string' && req.query.year !== 'all' ? Number(req.query.year) : null;
@@ -18101,10 +18302,8 @@ app.get('/api/pdfs-library', requireStudent, async (req, res) => {
 
   const hasPremium = Boolean(req.authCtx?.hasPremium);
   const isAdmin = req.authCtx?.role === 'admin';
-  // Students see all genuinely uploaded/available PDFs (Supabase, Firebase, or verified server files) — never dead rows
-  const visibleRows = isAdmin
-    ? rows
-    : rows.filter((r) => isRealAdminUploadedCmsPdf(r));
+  // Unified source: both Admin and Students see every genuinely uploaded, live PDF from App Server Storage
+  const visibleRows = rows.filter((r) => isRealAdminUploadedCmsPdf(r));
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     pdfs: visibleRows.map((row) => serializeCmsPdfRow(row, { hasPremium, isAdmin })),
@@ -18228,15 +18427,12 @@ app.get('/api/book-library/catalog', async (req, res) => {
   const hasPremium = Boolean(req.authCtx?.hasPremium);
   const allRows = db
     .prepare(
-      isAdmin
-        ? `SELECT p.*, c.chapter_number as chapter_number, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type IN ('book', 'pyq') ORDER BY p.is_admin_uploaded DESC, p.id DESC`
-        : `SELECT p.*, c.chapter_number as chapter_number, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type IN ('book', 'pyq') AND p.published = 1 ORDER BY p.is_admin_uploaded DESC, p.id DESC`
+      `SELECT p.*, c.chapter_number as chapter_number, c.title_hi as chapter_title_hi, c.title_en as chapter_title_en FROM cms_pdfs p LEFT JOIN chapters c ON p.chapter_id = c.id WHERE p.content_type IN ('book', 'pyq') AND p.published = 1 ORDER BY p.is_admin_uploaded DESC, p.id DESC`
     )
     .all() as any[];
 
-  const rows = allRows.filter((r) =>
-    isAdmin ? r.content_type === 'book' || isRealAdminUploadedCmsPdf(r) : isRealAdminUploadedCmsPdf(r)
-  );
+  // Unified source for Admin and Students: only genuinely uploaded PDFs with existing files
+  const rows = allRows.filter((r) => isRealAdminUploadedCmsPdf(r));
 
   const catalog = OFFICIAL_TEXTBOOK_CATALOG.map((book) => {
     const subRows = rows.filter((r) => r.subject === book.subject);
@@ -21438,6 +21634,34 @@ ensureMediumLanguageConsistency(db);
 
 // Ensure attached Hindi Ch 1 (Mitrata) textbook PDF is wired and free
 ensureHindiChapter1TextbookPdf();
+
+// Ensure every real PDF present in App Server Storage (uploads/pdfs/) is registered
+// so both Admin and Students read from the exact same storage without 404 mismatches.
+try {
+  const registerDiskPdfStmt = db.prepare(
+    `INSERT OR IGNORE INTO server_uploaded_files (filename, kind, original_name, size_bytes, mime_type, file_hash, is_premium, published)
+     VALUES (?, 'pdf', ?, ?, 'application/pdf', '', ?, 1)`
+  );
+  const freeSeedFilenames = new Set(['hindi-ch-01-mitrata-textbook.pdf', 'hindi-ch-01-book.pdf']);
+  if (fs.existsSync(UPLOAD_PDF_DIR)) {
+    for (const entry of fs.readdirSync(UPLOAD_PDF_DIR)) {
+      if (!entry.toLowerCase().endsWith('.pdf')) continue;
+      const fullPath = path.resolve(UPLOAD_PDF_DIR, entry);
+      if (!fullPath.startsWith(UPLOAD_PDF_DIR + path.sep)) continue;
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(fullPath);
+      } catch {
+        continue;
+      }
+      if (!stat.isFile() || stat.size < 100) continue;
+      const isPremium = freeSeedFilenames.has(entry) ? 0 : 1;
+      registerDiskPdfStmt.run(entry, entry, stat.size, isPremium);
+    }
+  }
+} catch (err) {
+  console.warn('[server_uploaded_files startup sync]', err instanceof Error ? err.message : String(err));
+}
 
 // Register Class 12 UP Board tables, seeding & server-gated routes (keeps Class 10 untouched)
 enforceClass10FreePremiumRules();
