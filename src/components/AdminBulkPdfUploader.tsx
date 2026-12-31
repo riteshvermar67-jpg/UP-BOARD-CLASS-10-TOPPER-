@@ -101,9 +101,7 @@ export function AdminBulkPdfUploader({
   const [defaultContentType, setDefaultContentType] = useState<CmsPdfContentType>(presetContentType || 'book');
   const [defaultIsPremium, setDefaultIsPremium] = useState(false);
   const [defaultPublished, setDefaultPublished] = useState(true);
-  const [storageTarget, setStorageTarget] = useState<'server' | 'firebase'>(
-    storageStatus?.enabled && firebaseAdminLinked ? 'firebase' : 'server'
-  );
+  const [storageTarget, setStorageTarget] = useState<'server' | 'firebase'>('server');
   const [queue, setQueue] = useState<BulkQueueItem[]>([]);
   const [preparingFiles, setPreparingFiles] = useState(false);
   const [isUploadingBatch, setIsUploadingBatch] = useState(false);
@@ -116,8 +114,7 @@ export function AdminBulkPdfUploader({
     }
   }, [presetNonce, presetSubject, presetContentType]);
 
-  const effectiveStorageTarget: 'server' | 'firebase' =
-    storageTarget === 'firebase' && storageStatus?.enabled ? 'firebase' : storageTarget;
+  const effectiveStorageTarget: 'server' = 'server';
 
   const readyItems = useMemo(
     () => queue.filter((q) => q.status === 'ready' || q.status === 'failed'),
@@ -272,44 +269,10 @@ export function AdminBulkPdfUploader({
       return false;
     }
 
-    if (effectiveStorageTarget === 'firebase') {
-      if (!storageStatus?.enabled) {
-        updateItem(item.localId, {
-          status: 'failed',
-          progress: 0,
-          stageText: t(lang, 'Firebase Storage 404', 'Firebase Storage 404'),
-          errorText:
-            storageStatus?.detail ||
-            t(
-              lang,
-              'Firebase Storage बकेट अभी Console में सक्षम नहीं है (HTTP 404)।',
-              'Firebase Storage bucket is not enabled yet in Firebase Console (HTTP 404).'
-            ),
-        });
-        return false;
-      }
-      if (!firebaseAdminLinked) {
-        updateItem(item.localId, {
-          status: 'failed',
-          progress: 0,
-          stageText: t(lang, 'Google लिंक आवश्यक', 'Admin Link Required'),
-          errorText: t(
-            lang,
-            'Firebase Storage अपलोड हेतु पहले "Firebase क्लाउड लिंक करें" से साइन-इन करें।',
-            'Link Owner Google account via "Link Firebase Cloud" before Firebase Storage upload.'
-          ),
-        });
-        return false;
-      }
-    }
-
     updateItem(item.localId, {
       status: 'uploading',
       progress: 5,
-      stageText:
-        effectiveStorageTarget === 'firebase'
-          ? t(lang, 'Firebase Storage अपलोड...', 'Uploading to Firebase Storage...')
-          : t(lang, 'सर्वर अपलोड...', 'Uploading PDF...'),
+      stageText: t(lang, 'सर्वर अपलोड...', 'Uploading PDF...'),
       errorText: '',
     });
 
@@ -319,48 +282,7 @@ export function AdminBulkPdfUploader({
       const chapterLabel = selectedChapter ? selectedChapter.title_hi : '';
       let savedPdf: CmsPdfItem;
 
-      if (effectiveStorageTarget === 'firebase') {
-        const { storagePath, downloadUrl } = await uploadPdfToFirebaseStorage({
-          file: item.file,
-          subject: item.subject,
-          contentType: item.contentType,
-          isPremium: item.isPremium,
-          onProgress: (pct) =>
-            updateItem(item.localId, {
-              progress: Math.min(88, pct),
-              stageText: t(lang, `Firebase अपलोड ${pct}%`, `Firebase Upload ${pct}%`),
-            }),
-        });
-
-        updateItem(item.localId, {
-          progress: 92,
-          stageText: t(lang, 'मेटाडेटा सेव...', 'Saving metadata...'),
-        });
-
-        const res = await apiRequest<{ pdf: CmsPdfItem }>('/api/admin/pdfs', {
-          method: 'POST',
-          body: JSON.stringify({
-            title: item.title.trim(),
-            description: `${SUBJECT_MAP[item.subject]?.name_hi || item.subject}${chapterLabel ? ` — ${chapterLabel}` : ' (Complete Book)'}`,
-            subject: item.subject,
-            chapter_id: item.chapterId ? Number(item.chapterId) : null,
-            chapter: chapterLabel,
-            content_type: item.contentType,
-            storage_provider: 'firebase',
-            storage_path: storagePath,
-            storage_url: downloadUrl,
-            pdf_original_name: item.file.name,
-            file_size_bytes: item.file.size,
-            file_hash: item.fileHash || (await computeFileSha256(item.file)),
-            source: 'UPMSP Official / MR, RITESH BABU',
-            verified: true,
-            is_premium: item.isPremium,
-            published: item.published,
-            allow_duplicate: item.allowDuplicate,
-          }),
-        });
-        savedPdf = res.pdf;
-      } else {
+      {
         const up = await uploadFileDirectToSupabase({
           file: item.file,
           kind: 'pdf',
@@ -450,12 +372,14 @@ export function AdminBulkPdfUploader({
       });
       return true;
     } catch (err: any) {
-      const codePrefix = err?.code ? `[${err.code}] ` : '';
+      const raw = err?.message || '';
       updateItem(item.localId, {
         status: 'failed',
         progress: 0,
-        stageText: t(lang, 'अपलोड विफल', 'Upload Failed'),
-        errorText: `${codePrefix}${err?.message || t(lang, 'अज्ञात त्रुटि', 'Unknown upload error')}`,
+        stageText: t(lang, 'Upload Fail', 'Upload Failed'),
+        errorText: raw.includes('Upload Fail')
+          ? raw
+          : `Upload Fail - Dobara Koshish Karo${raw ? ` (${raw})` : ''}`,
       });
       return false;
     }
@@ -608,33 +532,11 @@ export function AdminBulkPdfUploader({
           <span className="text-xs font-semibold text-[#C7C4B8]">
             {t(lang, '3. स्टोरेज गंतव्य (Destination)', '3. Upload Destination')}
           </span>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setStorageTarget('server')}
-              className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold ${
-                storageTarget === 'server'
-                  ? 'border-[#D9A93E] bg-[#071124] text-[#F6DC8C]'
-                  : 'border-[#1E3766] bg-[#071124]/60 text-[#959BB0]'
-              }`}
-            >
+          <div className="grid grid-cols-1 gap-2">
+            <div className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#D9A93E] bg-[#071124] px-2 text-xs font-semibold text-[#F6DC8C]">
               <HardDrive className="h-3.5 w-3.5" />
-              <span>Server</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStorageTarget('firebase')}
-              className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold ${
-                storageTarget === 'firebase'
-                  ? storageStatus?.enabled
-                    ? 'border-emerald-400 bg-emerald-950/30 text-emerald-200'
-                    : 'border-rose-400/70 bg-rose-950/30 text-rose-200'
-                  : 'border-[#1E3766] bg-[#071124]/60 text-[#959BB0]'
-              }`}
-            >
-              <Cloud className="h-3.5 w-3.5" />
-              <span>Firebase</span>
-            </button>
+              <span>{t(lang, 'App Server Storage', 'App Server Storage')}</span>
+            </div>
           </div>
         </div>
 
@@ -664,37 +566,7 @@ export function AdminBulkPdfUploader({
         </div>
       </div>
 
-      {/* Warning if Firebase Storage selected while bucket is 404 or Google not linked */}
-      {storageTarget === 'firebase' && (!storageStatus?.enabled || !firebaseAdminLinked) && (
-        <div className="flex flex-col gap-2 rounded-xl border border-rose-500/40 bg-rose-950/30 p-3.5 text-xs text-rose-200 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-            <span>
-              {!storageStatus?.enabled
-                ? t(
-                    lang,
-                    `Firebase Storage बकेट "${storageStatus?.bucket}" अभी Console में नहीं बना है (HTTP 404)। यदि आप इसी पर चलाएंगे तो प्रत्येक फ़ाइल विफल (Failed) दिखेगी, या अभी तुरंत अपलोड के लिए "Server" चुनें।`,
-                    `Firebase Storage bucket "${storageStatus?.bucket}" is not created yet (HTTP 404). Uploading directly to Firebase will fail with real 404 errors until enabled in Console, or select "Server" for immediate uploads.`
-                  )
-                : t(
-                    lang,
-                    'Firebase Storage व Firestore में सेव करने हेतु Google Admin खाता लिंक करें।',
-                    'Link Owner Google account to upload directly to Firebase Storage & Firestore.'
-                  )}
-            </span>
-          </div>
-          {!firebaseAdminLinked && onRequestGoogleAdminLink && (
-            <button
-              type="button"
-              onClick={onRequestGoogleAdminLink}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white shrink-0"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>{t(lang, 'Firebase लिंक करें', 'Link Firebase')}</span>
-            </button>
-          )}
-        </div>
-      )}
+      {false && null}
 
       {/* Large Android Multiple PDF Picker Button */}
       <div className="rounded-2xl border-2 border-dashed border-[#D9A93E]/60 bg-[#071124] p-5 text-center">

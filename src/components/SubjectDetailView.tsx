@@ -217,24 +217,40 @@ export function SubjectDetailView({
       apiRequest<{ materials: StudyMaterial[] }>(
         `/api/materials?subject=${subjectId}&t=${cacheBust}`,
         { cache: 'no-store' }
-      ),
+      ).catch(() => ({ materials: [] })),
       apiRequest<{ mcqs: McqQuestion[] }>(`/api/mcqs?subject=${subjectId}&t=${cacheBust}`, {
         cache: 'no-store',
-      }),
+      }).catch(() => ({ mcqs: [] })),
       apiRequest<{ pdfs: CmsPdfItem[] }>(`/api/pdfs-library?subject=${subjectId}&t=${cacheBust}`, {
         cache: 'no-store',
       }).catch(() => ({ pdfs: [] })),
+      apiRequest<{ catalog?: Array<{ subject: string; completeBooks?: CmsPdfItem[]; chapterBooks?: CmsPdfItem[] }> }>(
+        `/api/book-library/catalog?t=${cacheBust}`,
+        { cache: 'no-store' }
+      ).catch(() => ({ catalog: [] })),
       apiRequest<{ questions: PyqQuestionItem[] }>(
         `/api/pyq?subject=${subjectId}&t=${cacheBust}`,
         { cache: 'no-store' }
       ).catch(() => ({ questions: [] })),
     ])
-      .then(([chRes, matRes, mcqRes, pdfRes, pyqRes]) => {
+      .then(([chRes, matRes, mcqRes, pdfRes, catRes, pyqRes]) => {
         if (cancelled) return;
         setBaseChapters(chRes.chapters || []);
         setMaterials(matRes.materials || []);
         setMcqs(mcqRes.mcqs || []);
-        setBaseCmsPdfs(pdfRes.pdfs || []);
+        const mergedMap = new Map<number, CmsPdfItem>();
+        for (const p of pdfRes.pdfs || []) {
+          mergedMap.set(p.id, p);
+        }
+        for (const entry of catRes.catalog || []) {
+          if (entry.subject !== subjectId) continue;
+          for (const p of [...(entry.completeBooks || []), ...(entry.chapterBooks || [])]) {
+            if (!mergedMap.has(p.id)) {
+              mergedMap.set(p.id, p);
+            }
+          }
+        }
+        setBaseCmsPdfs(Array.from(mergedMap.values()));
         setBaseSubjectPyqs(pyqRes.questions || []);
       })
       .catch((err) => {
@@ -481,7 +497,12 @@ export function SubjectDetailView({
     }
     const chMaterials = materials.filter((m) => m.chapter_id === openedChapter.id);
     const chMcqs = mcqs.filter((q) => q.chapter_id === openedChapter.id);
-    const chPdfs = cmsPdfs.filter((p) => p.chapter_id === openedChapter.id);
+    const chPdfs = cmsPdfs.filter(
+      (p) =>
+        p.chapter_id === openedChapter.id ||
+        (p.subject === openedChapter.subject_id &&
+          Number(p.chapter_number || 0) === openedChapter.chapter_number)
+    );
     return {
       notes: chMaterials.filter((m) => m.category === 'note' || m.category === 'book'),
       short2mQa: chMaterials.filter((m) => m.category === 'very_short_answer'),
@@ -1058,9 +1079,12 @@ export function SubjectDetailView({
 
                     {/* Chapter Textbook PDF Quick Strip */}
                     {(() => {
-                      const chapterBookPdfs = chapterHubData.pdfs.filter((p) => p.content_type === 'book');
+                      const chapterBookPdfs = chapterHubData.pdfs.filter(
+                        (p) => p.content_type === 'book' && p.is_admin_uploaded !== false
+                      );
                       const primaryBookPdf = chapterBookPdfs[0] || null;
                       const pickedPrimaryBook = primaryBookPdf ? pickPdfForLang(primaryBookPdf, lang) : null;
+                      const isLockedPremiumCh = !canAccessPremium && openedChapter.chapter_number > 1;
                       return (
                         <>
                         <div className="mt-4 flex flex-col gap-3 rounded-xl border border-[#1E3766] bg-[#071124] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1072,23 +1096,44 @@ export function SubjectDetailView({
                               </span>{' '}
                               {pickedPrimaryBook ? (
                                 <span className="text-[#C7C4B8]">{pickedPrimaryBook.title}</span>
+                              ) : isOwnerAdmin ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenAdminUpload?.({
+                                      subject: subjectId,
+                                      chapterId: openedChapter.id,
+                                      contentType: 'book',
+                                      mode: 'single',
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C] hover:bg-[#D9A93E]/25"
+                                >
+                                  <Upload className="h-3 w-3 shrink-0" />
+                                  <span>PDF Upload Karo</span>
+                                </button>
+                              ) : isLockedPremiumCh ? (
+                                <span className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/50 bg-[#D9A93E]/15 px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C]">
+                                  <Lock className="h-3 w-3 shrink-0" />
+                                  <span>Premium - 49</span>
+                                </span>
                               ) : (
                                 <span className="font-semibold text-amber-300">
-                                  {t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}
+                                  {t(lang, 'PDF Jaldi Aa Raha Hai', 'PDF Coming Soon')}
                                 </span>
                               )}
                             </div>
                           </div>
                           {primaryBookPdf && pickedPrimaryBook ? (
                             <div className="flex flex-wrap items-center gap-2">
-                              {primaryBookPdf.locked ? (
+                              {primaryBookPdf.locked || isLockedPremiumCh ? (
                                 <button
                                   type="button"
                                   onClick={handleLockedPremiumClick}
                                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
                                 >
                                   <Lock className="h-3.5 w-3.5" />
-                                  <span>{t(lang, 'प्रीमियम बुक अनलॉक करें', 'Unlock Book PDF')}</span>
+                                  <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                 </button>
                               ) : (() => {
                                 const rawUrl =
@@ -1126,7 +1171,7 @@ export function SubjectDetailView({
                                 );
                               })()}
                             </div>
-                          ) : user?.role === 'admin' && onOpenAdminUpload ? (
+                          ) : isOwnerAdmin && onOpenAdminUpload ? (
                             <button
                               type="button"
                               onClick={() =>
@@ -1141,6 +1186,15 @@ export function SubjectDetailView({
                             >
                               <Upload className="h-3.5 w-3.5" />
                               <span>{t(lang, 'अध्याय PDF अपलोड करें', 'Upload Chapter PDF')}</span>
+                            </button>
+                          ) : isLockedPremiumCh ? (
+                            <button
+                              type="button"
+                              onClick={handleLockedPremiumClick}
+                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59] shrink-0"
+                            >
+                              <Lock className="h-3.5 w-3.5" />
+                              <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                             </button>
                           ) : (
                             <button
@@ -1985,9 +2039,11 @@ export function SubjectDetailView({
                         const chUploadedPdf =
                           cmsPdfs.find(
                             (p) =>
-                              p.chapter_id === ch.id &&
+                              (p.chapter_id === ch.id ||
+                                (p.subject === ch.subject_id &&
+                                  Number(p.chapter_number || 0) === ch.chapter_number)) &&
                               p.content_type === 'book' &&
-                              (p.subject !== 'hindi' || Boolean(p.is_admin_uploaded))
+                              p.is_admin_uploaded !== false
                           ) || null;
                         return (
                           <div
@@ -2016,12 +2072,27 @@ export function SubjectDetailView({
                                     {ch.notes_count || 0} {t(lang, 'नोट्स', 'Notes')} · {ch.qa_count || 0} Q&A ·{' '}
                                     {ch.mcq_count || 0} MCQ
                                   </span>
-                                  {chUploadedPdf && (
+                                  {chUploadedPdf ? (
                                     <>
                                       <span aria-hidden="true">·</span>
                                       <span className="inline-flex items-center gap-1 font-bold text-emerald-300">
                                         <CheckCircle2 className="h-3 w-3" />
                                         <span>{t(lang, 'PDF उपलब्ध', 'PDF Available')}</span>
+                                      </span>
+                                    </>
+                                  ) : isOwnerAdmin ? (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#F6DC8C]">
+                                        <Upload className="h-3 w-3 shrink-0" />
+                                        <span>PDF Upload Karo</span>
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="font-semibold text-amber-300">
+                                        {t(lang, 'PDF Jaldi Aa Raha Hai', 'PDF Coming Soon')}
                                       </span>
                                     </>
                                   )}
@@ -2040,7 +2111,7 @@ export function SubjectDetailView({
                                         <span aria-hidden="true">·</span>
                                         <span className="inline-flex items-center gap-1 rounded-md bg-[#D9A93E]/15 px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C]">
                                           <Lock className="h-3 w-3" />
-                                          <span>{t(lang, 'यह प्रीमियम है, ₹49 में खुलेगा', 'Premium — ₹49 to unlock')}</span>
+                                          <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                         </span>
                                       </>
                                     )}
@@ -2107,8 +2178,8 @@ export function SubjectDetailView({
                                     )}
                                     <span>
                                       {isChBookLocked
-                                        ? t(lang, 'अनलॉक PDF', 'Unlock PDF')
-                                        : t(lang, 'Book PDF Kholo', 'Book PDF Kholo')}
+                                        ? t(lang, 'Premium - 49', 'Premium - 49')
+                                        : t(lang, 'Book PDF Kholo', 'Open Book PDF')}
                                     </span>
                                   </button>
                                   );
@@ -2177,7 +2248,8 @@ export function SubjectDetailView({
       {!loading && !error && activeTab === 'books' && (() => {
         const query = bookSearch.trim().toLowerCase();
         const isRealUploadedBookPdf = (p: CmsPdfItem) =>
-          p.content_type === 'book' && (p.subject !== 'hindi' || Boolean(p.is_admin_uploaded));
+          p.content_type === 'book' &&
+          p.is_admin_uploaded !== false;
         const completeBookPdfs = cmsPdfs.filter(
           (p) => isRealUploadedBookPdf(p) && p.chapter_id === null
         );
@@ -2329,10 +2401,31 @@ export function SubjectDetailView({
                         <span className="rounded bg-sky-950/60 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300">
                           {t(lang, `Chapter PDFs Uplabdh (${chapterBookPdfCount})`, `Chapter PDFs Ready (${chapterBookPdfCount})`)}
                         </span>
+                      ) : isOwnerAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenAdminUpload?.({
+                              subject: subjectId,
+                              chapterId: '',
+                              contentType: 'book',
+                              mode: 'single',
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C] hover:bg-[#D9A93E]/25"
+                        >
+                          <Upload className="h-3 w-3" />
+                          <span>PDF Upload Karo</span>
+                        </button>
+                      ) : !canAccessPremium && chapters.length > 1 ? (
+                        <span className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/50 bg-[#D9A93E]/15 px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C]">
+                          <Lock className="h-3 w-3" />
+                          <span>Premium - 49</span>
+                        </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-950/40 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
                           <AlertCircle className="h-3 w-3" />
-                          <span>{t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}</span>
+                          <span>{t(lang, 'PDF Jaldi Aa Raha Hai', 'PDF Coming Soon')}</span>
                         </span>
                       )}
                     </div>
@@ -2501,7 +2594,11 @@ export function SubjectDetailView({
                 <div className="space-y-3">
                   {matchingChapters.map((ch) => {
                     const chBookPdfs = cmsPdfs.filter(
-                      (p) => p.chapter_id === ch.id && isRealUploadedBookPdf(p)
+                      (p) =>
+                        (p.chapter_id === ch.id ||
+                          (p.subject === ch.subject_id &&
+                            Number(p.chapter_number || 0) === ch.chapter_number)) &&
+                        isRealUploadedBookPdf(p)
                     );
                     const chNotesPdfs = cmsPdfs.filter(
                       (p) => p.chapter_id === ch.id && p.content_type === 'notes'
@@ -2509,17 +2606,23 @@ export function SubjectDetailView({
                     const legacyBookItem = materials.find(
                       (m) => m.chapter_id === ch.id && m.category === 'book' && Boolean(m.pdf_filename)
                     );
-                    const chNotesCount = materials.filter(
-                      (m) => m.chapter_id === ch.id && (m.category === 'note' || m.category === 'book')
-                    ).length;
-                    const chQaCount = materials.filter(
-                      (m) =>
-                        m.chapter_id === ch.id &&
-                        (m.category === 'important_qa' ||
-                          m.category === 'very_short_answer' ||
-                          m.category === 'short_answer' ||
-                          m.category === 'long_answer')
-                    ).length;
+                    const chNotesCount = Math.max(
+                      materials.filter(
+                        (m) => m.chapter_id === ch.id && (m.category === 'note' || m.category === 'book')
+                      ).length,
+                      ch.notes_count || 0
+                    );
+                    const chQaCount = Math.max(
+                      materials.filter(
+                        (m) =>
+                          m.chapter_id === ch.id &&
+                          (m.category === 'important_qa' ||
+                            m.category === 'very_short_answer' ||
+                            m.category === 'short_answer' ||
+                            m.category === 'long_answer')
+                      ).length,
+                      ch.qa_count || 0
+                    );
 
                     const pairedUnitChNum =
                       subjectId === 'english'
@@ -2538,6 +2641,7 @@ export function SubjectDetailView({
                     const primaryBookPdf = chBookPdfs[0] || pairedUnitPdf || null;
                     const primaryNotePdf = chNotesPdfs[0] || null;
                     const hasAnyBookPdf = Boolean(primaryBookPdf || legacyBookItem);
+                    const isLockedPremiumCh = !canAccessPremium && ch.chapter_number > 1;
 
                     return (
                       <div
@@ -2568,13 +2672,34 @@ export function SubjectDetailView({
                                       : t(lang, 'प्रकाशित (Published)', 'Published')}
                                   </span>
                                 </span>
+                              ) : isOwnerAdmin ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenAdminUpload?.({
+                                      subject: subjectId,
+                                      chapterId: ch.id,
+                                      contentType: 'book',
+                                      mode: 'single',
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#F6DC8C] hover:bg-[#D9A93E]/25"
+                                >
+                                  <Upload className="h-3 w-3" />
+                                  <span>PDF Upload Karo</span>
+                                </button>
+                              ) : isLockedPremiumCh ? (
+                                <span className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/50 bg-[#D9A93E]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#F6DC8C]">
+                                  <Lock className="h-3 w-3" />
+                                  <span>Premium - 49</span>
+                                </span>
                               ) : (
                                 <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
                                   <AlertCircle className="h-3 w-3" />
                                   <span>
                                     {chNotesCount > 0
                                       ? t(lang, 'Notes Uplabdh', 'Notes Ready')
-                                      : t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}
+                                      : t(lang, 'PDF Jaldi Aa Raha Hai', 'PDF Coming Soon')}
                                   </span>
                                 </span>
                               )}
@@ -2592,17 +2717,14 @@ export function SubjectDetailView({
                           {/* Action Buttons: Clean 2-per-row compact grid — zero overlap or cutoff */}
                           <div className="grid w-full grid-cols-2 gap-2 lg:w-[320px] shrink-0">
                             {primaryBookPdf ? (
-                              primaryBookPdf.locked ||
-                              (user?.role !== 'admin' &&
-                                user?.subscription_status !== 'active' &&
-                                ch.chapter_number !== 1) ? (
+                              primaryBookPdf.locked || isLockedPremiumCh ? (
                                 <button
                                   type="button"
                                   onClick={handleLockedPremiumClick}
                                   className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
                                 >
                                   <Lock className="h-3.5 w-3.5 shrink-0" />
-                                  <span>{t(lang, 'अनलॉक बुक PDF', 'Unlock PDF')}</span>
+                                  <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                 </button>
                               ) : (() => {
                                 const pickedBook = pickPdfForLang(primaryBookPdf, lang);
@@ -2651,7 +2773,7 @@ export function SubjectDetailView({
                                   className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124]"
                                 >
                                   <Lock className="h-3.5 w-3.5 shrink-0" />
-                                  <span>{t(lang, 'अनलॉक बुक PDF', 'Unlock PDF')}</span>
+                                  <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                 </button>
                               ) : (
                                 <a
@@ -2666,6 +2788,16 @@ export function SubjectDetailView({
                               )
                             ) : (
                               <>
+                                {isLockedPremiumCh && (
+                                  <button
+                                    type="button"
+                                    onClick={handleLockedPremiumClick}
+                                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
+                                  >
+                                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                                    <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => openChapterHub(ch.id, 'notes')}
@@ -2674,7 +2806,7 @@ export function SubjectDetailView({
                                   <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
                                   <span>{t(lang, 'Notes Kholo', 'Open Notes')}</span>
                                 </button>
-                                {user?.role === 'admin' && onOpenAdminUpload && (
+                                {isOwnerAdmin && onOpenAdminUpload && (
                                   <button
                                     type="button"
                                     onClick={() =>

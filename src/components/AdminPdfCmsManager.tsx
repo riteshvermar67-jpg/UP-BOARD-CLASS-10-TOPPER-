@@ -189,15 +189,11 @@ export function AdminPdfCmsManager({
     try {
       const status = await checkFirebaseStorageAvailability();
       setStorageStatus(status);
-      if (status.enabled && firebaseAdminLinked) {
-        setStorageProvider('firebase');
-      } else if (!status.enabled) {
-        setStorageProvider('server');
-      }
+      setStorageProvider('server');
     } finally {
       setCheckingStorage(false);
     }
-  }, [firebaseAdminLinked]);
+  }, []);
 
   const handleRunLiveStorageTest = async () => {
     setTestingStorage(true);
@@ -381,31 +377,6 @@ export function AdminPdfCmsManager({
       return;
     }
 
-    if (storageProvider === 'firebase' && selectedFile) {
-      if (!storageStatus?.enabled) {
-        setLocalAlert({
-          type: 'error',
-          text: t(
-            lang,
-            'Firebase Storage अभी आपके Firebase प्रोजेक्ट में सक्षम (Enable) नहीं है। कृपया पहले नीचे दिए निर्देशों से Firebase Storage सक्षम करें या App Server Storage चुनें। कोई नकली अपलोड नहीं किया गया।',
-            'Firebase Storage is not enabled on your Firebase project yet. Please enable it using the setup guide below or select App Server Storage. No fake upload was simulated.'
-          ),
-        });
-        return;
-      }
-      if (!firebaseAdminLinked) {
-        setLocalAlert({
-          type: 'error',
-          text: t(
-            lang,
-            'Firebase Storage में अपलोड करने के लिए कृपया ऊपर "Firebase क्लाउड लिंक करें" बटन से एडमिन Google खाते से साइन-इन करें।',
-            'Please link the Owner Admin Google account via "Link Firebase Cloud" before uploading directly to Firebase Storage.'
-          ),
-        });
-        return;
-      }
-    }
-
     setUploading(true);
     setUploadProgress(5);
     setUploadStage(t(lang, 'फ़ाइल सत्यापन व तैयारी...', 'Validating and preparing upload...'));
@@ -415,48 +386,7 @@ export function AdminPdfCmsManager({
       const chapterLabel = selectedChapterObj ? selectedChapterObj.title_hi : '';
       let savedPdf: CmsPdfItem;
 
-      if (storageProvider === 'firebase' && selectedFile) {
-        setUploadStage(t(lang, 'Firebase Storage पर PDF अपलोड हो रही है...', 'Uploading PDF to Firebase Storage...'));
-        const { storagePath, downloadUrl } = await uploadPdfToFirebaseStorage({
-          file: selectedFile,
-          subject,
-          contentType,
-          isPremium,
-          onProgress: (pct) => setUploadProgress(Math.min(90, pct)),
-        });
-
-        setUploadStage(t(lang, 'मेटाडेटा सेव हो रहा है...', 'Saving PDF metadata...'));
-        const payload = {
-          title: cleanTitle,
-          description: description.trim(),
-          subject,
-          chapter_id: chapterId ? Number(chapterId) : null,
-          chapter: chapterLabel,
-          exam_year: examYear ? Number(examYear) : null,
-          content_type: contentType,
-          storage_provider: 'firebase',
-          storage_path: storagePath,
-          storage_url: downloadUrl,
-          pdf_original_name: selectedFile.name,
-          file_size_bytes: selectedFile.size,
-          file_hash: selectedHash || (await computeFileSha256(selectedFile)),
-          source: source.trim(),
-          verified,
-          is_premium: isPremium,
-          published,
-          allow_duplicate: allowDuplicate,
-        };
-
-        const res = await apiRequest<{ pdf: CmsPdfItem }>(
-          editingId ? `/api/admin/pdfs/${editingId}` : '/api/admin/pdfs',
-          {
-            method: editingId ? 'PUT' : 'POST',
-            body: JSON.stringify(payload),
-          }
-        );
-        savedPdf = res.pdf;
-        setUploadProgress(100);
-      } else {
+      {
         let storageUrlVal = '';
         let storagePathVal = '';
         let originalNameVal = '';
@@ -590,22 +520,14 @@ export function AdminPdfCmsManager({
       await loadPdfs();
       onContentChanged();
     } catch (err: any) {
-      const codeStr = err?.code ? ` [${err.code}]` : '';
       const rawMsg = err?.message || '';
-      const errMsg =
-        err?.code === 'storage/unauthorized'
-          ? t(
-              lang,
-              `Firebase Storage अनुमति अस्वीकृत${codeStr}: कृपया Firebase Console → Storage → Rules में storage.rules लागू करें। (${rawMsg})`,
-              `Firebase Storage permission denied${codeStr}: Apply storage.rules in Firebase Console -> Storage -> Rules. (${rawMsg})`
-            )
-          : err?.code === 'storage/bucket-not-found'
-            ? t(
-                lang,
-                `Firebase Storage बकेट नहीं मिला${codeStr}: कृपया Firebase Console में पहले Storage सक्षम करें। (${rawMsg})`,
-                `Firebase Storage bucket not found${codeStr}: Enable Firebase Storage in Firebase Console first. (${rawMsg})`
-              )
-            : (rawMsg ? `${rawMsg}${codeStr}` : t(lang, 'PDF अपलोड करने में त्रुटि आई।', 'Failed to upload PDF.'));
+      const errMsg = rawMsg.includes('Upload Fail')
+        ? rawMsg
+        : t(
+            lang,
+            `Upload Fail - Dobara Koshish Karo${rawMsg ? ` (${rawMsg})` : ''}`,
+            `Upload Failed - Please Try Again${rawMsg ? ` (${rawMsg})` : ''}`
+          );
       setLastFailedBySubject((prev) => ({ ...prev, [subject]: errMsg }));
       setLocalAlert({ type: 'error', text: errMsg });
       onFeedback({ type: 'error', text: errMsg });
@@ -1029,141 +951,30 @@ export function AdminPdfCmsManager({
 
   return (
     <div className="space-y-6">
-      {/* Firebase Storage Real Availability Diagnostic Banner */}
-      <div
-        className={`rounded-2xl border p-5 ${
-          storageStatus?.enabled
-            ? 'border-emerald-500/40 bg-emerald-950/20'
-            : 'border-amber-500/40 bg-amber-950/20'
-        }`}
-      >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-sm font-bold text-[#F4F1E8]">
-              {storageStatus?.enabled ? (
-                <Cloud className="h-4 w-4 text-emerald-400" />
-              ) : (
-                <CloudOff className="h-4 w-4 text-amber-300" />
+      {/* Compact App Server Storage Status Strip */}
+      <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/20 p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5 text-sm font-bold text-[#F4F1E8]">
+            <HardDrive className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span>
+              {t(
+                lang,
+                'App Server Storage सक्रिय है — सभी PDF सुरक्षित रूप से यहीं सेव व खुलती हैं',
+                'App Server Storage Active — All PDFs save and open reliably from here'
               )}
-              <span>
-                {storageStatus?.enabled
-                  ? t(
-                      lang,
-                      `Firebase Storage सक्रिय है (${storageStatus.bucket})`,
-                      `Firebase Storage Enabled (${storageStatus.bucket})`
-                    )
-                  : t(
-                      lang,
-                      'Firebase Storage अभी प्रोजेक्ट में Enable नहीं है (App Server PDF Upload तुरंत सक्रिय है)',
-                      'Firebase Storage is not enabled yet on this project (App Server PDF Upload is active immediately)'
-                    )}
-              </span>
-            </div>
-            <p className="text-xs leading-relaxed text-[#C7C4B8]">
-              {storageStatus?.enabled
-                ? t(
-                    lang,
-                    'आप सीधे Firebase Storage में PDF अपलोड कर सकते हैं और मेटाडेटा Firestore (cmsPdfs) में सुरक्षित रहेगा। कृपया सुनिश्चित करें कि प्रोजेक्ट के storage.rules नियम Firebase Console में प्रकाशित हैं।',
-                    'You can upload PDFs directly to Firebase Storage with Firestore metadata sync (cmsPdfs). Make sure storage.rules are published in Firebase Console.'
-                  )
-                : t(
-                    lang,
-                    `जाँच के अनुसार बकेट "${storageStatus?.bucket || 'analog-jigsaw-d6t0w.firebasestorage.app'}" अभी प्रोविज़न नहीं है (404)। जब तक आप Firebase Console → Build → Storage → Get Started से Storage Enable नहीं करते, तब तक आप सुरक्षित "App Server Storage" से असली PDF अपलोड कर सकते हैं (मेटाडेटा Firestore में सिंक होता है)।`,
-                    `Live probe found bucket "${storageStatus?.bucket || 'analog-jigsaw-d6t0w.firebasestorage.app'}" is not provisioned yet (404). Until enabled in Firebase Console -> Build -> Storage -> Get Started, use secure "App Server Storage" for real PDF uploads with Firestore metadata sync.`
-                  )}
-            </p>
-            {storageStatus?.detail && (
-              <p className="font-mono-tabular text-[11px] text-[#E8BE59]">
-                {t(lang, 'लाइव जाँच परिणाम:', 'Live Probe Result:')} {storageStatus.detail}
-              </p>
-            )}
-            {storageTestResult && (
-              <div
-                className={`rounded-xl border p-2.5 text-[11px] font-medium ${
-                  storageTestResult.ok
-                    ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
-                    : 'border-rose-500/40 bg-rose-950/35 text-rose-200'
-                }`}
-              >
-                <span className="font-bold">
-                  {t(lang, 'Firebase Storage लाइव टेस्ट:', 'Firebase Storage Live Test:')}{' '}
-                </span>
-                <span>{storageTestResult.message}</span>
-              </div>
-            )}
-            {!storageStatus?.enabled && (
-              <div className="mt-2 rounded-xl border border-[#1E3766] bg-[#071124]/80 p-3 text-[11px] leading-relaxed text-[#C7C4B8]">
-                <p className="font-semibold text-[#F6DC8C]">
-                  {t(lang, 'Firebase Storage सक्षम करने के चरण:', 'Steps to Enable Firebase Storage:')}
-                </p>
-                <ol className="mt-1 list-decimal space-y-0.5 pl-4">
-                  <li>
-                    {t(
-                      lang,
-                      `Firebase Console खोलें → प्रोजेक्ट "${storageStatus?.projectId || 'analog-jigsaw-d6t0w'}" चुनें → Build → Storage → Get Started पर क्लिक करें।`,
-                      `Open Firebase Console -> select project "${storageStatus?.projectId || 'analog-jigsaw-d6t0w'}" -> Build -> Storage -> Get Started.`
-                    )}
-                  </li>
-                  <li>
-                    {t(
-                      lang,
-                      'Production Mode चुनें और बकेट बनाएं, फिर Storage → Rules टैब में इस प्रोजेक्ट की storage.rules फ़ाइल पेस्ट कर Publish करें।',
-                      'Choose Production Mode to create the bucket, then paste this project’s storage.rules into Storage -> Rules and click Publish.'
-                    )}
-                  </li>
-                  <li>
-                    {t(
-                      lang,
-                      'ध्यान दें (Billing): Firebase Cloud Storage सक्रिय करने के लिए Firebase Console में Blaze (Pay-as-you-go) प्लान अपग्रेड आवश्यक होता है (इसमें निःशुल्क दैनिक कोटा शामिल है)। तब तक App Server Storage बिना किसी बिलिंग के तुरंत कार्य करता है।',
-                      'Billing Note: Enabling Firebase Cloud Storage requires upgrading to the Firebase Blaze (pay-as-you-go) plan in Firebase Console (includes a generous free daily tier). Until upgraded, App Server Storage works immediately with Firestore metadata sync.'
-                    )}
-                  </li>
-                  <li>
-                    {t(
-                      lang,
-                      'इसके बाद दाईं ओर "स्थिति पुनः जाँचें" बटन दबाएँ — Firebase Storage विकल्प स्वतः सक्रिय हो जाएगा।',
-                      'Then click "Re-check Status" on the right — Firebase Storage upload will activate automatically.'
-                    )}
-                  </li>
-                </ol>
-              </div>
-            )}
+            </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {!firebaseAdminLinked && onRequestGoogleAdminLink && (
             <button
               type="button"
-              disabled={checkingStorage}
-              onClick={() => void probeStorage()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#1E3766] bg-[#071124] px-3 py-2 text-xs font-semibold text-[#F6DC8C] hover:border-[#D9A93E]/60 whitespace-nowrap"
+              disabled={googleAuthLoading}
+              onClick={onRequestGoogleAdminLink}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-950/30 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-950/50 whitespace-nowrap disabled:opacity-60"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${checkingStorage ? 'animate-spin' : ''}`} />
-              <span>{t(lang, 'स्थिति पुनः जाँचें', 'Re-check Status')}</span>
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>{t(lang, 'Firebase क्लाउड लिंक करें', 'Link Firebase Cloud')}</span>
             </button>
-            <button
-              type="button"
-              disabled={testingStorage}
-              onClick={() => void handleRunLiveStorageTest()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#D9A93E]/50 bg-[#071124] px-3 py-2 text-xs font-semibold text-[#E8BE59] hover:bg-[#102347] whitespace-nowrap disabled:opacity-60"
-            >
-              <Cloud className="h-3.5 w-3.5" />
-              <span>
-                {testingStorage
-                  ? t(lang, 'टेस्ट चल रहा है...', 'Testing...')
-                  : t(lang, 'Storage टेस्ट करें', 'Test Firebase Storage')}
-              </span>
-            </button>
-            {!firebaseAdminLinked && onRequestGoogleAdminLink && (
-              <button
-                type="button"
-                disabled={googleAuthLoading}
-                onClick={onRequestGoogleAdminLink}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-950/30 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-950/50 whitespace-nowrap disabled:opacity-60"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>{t(lang, 'Firebase क्लाउड लिंक करें', 'Link Firebase Cloud')}</span>
-              </button>
-            )}
-          </div>
+          )}
         </div>
       </div>
 
@@ -1333,10 +1144,10 @@ export function AdminPdfCmsManager({
                       <button
                         type="button"
                         onClick={() => openSubjectBookUpload(sub.id, 'complete_book')}
-                        className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-amber-400/60 bg-amber-950/50 px-2.5 py-0.5 text-[11px] font-bold text-amber-200 hover:border-[#E8BE59] hover:text-white shrink-0"
+                        className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-rose-500/60 bg-rose-950/60 px-2.5 py-0.5 text-[11px] font-bold text-rose-300 hover:border-rose-400 hover:text-white shrink-0"
                       >
-                        <Upload className="h-3 w-3 text-[#E8BE59]" />
-                        <span>{t(lang, 'PDF Uplabdh Nahi · Upload', 'PDF Not Available · Upload')}</span>
+                        <Upload className="h-3 w-3 text-rose-300" />
+                        <span>{t(lang, 'PDF Upload Karo', 'PDF Upload Karo')}</span>
                       </button>
                     )}
                   </div>
@@ -1730,47 +1541,14 @@ export function AdminPdfCmsManager({
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="space-y-2 rounded-xl border border-[#1E3766] bg-[#071124] p-4">
             <p className="text-xs font-semibold text-[#F6DC8C]">
-              {t(lang, 'PDF स्टोरेज स्थान चुनें', 'Choose PDF Storage Destination')}
+              {t(lang, 'PDF स्टोरेज', 'PDF Storage')}
             </p>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => setStorageProvider('server')}
-                className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-xs transition-colors ${
-                  storageProvider === 'server'
-                    ? 'border-[#D9A93E] bg-[#0B1830] text-[#F6DC8C]'
-                    : 'border-[#1E3766] text-[#959BB0] hover:text-white'
-                }`}
-              >
-                <HardDrive className="h-4 w-4 shrink-0 text-[#E8BE59]" />
-                <div>
-                  <p className="font-semibold">{t(lang, 'App Server Storage', 'App Server Storage')}</p>
-                  <p className="text-[10px] text-emerald-300">{t(lang, 'तुरंत सक्रिय + प्रीमीयम लॉक', 'Active now + Premium lock')}</p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                disabled={!storageStatus?.enabled}
-                onClick={() => setStorageProvider('firebase')}
-                className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-xs transition-colors ${
-                  !storageStatus?.enabled
-                    ? 'cursor-not-allowed border-[#1E3766]/60 bg-[#071124]/60 text-[#6E7790]'
-                    : storageProvider === 'firebase'
-                      ? 'border-emerald-400 bg-emerald-950/30 text-emerald-200'
-                      : 'border-[#1E3766] text-[#959BB0] hover:text-white'
-                }`}
-              >
-                <Cloud className="h-4 w-4 shrink-0" />
-                <div>
-                  <p className="font-semibold">Firebase Storage</p>
-                  <p className="text-[10px]">
-                    {storageStatus?.enabled
-                      ? t(lang, 'सक्रिय — सीधा क्लाउड अपलोड', 'Enabled — Direct Cloud Upload')
-                      : t(lang, 'Console में Enable करना शेष', 'Enable in Console first')}
-                  </p>
-                </div>
-              </button>
+            <div className="flex items-center gap-2 rounded-xl border border-[#D9A93E] bg-[#0B1830] px-3 py-2.5 text-left text-xs text-[#F6DC8C]">
+              <HardDrive className="h-4 w-4 shrink-0 text-[#E8BE59]" />
+              <div>
+                <p className="font-semibold">{t(lang, 'App Server Storage', 'App Server Storage')}</p>
+                <p className="text-[10px] text-emerald-300">{t(lang, 'तुरंत सक्रिय + प्रीमीयम लॉक', 'Active now + Premium lock')}</p>
+              </div>
             </div>
           </div>
 

@@ -435,14 +435,14 @@ export function AdminBooksManager({
                       className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold shrink-0 ${
                         row.completeBook || row.chapterBookCount > 0
                           ? 'bg-emerald-950/70 text-emerald-300'
-                          : 'bg-amber-950/60 text-amber-200'
+                          : 'border border-rose-500/50 bg-rose-950/70 text-rose-300'
                       }`}
                     >
                       {row.completeBook
                         ? 'Complete Book Live'
                         : row.chapterBookCount > 0
                           ? `Published (${row.chapterBookCount}/${row.totalChapters})`
-                          : t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}
+                          : 'PDF Upload Karo'}
                     </span>
                   </div>
 

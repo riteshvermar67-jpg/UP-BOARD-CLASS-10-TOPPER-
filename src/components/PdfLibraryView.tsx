@@ -107,9 +107,10 @@ export function PdfLibraryView({
     setLoading(true);
     setLoadError('');
     try {
+      const cacheBust = Date.now();
       const [pdfRes, chRes] = await Promise.all([
-        apiRequest<{ pdfs: CmsPdfItem[] }>('/api/pdfs-library'),
-        apiRequest<{ chapters: ChapterItem[] }>('/api/chapters'),
+        apiRequest<{ pdfs: CmsPdfItem[] }>(`/api/pdfs-library?t=${cacheBust}`, { cache: 'no-store' }),
+        apiRequest<{ chapters: ChapterItem[] }>(`/api/chapters?t=${cacheBust}`, { cache: 'no-store' }),
       ]);
       setBasePdfs(pdfRes.pdfs || []);
       setBaseChapters(chRes.chapters || []);

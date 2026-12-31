@@ -201,46 +201,47 @@ function AdminInlineChapterPdfControlsInner({
         }
         let liveSynced = true;
         const savedPdf = uploadedResp?.pdf;
-        if (savedPdf?.id) {
-          if (isCurrentUserOwnerAdminFirebase()) {
-            const actualProvider =
-              savedPdf.storage_provider === 'supabase'
-                ? 'supabase'
-                : savedPdf.storage_provider === 'firebase'
-                  ? 'firebase'
-                  : 'server';
-            const resolvedUrl =
-              actualProvider === 'supabase' || actualProvider === 'firebase'
-                ? savedPdf.storage_url || undefined
-                : savedPdf.storage_url ||
-                  (savedPdf.pdf_filename
-                    ? `${window.location.origin}/api/pdfs/${savedPdf.pdf_filename}?mode=view`
-                    : undefined);
-            await syncCmsPdfToFirestore(savedPdf.id, {
-              title: savedPdf.title,
-              description: savedPdf.description,
-              subject: savedPdf.subject,
-              chapterId: savedPdf.chapter_id,
-              chapter: savedPdf.chapter,
-              examYear: savedPdf.exam_year,
-              contentType: savedPdf.content_type,
-              storageProvider: actualProvider,
-              pdfFilename: actualProvider === 'server' ? savedPdf.pdf_filename : null,
-              pdfOriginalName: savedPdf.pdf_original_name,
-              storagePath: savedPdf.storage_path,
-              storageUrl: resolvedUrl,
-              fileSizeBytes: savedPdf.file_size_bytes,
-              fileHash: savedPdf.file_hash,
-              source: savedPdf.source,
-              verified: savedPdf.verified,
-              published: savedPdf.published,
-              isPremium: savedPdf.is_premium === 1,
-            }).catch(() => {
-              liveSynced = false;
-            });
-          } else {
+        if (!savedPdf?.id) {
+          throw new Error('Upload Fail - Dobara Koshish Karo');
+        }
+        if (isCurrentUserOwnerAdminFirebase()) {
+          const actualProvider =
+            savedPdf.storage_provider === 'supabase'
+              ? 'supabase'
+              : savedPdf.storage_provider === 'firebase'
+                ? 'firebase'
+                : 'server';
+          const resolvedUrl =
+            actualProvider === 'supabase' || actualProvider === 'firebase'
+              ? savedPdf.storage_url || undefined
+              : savedPdf.storage_url ||
+                (savedPdf.pdf_filename
+                  ? `${window.location.origin}/api/pdfs/${savedPdf.pdf_filename}?mode=view`
+                  : undefined);
+          await syncCmsPdfToFirestore(savedPdf.id, {
+            title: savedPdf.title,
+            description: savedPdf.description,
+            subject: savedPdf.subject,
+            chapterId: savedPdf.chapter_id,
+            chapter: savedPdf.chapter,
+            examYear: savedPdf.exam_year,
+            contentType: savedPdf.content_type,
+            storageProvider: actualProvider,
+            pdfFilename: actualProvider === 'server' ? savedPdf.pdf_filename : null,
+            pdfOriginalName: savedPdf.pdf_original_name,
+            storagePath: savedPdf.storage_path,
+            storageUrl: resolvedUrl,
+            fileSizeBytes: savedPdf.file_size_bytes,
+            fileHash: savedPdf.file_hash,
+            source: savedPdf.source,
+            verified: savedPdf.verified,
+            published: savedPdf.published,
+            isPremium: savedPdf.is_premium === 1,
+          }).catch(() => {
             liveSynced = false;
-          }
+          });
+        } else {
+          liveSynced = false;
         }
         resetForm();
         setAddOpen(false);
@@ -300,9 +301,12 @@ function AdminInlineChapterPdfControlsInner({
       setNotice({ type: 'ok', text: 'PDF Uplabdh! Isi chapter me lag gayi.' });
       emitUpdate();
     } catch (err: any) {
+      const rawMsg = err?.message || '';
       setNotice({
         type: 'err',
-        text: err?.message || 'Upload karne me samasya aayi. Dobara try karein.',
+        text: rawMsg.includes('Upload Fail')
+          ? rawMsg
+          : `Upload Fail - Dobara Koshish Karo${rawMsg ? ` (${rawMsg})` : ''}`,
       });
     } finally {
       setBusy(false);

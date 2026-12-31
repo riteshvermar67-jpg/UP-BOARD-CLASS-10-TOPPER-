@@ -556,6 +556,18 @@ db.exec(`
     FOREIGN KEY (test_id) REFERENCES online_tests(id) ON DELETE CASCADE
   );
 
+  CREATE TABLE IF NOT EXISTS server_uploaded_files (
+    filename TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'pdf',
+    original_name TEXT NOT NULL DEFAULT '',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    mime_type TEXT NOT NULL DEFAULT 'application/pdf',
+    file_hash TEXT NOT NULL DEFAULT '',
+    is_premium INTEGER NOT NULL DEFAULT 1,
+    published INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
   CREATE TABLE IF NOT EXISTS cms_pdfs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
@@ -3661,6 +3673,114 @@ app.get('/api/auth/me', (req, res) => {
   res.json({ user: req.authCtx?.user || null });
 });
 
+// --- Single-Source-of-Truth Premium Refresh from Firestore students/{uid} ---
+// Cryptographically verifies the student's OWN Firebase ID token, reads their own
+// students/{uid} document directly from Firestore REST API (rules forbid student edits
+// to subscriptionStatus), and reconciles local SQLite status immediately.
+app.post('/api/auth/refresh-premium', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const authCtx = req.authCtx;
+  if (!authCtx || authCtx.role !== 'student' || !authCtx.userId) {
+    res.status(401).json({ error: 'कृपया पहले लॉगिन करें।' });
+    return;
+  }
+
+  const idToken = String(req.body?.idToken || '').trim();
+  if (!idToken || idToken.length < 40) {
+    res.json({ user: authCtx.user, source: 'session' });
+    return;
+  }
+
+  const verified = await verifyFirebaseIdToken(idToken);
+  if (!verified || !verified.uid) {
+    res.status(401).json({ error: 'अमान्य Firebase सत्र।' });
+    return;
+  }
+
+  const currentRow = db
+    .prepare('SELECT id, firebase_uid FROM users WHERE id = ? LIMIT 1')
+    .get(authCtx.userId) as { id: number; firebase_uid: string | null } | undefined;
+  if (!currentRow) {
+    res.status(404).json({ error: 'छात्र खाता नहीं मिला।' });
+    return;
+  }
+  // Strictly enforce account identity: never let one Firebase UID sync into another student's row
+  if (!currentRow.firebase_uid || currentRow.firebase_uid !== verified.uid) {
+    res.status(403).json({ error: 'खाता पहचान मेल नहीं खाई।' });
+    return;
+  }
+
+  const projectId = getActiveFirebaseProjectId();
+  let databaseId = '(default)';
+  try {
+    const fbCfgPath = path.resolve(ROOT_DIR, 'firebase-applet-config.json');
+    if (fs.existsSync(fbCfgPath)) {
+      const parsedCfg = JSON.parse(fs.readFileSync(fbCfgPath, 'utf8')) as { firestoreDatabaseId?: string };
+      if (parsedCfg.firestoreDatabaseId) databaseId = String(parsedCfg.firestoreDatabaseId).trim();
+    }
+  } catch {
+    // keep default
+  }
+  if (!projectId) {
+    res.json({ user: authCtx.user, source: 'session' });
+    return;
+  }
+
+  const fsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/students/${encodeURIComponent(verified.uid)}`;
+  try {
+    const fsRes = await fetch(fsUrl, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Cache-Control': 'no-store',
+      },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!fsRes.ok) {
+      res.json({ user: authCtx.user, source: 'session' });
+      return;
+    }
+    const docJson = (await fsRes.json()) as {
+      fields?: Record<string, { stringValue?: string }>;
+    };
+    const fields = docJson?.fields || {};
+    const fsSubStatus = String(fields.subscriptionStatus?.stringValue || 'free').trim().toLowerCase();
+    const fsExpiresAt = String(fields.subscriptionExpiresAt?.stringValue || '').trim() || null;
+    const fsAccountStatus = String(fields.accountStatus?.stringValue || 'active').trim().toLowerCase();
+
+    const expiryMs = fsExpiresAt ? new Date(fsExpiresAt).getTime() : 0;
+    const isNotExpired = !fsExpiresAt || !Number.isFinite(expiryMs) || expiryMs > Date.now();
+    const effectiveActive = fsAccountStatus !== 'inactive' && fsSubStatus === 'active' && isNotExpired;
+    const effectiveExpires = effectiveActive
+      ? fsExpiresAt || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
+      : null;
+
+    if (effectiveActive) {
+      db.prepare(
+        "UPDATE users SET subscription_status = 'active', payment_request_status = 'active', rejection_reason = '', subscription_expires_at = ?, account_status = 'active' WHERE id = ?"
+      ).run(effectiveExpires, currentRow.id);
+    } else if (fsAccountStatus === 'inactive') {
+      db.prepare(
+        "UPDATE users SET account_status = 'inactive', subscription_status = 'free', subscription_expires_at = NULL WHERE id = ?"
+      ).run(currentRow.id);
+    } else {
+      db.prepare(
+        "UPDATE users SET subscription_status = 'free', subscription_expires_at = NULL WHERE id = ?"
+      ).run(currentRow.id);
+    }
+
+    const refreshed = db
+      .prepare(
+        "SELECT id, name, email, phone, photo_url, class_name, role, account_status, subscription_status, COALESCE(payment_request_status, 'free') as payment_request_status, COALESCE(rejection_reason, '') as rejection_reason, subscription_expires_at, COALESCE(subscription_status_12, 'free') as subscription_status_12, COALESCE(payment_request_status_12, 'free') as payment_request_status_12, COALESCE(rejection_reason_12, '') as rejection_reason_12, subscription_expires_at_12, created_at, firebase_uid FROM users WHERE id = ?"
+      )
+      .get(currentRow.id);
+
+    res.json({ user: refreshed ? { ...refreshed, role: 'student' } : null, source: 'firestore' });
+  } catch {
+    res.json({ user: authCtx.user, source: 'session' });
+  }
+});
+
 // --- Device-Isolated Student Name + Mobile Login (No OTP, Never Fetches Other Users by Phone) ---
 app.post('/api/auth/phone-login', authRateLimit, async (req, res) => {
   const rawName = String(req.body?.name || '').trim().slice(0, 80);
@@ -3679,12 +3799,13 @@ app.post('/api/auth/phone-login', authRateLimit, async (req, res) => {
     return;
   }
 
-  // Strictly isolate login to this phone using a random device key.
-  // Never look up existing student or admin accounts by phone number!
+  // Strictly isolate login to THIS phone + THIS student's name & mobile number.
+  // Different names/numbers on the same phone NEVER share or mix Premium accounts!
   const effectiveDeviceKey = /^[a-zA-Z0-9_-]{16,128}$/.test(rawDeviceKey)
     ? rawDeviceKey
     : crypto.randomBytes(18).toString('hex');
-  const deviceHash = sha256(`device-login:${effectiveDeviceKey}`).slice(0, 32);
+  const normalizedNameKey = rawName.toLowerCase().replace(/\s+/g, ' ').trim();
+  const deviceHash = sha256(`device-login:${effectiveDeviceKey}:${rawDigits}:${normalizedNameKey}`).slice(0, 32);
   const deviceEmail = `device_${deviceHash}@device.local`;
 
   const existing = db
@@ -4868,6 +4989,7 @@ function ensureClass10SubjectMockTests(database: Database.Database): void {
 }
 
 app.get('/api/subjects/:subjectId/chapters', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const subjectId = String(req.params.subjectId || '');
   if (!VALID_SUBJECTS.has(subjectId as any)) {
     res.status(404).json({ error: 'विषय नहीं मिला (Subject not found).' });
@@ -4896,9 +5018,38 @@ app.get('/api/subjects/:subjectId/chapters', (req, res) => {
     )
     .all(subjectId);
 
+  const realBookPdfRows = db
+    .prepare(
+      `SELECT id, subject, content_type, storage_provider, pdf_filename, storage_path, storage_url, is_admin_uploaded, chapter_id
+       FROM cms_pdfs
+       WHERE subject = ? AND content_type = 'book' AND published = 1 AND chapter_id IS NOT NULL`
+    )
+    .all(subjectId) as any[];
+
+  const bookPdfCountByChapter = new Map<number, number>();
+  for (const row of realBookPdfRows) {
+    if (!isRealAdminUploadedCmsPdf(row)) continue;
+    const chId = Number(row.chapter_id || 0);
+    if (chId > 0) {
+      bookPdfCountByChapter.set(chId, (bookPdfCountByChapter.get(chId) || 0) + 1);
+    }
+  }
+
+  const enrichedChapters = (chapters as any[]).map((ch) => {
+    const cmsBookCount = bookPdfCountByChapter.get(Number(ch.id)) || 0;
+    const matPdfCount = Number(ch.pdf_count || 0);
+    const totalPdfCount = Math.max(matPdfCount, cmsBookCount);
+    return {
+      ...ch,
+      pdf_count: totalPdfCount,
+      book_pdf_count: cmsBookCount,
+      has_book_pdf: cmsBookCount > 0,
+    };
+  });
+
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
-  res.json({ chapters });
+  res.json({ chapters: enrichedChapters });
 });
 
 app.get('/api/chapters/:chapterId/study-extras', requireStudent, (req, res) => {
@@ -5330,6 +5481,24 @@ app.get('/api/pdfs/:filename', (req, res) => {
         is_premium: paperPdf.is_premium,
         pdf_original_name: `UPMSP-${paperPdf.year}-${paperPdf.subject}${codeSlug ? '-' + codeSlug : ''}.pdf`,
         published: paperPdf.published,
+      };
+    }
+  }
+
+  if (!record) {
+    const srvFile = db
+      .prepare(
+        'SELECT filename, original_name, is_premium, published FROM server_uploaded_files WHERE filename = ? LIMIT 1'
+      )
+      .get(filename) as
+      | { filename: string; original_name: string; is_premium: number; published: number }
+      | undefined;
+    if (srvFile) {
+      record = {
+        id: 0,
+        is_premium: Number(srvFile.is_premium ?? 1),
+        pdf_original_name: srvFile.original_name || filename,
+        published: Number(srvFile.published ?? 1),
       };
     }
   }
@@ -9009,7 +9178,7 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
 
   const rows = db
     .prepare(
-      `SELECT u.id, u.name, u.phone, u.email,
+      `SELECT u.id, u.name, u.phone, u.email, u.firebase_uid,
               COALESCE(NULLIF(u.class_name, ''), 'Class 10') as class_name,
               u.created_at, u.last_login_at,
               u.subscription_status,
@@ -9032,6 +9201,7 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
     name: string;
     phone: string;
     email: string;
+    firebase_uid: string | null;
     class_name: string;
     created_at: string;
     last_login_at: string | null;
@@ -9123,6 +9293,7 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
       name: sr?.full_name || r.name,
       phone: sr?.phone || r.phone,
       email: sr?.email || r.email,
+      firebase_uid: r.firebase_uid || null,
       class_name: normalizedClass,
       created_at: sr?.created_at || r.created_at,
       last_login_at: sr?.last_login_at || r.last_login_at || r.created_at,
@@ -9168,8 +9339,8 @@ app.post('/api/admin/students/:id/toggle-premium', requireAdmin, (req, res) => {
   }
 
   const student = db
-    .prepare("SELECT id, name, phone FROM users WHERE id = ? AND role = 'student'")
-    .get(studentId) as { id: number; name: string; phone: string } | undefined;
+    .prepare("SELECT id, name, phone, firebase_uid FROM users WHERE id = ? AND role = 'student'")
+    .get(studentId) as { id: number; name: string; phone: string; firebase_uid?: string | null } | undefined;
   if (!student) {
     res.status(404).json({ error: 'छात्र नहीं मिला।' });
     return;
@@ -9228,6 +9399,8 @@ app.post('/api/admin/students/:id/toggle-premium', requireAdmin, (req, res) => {
   res.json({
     ok: true,
     student_id: studentId,
+    student_firebase_uid: student.firebase_uid || null,
+    subscription_expires_at: action === 'activate' ? permExpiry : null,
     class_level: '10',
     computed_status: action === 'activate' ? 'ACTIVE' : action === 'reject' ? 'REJECTED' : 'FREE',
   });
@@ -11086,7 +11259,24 @@ app.get('/api/quick-items/:id/pdf', async (req, res) => {
 
   const rawPdfUrl = sanitizeQuickPdfUrl(row.pdf_url);
   if (!rawPdfUrl) {
-    res.status(404).json({ error: 'PDF लिंक उपलब्ध नहीं है।' });
+    res.status(404).json({ error: 'PDF Abhi Upload Nahi Hua' });
+    return;
+  }
+
+  // If stored on App Server Storage (/api/pdfs/<filename>.pdf), stream it directly after Premium/Admin verification
+  const localPdfMatch = rawPdfUrl.match(/^\/api\/pdfs\/([a-zA-Z0-9._\-]+\.pdf)(?:\?.*)?$/i);
+  if (localPdfMatch) {
+    const localName = path.basename(localPdfMatch[1]);
+    const localPath = path.resolve(UPLOAD_PDF_DIR, localName);
+    if (!localName.includes('..') && localPath.startsWith(UPLOAD_PDF_DIR + path.sep) && fs.existsSync(localPath)) {
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${localName}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.sendFile(localPath);
+      return;
+    }
+    res.status(404).json({ error: 'PDF Abhi Upload Nahi Hua' });
     return;
   }
 
@@ -17952,7 +18142,7 @@ app.get('/api/book-library/summary', (req, res) => {
     const chRow = chapterCounts.find((c) => c.subject_id === sub.id);
     const totalChapters = chRow ? Number(chRow.total_chapters) : 0;
 
-    const subPdfs = cmsPdfRows.filter((p) => p.subject === sub.id);
+    const subPdfs = cmsPdfRows.filter((p) => p.subject === sub.id && isRealAdminUploadedCmsPdf(p));
     const subBookPdfs = subPdfs.filter((p) => p.content_type === 'book');
     const subNotesPdfs = subPdfs.filter((p) => p.content_type === 'notes');
     const subMats = matRows.filter((m) => m.subject_id === sub.id);
@@ -18028,6 +18218,7 @@ app.get('/api/book-library/summary', (req, res) => {
     };
   });
 
+  res.setHeader('Cache-Control', 'no-store');
   res.json({ summaries });
 });
 
@@ -19307,34 +19498,20 @@ app.post('/api/admin/chapter-book-upload', requireAdmin, chapterBookMediaUpload.
       fileSizeBytes = buf.length;
       fileHash = crypto.createHash('sha256').update(buf).digest('hex');
 
-      // Prefer uploading directly to Supabase 'pdfs' bucket when admin client is configured;
-      // only save to DB after the upload succeeds!
-      let uploadedToSupabase = false;
-      if (getSupabaseServerAdminClient()) {
-        try {
-          const supaUp = await uploadChapterFileToSupabasePdfsBucket({
-            classLevel: '10',
-            subject,
-            chapterNumber: chRow.chapter_number,
-            buffer: buf,
-            ext,
-            mimeType,
-          });
-          storageProvider = 'supabase';
-          storagePath = supaUp.storagePath;
-          storageUrl = supaUp.publicUrl;
-          uploadedToSupabase = true;
-        } catch (supaErr: any) {
-          console.warn('[Chapter Book Upload] Supabase bucket upload failed, saving verified local copy:', supaErr?.message || supaErr);
-        }
-      }
-      if (!uploadedToSupabase) {
-        const safeName = `${crypto.randomUUID()}${ext}`;
-        const savePath = path.resolve(UPLOAD_PDF_DIR, safeName);
-        fs.writeFileSync(savePath, buf);
-        storageProvider = 'server';
-        storagePath = safeName;
-        storageUrl = `/api/pdfs/${encodeURIComponent(safeName)}?mode=view`;
+      // Save directly to verified App Server Storage (zero dependency on Firebase Storage / private Supabase buckets).
+      const safeName = `${crypto.randomUUID()}${ext}`;
+      const savePath = path.resolve(UPLOAD_PDF_DIR, safeName);
+      fs.writeFileSync(savePath, buf);
+      storageProvider = 'server';
+      storagePath = safeName;
+      storageUrl = `/api/pdfs/${encodeURIComponent(safeName)}?mode=view`;
+      try {
+        db.prepare(
+          `INSERT OR REPLACE INTO server_uploaded_files (filename, kind, original_name, size_bytes, mime_type, file_hash, is_premium, published)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1)`
+        ).run(safeName, isPdfMagic ? 'pdf' : 'photo', pdfOriginalName, fileSizeBytes, mimeType, fileHash, isPremium);
+      } catch {
+        // non-fatal; cms_pdfs row also authorizes serving
       }
     } else {
       res.status(400).json({ error: 'कृपया PDF या Photo फ़ाइल चुनें।' });
@@ -21269,7 +21446,14 @@ enforceClass10FreePremiumRules();
 registerClass12Routes(app, db, requireStudent, requireAdmin, (userId) => {
   void syncStudentToSupabaseSafely(userId);
 });
-registerChunkedUploadRoutes(app, requireAdmin);
+registerChunkedUploadRoutes(app, requireAdmin, (info) => {
+  if (info.target === 'pdf' && info.kind === 'pdf') {
+    db.prepare(
+      `INSERT OR REPLACE INTO server_uploaded_files (filename, kind, original_name, size_bytes, mime_type, file_hash, is_premium, published)
+       VALUES (?, 'pdf', ?, ?, ?, ?, 1, 1)`
+    ).run(info.filename, info.originalName, info.sizeBytes, info.mimeType, info.fileHash);
+  }
+});
 
 // Clean JSON 404 for unmatched /api/* routes (prevents SPA HTML fallback)
 app.use('/api', (_req, res) => {

@@ -110,7 +110,7 @@ export function OfficialTextbookCatalogSection({
     return () => {
       cancelled = true;
     };
-  }, [fixedSubjectId, uploadedPdfs?.length, catalogTick]);
+  }, [fixedSubjectId, uploadedPdfs?.length, catalogTick, hasPremium, isAdmin]);
 
   const chapterNumById = useMemo(() => {
     const map = new Map<number, number>();
@@ -482,10 +482,19 @@ export function OfficialTextbookCatalogSection({
                         <CheckCircle2 className="h-3 w-3 shrink-0" />
                         <span>{t(lang, 'PDF उपलब्ध / Available', 'PDF Available')}</span>
                       </span>
+                    ) : isAdmin ? (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-2 py-0.5 font-bold text-[#F6DC8C]">
+                        <span>PDF Upload Karo</span>
+                      </span>
+                    ) : !canAccessPremiumBooks ? (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-[#D9A93E]/50 bg-[#D9A93E]/15 px-2 py-0.5 font-bold text-[#F6DC8C]">
+                        <Lock className="h-3 w-3 shrink-0" />
+                        <span>Premium - 49</span>
+                      </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-950/60 px-2 py-0.5 font-bold text-amber-300">
                         <AlertCircle className="h-3 w-3 shrink-0" />
-                        <span>{t(lang, 'PDF अनुपलब्ध (Unavailable)', 'Unavailable Online')}</span>
+                        <span>{t(lang, 'PDF Jaldi Aa Raha Hai', 'PDF Coming Soon')}</span>
                       </span>
                     )}
                   </div>
@@ -765,10 +774,19 @@ export function OfficialTextbookCatalogSection({
                                       <CheckCircle2 className="h-3 w-3" />
                                       <span>{t(lang, 'आधिकारिक उपलब्ध', 'Available')}</span>
                                     </span>
+                                  ) : isAdmin ? (
+                                    <span className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-1.5 py-0.5 font-bold text-[#F6DC8C]">
+                                      <span>PDF Upload Karo</span>
+                                    </span>
+                                  ) : !canAccessPremiumBooks && ch.chapterNumber !== 1 ? (
+                                    <span className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/50 bg-[#D9A93E]/15 px-1.5 py-0.5 font-bold text-[#F6DC8C]">
+                                      <Lock className="h-3 w-3" />
+                                      <span>Premium - 49</span>
+                                    </span>
                                   ) : (
                                     <span className="inline-flex items-center gap-1 font-bold text-amber-300">
                                       <AlertCircle className="h-3 w-3" />
-                                      <span>{t(lang, 'PDF अनुपलब्ध', 'Unavailable')}</span>
+                                      <span>{t(lang, 'PDF Jaldi Aa Raha Hai', 'PDF Coming Soon')}</span>
                                     </span>
                                   )}
                                   {ch.ncertCode && (
@@ -789,7 +807,7 @@ export function OfficialTextbookCatalogSection({
                                       className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"
                                     >
                                       <Lock className="h-3 w-3" />
-                                      <span>{t(lang, 'अनलॉक PDF', 'Unlock PDF')}</span>
+                                      <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                     </button>
                                   ) : (
                                     <button
@@ -810,7 +828,7 @@ export function OfficialTextbookCatalogSection({
                                       className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"
                                     >
                                       <Lock className="h-3 w-3" />
-                                      <span>{t(lang, 'अनलॉक PDF', 'Unlock PDF')}</span>
+                                      <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                     </button>
                                   ) : (
                                     <a
@@ -824,9 +842,28 @@ export function OfficialTextbookCatalogSection({
                                     </a>
                                   );
                                 }
+                                if (isAdmin) {
+                                  return (
+                                    <span className="inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1 rounded-lg border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-2.5 text-[11px] font-bold text-[#F6DC8C]">
+                                      <span>PDF Upload Karo</span>
+                                    </span>
+                                  );
+                                }
+                                if (isChapterBookLocked) {
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => onLockedClick?.()}
+                                      className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"
+                                    >
+                                      <Lock className="h-3 w-3" />
+                                      <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
+                                    </button>
+                                  );
+                                }
                                 return (
                                   <span className="inline-flex min-h-[34px] shrink-0 items-center justify-center rounded-lg border border-amber-500/35 bg-amber-950/30 px-2.5 text-[11px] font-semibold text-amber-200">
-                                    {t(lang, 'उपलब्ध नहीं', 'Unavailable')}
+                                    {t(lang, 'PDF Jaldi Aa Raha Hai', 'PDF Coming Soon')}
                                   </span>
                                 );
                               })()}

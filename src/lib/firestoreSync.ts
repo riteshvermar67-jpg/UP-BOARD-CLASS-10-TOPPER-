@@ -4,9 +4,11 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   increment,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -165,6 +167,67 @@ export async function loadStudentProfileFromFirestore(
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
+}
+
+export function isFirestoreStudentPremiumActive(
+  profile: Pick<FirestoreStudentDoc, 'subscriptionStatus' | 'subscriptionExpiresAt' | 'accountStatus'> | null | undefined
+): boolean {
+  if (!profile) return false;
+  if (profile.accountStatus === 'inactive') return false;
+  if (profile.subscriptionStatus !== 'active') return false;
+  if (!profile.subscriptionExpiresAt) return true;
+  const expiryMs = new Date(profile.subscriptionExpiresAt).getTime();
+  return !Number.isFinite(expiryMs) || expiryMs > Date.now();
+}
+
+export async function loadFreshStudentProfileFromFirestore(
+  uid: string
+): Promise<FirestoreStudentDoc | null> {
+  const cleanUid = clamp(uid, 128);
+  if (!cleanUid) return null;
+  const path = `students/${cleanUid}`;
+  try {
+    const ref = doc(db, 'students', cleanUid);
+    const snap = await getDocFromServer(ref);
+    if (!snap.exists()) {
+      return null;
+    }
+    return mapStudentSnapshot(cleanUid, snap.data() as Record<string, unknown>);
+  } catch (err) {
+    // Fallback to standard getDoc only when offline/transient network issue
+    try {
+      const ref = doc(db, 'students', cleanUid);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return null;
+      return mapStudentSnapshot(cleanUid, snap.data() as Record<string, unknown>);
+    } catch {
+      handleFirestoreError(err, OperationType.GET, path);
+    }
+  }
+}
+
+export function subscribeStudentProfileFromFirestore(
+  uid: string,
+  onProfile: (profile: FirestoreStudentDoc | null) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const cleanUid = clamp(uid, 128);
+  if (!cleanUid) return () => {};
+  const ref = doc(db, 'students', cleanUid);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onProfile(null);
+        return;
+      }
+      onProfile(mapStudentSnapshot(cleanUid, snap.data() as Record<string, unknown>));
+    },
+    (err) => {
+      console.warn('[Firestore student live listener]', err);
+      onError?.(err);
+    }
+  );
 }
 
 export async function ensureStudentDocInFirestore(
@@ -717,13 +780,13 @@ export async function syncStudentSubToFirestore(
   firebaseUid: string | null | undefined,
   action: 'activate' | 'revoke',
   expiresAt?: string | null
-): Promise<void> {
-  if (!firebaseUid) return;
+): Promise<boolean> {
+  if (!firebaseUid) return false;
   const path = `students/${firebaseUid}`;
   try {
     const ref = doc(db, 'students', firebaseUid);
     const snap = await getDoc(ref);
-    if (!snap.exists()) return;
+    if (!snap.exists()) return false;
     const updates: Record<string, unknown> = {
       subscriptionStatus: action === 'activate' ? 'active' : 'free',
       updatedAt: serverTimestamp(),
@@ -732,6 +795,7 @@ export async function syncStudentSubToFirestore(
       updates.subscriptionExpiresAt = clamp(expiresAt, 64);
     }
     await updateDoc(ref, updates);
+    return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

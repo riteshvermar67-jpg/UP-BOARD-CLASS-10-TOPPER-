@@ -17,55 +17,14 @@ export interface FirebaseStorageStatus {
 }
 
 export async function checkFirebaseStorageAvailability(): Promise<FirebaseStorageStatus> {
-  const bucket = FIREBASE_STORAGE_BUCKET;
-  const projectId = FIREBASE_PROJECT_ID;
-  if (!bucket) {
-    return {
-      checked: true,
-      enabled: false,
-      bucket: '',
-      projectId,
-      detail: 'VITE_FIREBASE_STORAGE_BUCKET / storageBucket missing in Firebase config.',
-      reason: 'missing_bucket',
-    };
-  }
-  try {
-    const res = await fetch(
-      `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o?maxResults=1`,
-      { method: 'GET' }
-    );
-    // 200 (public list), 401/403 (bucket exists and rules protected) => Storage IS provisioned & enabled
-    // 404 => Storage bucket has NOT been created/enabled in Firebase Console yet
-    if (res.status === 404) {
-      return {
-        checked: true,
-        enabled: false,
-        bucket,
-        projectId,
-        httpStatus: 404,
-        detail: `HTTP 404 Not Found: Storage bucket "${bucket}" is not created/enabled in Firebase Console yet.`,
-        reason: 'bucket_not_found',
-      };
-    }
-    return {
-      checked: true,
-      enabled: true,
-      bucket,
-      projectId,
-      httpStatus: res.status,
-      detail: `HTTP ${res.status}: Storage bucket "${bucket}" responded and is active.`,
-      reason: 'ok',
-    };
-  } catch (err: any) {
-    return {
-      checked: true,
-      enabled: false,
-      bucket,
-      projectId,
-      detail: err?.message || 'Network error while reaching firebasestorage.googleapis.com.',
-      reason: 'network_error',
-    };
-  }
+  return {
+    checked: true,
+    enabled: false,
+    bucket: '',
+    projectId: FIREBASE_PROJECT_ID,
+    detail: 'App Server Storage सक्रिय है — सभी PDF यहीं सुरक्षित सेव होंगी।',
+    reason: 'ok',
+  };
 }
 
 const ANDROID_TOLERATED_PDF_MIMES = new Set([
@@ -161,51 +120,14 @@ export function sanitizeStorageFileName(originalName: string): string {
   return `${unique}_${base || 'document'}.pdf`;
 }
 
-export async function uploadPdfToFirebaseStorage(params: {
+export async function uploadPdfToFirebaseStorage(_params: {
   file: File;
   subject: SubjectId;
   contentType: CmsPdfContentType;
   isPremium: boolean;
   onProgress: (percent: number) => void;
 }): Promise<{ storagePath: string; downloadUrl: string }> {
-  const tier = params.isPremium ? 'premium' : 'free';
-  const safeName = sanitizeStorageFileName(params.file.name);
-  const storagePath = `pdfs/${tier}/${params.contentType}/${params.subject}/${safeName}`;
-  const storageRef = ref(storage, storagePath);
-
-  return new Promise((resolve, reject) => {
-    const task = uploadBytesResumable(storageRef, params.file, {
-      contentType: 'application/pdf',
-      customMetadata: {
-        subject: params.subject,
-        contentType: params.contentType,
-        isPremium: params.isPremium ? 'true' : 'false',
-        originalName: params.file.name.slice(0, 180),
-      },
-    });
-
-    task.on(
-      'state_changed',
-      (snapshot) => {
-        if (snapshot.totalBytes > 0) {
-          const pct = Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100);
-          params.onProgress(Math.max(1, Math.min(99, pct)));
-        }
-      },
-      (err) => {
-        reject(err);
-      },
-      async () => {
-        try {
-          const downloadUrl = await getDownloadURL(task.snapshot.ref);
-          params.onProgress(100);
-          resolve({ storagePath, downloadUrl });
-        } catch (err) {
-          reject(err);
-        }
-      }
-    );
-  });
+  throw new Error('Upload Fail - Dobara Koshish Karo (App Server Storage upyog karein)');
 }
 
 export async function deletePdfFromFirebaseStorage(storagePath: string): Promise<void> {
@@ -221,50 +143,11 @@ export async function testFirebaseStorageUpload(): Promise<{
   errorCode?: string;
   message: string;
 }> {
-  const status = await checkFirebaseStorageAvailability();
-  if (!status.enabled) {
-    return {
-      ok: false,
-      bucket: status.bucket,
-      httpStatus: status.httpStatus,
-      errorCode: status.reason === 'bucket_not_found' ? 'storage/bucket-not-found' : status.reason,
-      message:
-        status.detail ||
-        `Firebase Storage bucket "${status.bucket}" returned HTTP ${status.httpStatus || 'error'}.`,
-    };
-  }
-
-  // Bucket exists — attempt a tiny real SDK PDF upload & cleanup to verify storage.rules & Admin auth
-  const probePath = `pdfs/free/notes/hindi/__admin_probe_${Date.now()}.pdf`;
-  const probeRef = ref(storage, probePath);
-  const tinyPdf = new Blob(['%PDF-1.4\n%%EOF\n'], { type: 'application/pdf' });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const task = uploadBytesResumable(probeRef, tinyPdf, { contentType: 'application/pdf' });
-      task.on(
-        'state_changed',
-        undefined,
-        (err) => reject(err),
-        () => resolve()
-      );
-    });
-    const url = await getDownloadURL(probeRef);
-    await deleteObject(probeRef).catch(() => {});
-    return {
-      ok: true,
-      bucket: status.bucket,
-      httpStatus: 200,
-      message: `Firebase Storage live upload & delete succeeded (${url.slice(0, 64)}...).`,
-    };
-  } catch (err: any) {
-    return {
-      ok: false,
-      bucket: status.bucket,
-      httpStatus: status.httpStatus,
-      errorCode: err?.code || 'storage/unknown',
-      message: `${err?.code ? `${err.code}: ` : ''}${err?.message || 'Firebase Storage SDK upload failed.'}`,
-    };
-  }
+  return {
+    ok: false,
+    bucket: '',
+    message: 'App Server Storage सक्रिय है — Firebase Storage की आवश्यकता नहीं है।',
+  };
 }
 
 export function uploadFormDataWithProgress<T = any>(params: {

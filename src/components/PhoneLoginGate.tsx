@@ -35,30 +35,8 @@ function getOrCreateDeviceKey(): string {
 }
 
 export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onOpenPrivacy }: Props) {
-  const [name, setName] = useState(() => {
-    try {
-      const saved = window.localStorage.getItem('topper_local_student_profile');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return typeof parsed?.name === 'string' ? parsed.name : '';
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return '';
-  });
-  const [phone, setPhone] = useState(() => {
-    try {
-      const saved = window.localStorage.getItem('topper_local_student_profile');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return typeof parsed?.phone === 'string' ? parsed.phone : '';
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return '';
-  });
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [referralCode, setReferralCode] = useState(() => captureReferralCodeFromUrl());
   const classLevel: '10' = '10';
   const [loading, setLoading] = useState(false);
@@ -122,10 +100,7 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
       });
       if (cleanRef) clearSavedReferralCode();
       try {
-        window.localStorage.setItem(
-          'topper_local_student_profile',
-          JSON.stringify({ name: cleanName, phone: rawDigits, class_name: className })
-        );
+        window.localStorage.removeItem('topper_local_student_profile');
         window.localStorage.setItem('topper_selected_class', classLevel);
       } catch {
         // ignore storage errors

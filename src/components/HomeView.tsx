@@ -37,6 +37,7 @@ import {
 } from '../lib/firestoreAdminContent.ts';
 import { ReferralOfferCard } from './ReferralOfferCard.tsx';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
+import { PdfViewerModal } from './PdfViewerModal.tsx';
 
 interface QuickFrontItem {
   id: number;
@@ -59,6 +60,12 @@ const LEGACY_QUICK_ITEMS_STORAGE_KEY = 'topper_quick_items_backup_v1';
 function sanitizeHttpsMediaUrl(raw: unknown): string {
   const val = String(raw || '').trim();
   if (!val) return '';
+  if (
+    val.startsWith('/api/chapter-media/') ||
+    val.startsWith('/assets/')
+  ) {
+    return val;
+  }
   try {
     const parsed = new URL(val);
     if (parsed.protocol === 'https:') return parsed.toString();
@@ -71,8 +78,29 @@ function sanitizeHttpsMediaUrl(raw: unknown): string {
 function sanitizeProtectedPdfUrl(raw: unknown): string {
   const val = String(raw || '').trim();
   if (!val) return '';
-  if (/^\/api\/quick-items\/\d+\/pdf(?:\?.*)?$/.test(val)) return val;
+  if (
+    val.startsWith('/api/quick-items/') ||
+    val.startsWith('/api/pdfs/') ||
+    val.startsWith('/api/supabase-pdfs/') ||
+    val.startsWith('/assets/')
+  ) {
+    return val;
+  }
   return sanitizeHttpsMediaUrl(val);
+}
+
+function matchSubjectForQuickCard(item: QuickFrontItem): SubjectId | null {
+  const hay = `${item.title || ''} ${item.pdf_name || ''} ${item.section_label || ''}`
+    .trim()
+    .toLowerCase();
+  if (!hay) return null;
+  if (/(^|[\s\-_/])(hindi|हिन्दी|हिंदी)([\s\-_/]|$)/i.test(hay)) return 'hindi';
+  if (/(^|[\s\-_/])(english|अंग्रेजी|अंग्रेज़ी)([\s\-_/]|$)/i.test(hay)) return 'english';
+  if (/(^|[\s\-_/])(maths?|mathematics|गणित)([\s\-_/]|$)/i.test(hay)) return 'maths';
+  if (/(^|[\s\-_/])(science|विज्ञान)([\s\-_/]|$)/i.test(hay)) return 'science';
+  if (/(social\s*science|sst|सामाजिक\s*विज्ञान)/i.test(hay)) return 'social_science';
+  if (/(^|[\s\-_/])(drawing|kala|art|कला|चित्रकला)([\s\-_/]|$)/i.test(hay)) return 'drawing';
+  return null;
 }
 
 function normalizeQuickItemAccess(
@@ -182,6 +210,52 @@ export function HomeView({
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [quickItems, setQuickItems] = useState<QuickFrontItem[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [quickPdfModal, setQuickPdfModal] = useState<{
+    filename: string;
+    externalUrl?: string | null;
+    title: string;
+  } | null>(null);
+  const [catalogFirstPdfBySubject, setCatalogFirstPdfBySubject] = useState<
+    Record<string, { url: string; filename: string; title: string }>
+  >({});
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{
+      catalog?: Array<{
+        subject: string;
+        completeBooks?: Array<{ bookPdfUrl?: string | null; storage_url?: string | null; pdf_filename?: string | null; title?: string; locked?: boolean }>;
+        chapterBooks?: Array<{ chapter_number?: number | null; bookPdfUrl?: string | null; storage_url?: string | null; pdf_filename?: string | null; title?: string; locked?: boolean }>;
+      }>;
+    }>('/api/book-library/catalog', { cache: 'no-store' })
+      .then((res) => {
+        if (!active || !Array.isArray(res?.catalog)) return;
+        const map: Record<string, { url: string; filename: string; title: string }> = {};
+        for (const entry of res.catalog) {
+          if (!entry?.subject || map[entry.subject]) continue;
+          const candidates = [
+            ...(entry.chapterBooks || []).slice().sort((a, b) => Number(a.chapter_number || 999) - Number(b.chapter_number || 999)),
+            ...(entry.completeBooks || []),
+          ];
+          const firstOpen = candidates.find((b) => !b.locked && (b.bookPdfUrl || b.storage_url));
+          if (firstOpen) {
+            map[entry.subject] = {
+              url: String(firstOpen.bookPdfUrl || firstOpen.storage_url || ''),
+              filename:
+                firstOpen.pdf_filename && firstOpen.pdf_filename !== 'LOCKED_PREMIUM'
+                  ? firstOpen.pdf_filename
+                  : '',
+              title: String(firstOpen.title || entry.subject),
+            };
+          }
+        }
+        setCatalogFirstPdfBySubject(map);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [refreshTick, canAccessPremium]);
 
   useEffect(() => {
     // Purge legacy localStorage quick-items cache so Home Page never shows stale local cards
@@ -395,7 +469,7 @@ export function HomeView({
                   />
                 </div>
               )}
-              {!item.image_url && item.pdf_url && (
+              {!item.image_url && (item.pdf_url || item.media_type === 'pdf' || item.pdf_name) && (
                 <div className="flex items-center gap-3 border-b border-[#1E3766] bg-[#071124] px-4 py-3.5">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#D9A93E]/40 bg-[#D9A93E]/15 text-[#F6DC8C]">
                     <FileText className="h-5 w-5" />
@@ -432,46 +506,97 @@ export function HomeView({
                     </p>
                   )}
                 </div>
-                {item.locked ? (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('subscription')}
-                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
-                  >
-                    <Lock className="h-3.5 w-3.5" />
-                    <span>
-                      {item.button_label
-                        ? `${item.button_label} · ${t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49')}`
-                        : t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49')}
-                    </span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                ) : item.pdf_url ? (
-                  <a
-                    href={item.pdf_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
-                  >
-                    <FileText className="h-3.5 w-3.5" />
-                    <span>{item.button_label || t(lang, 'PDF खोलें', 'Open PDF')}</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </a>
-                ) : item.target_url ? (
-                  <a
-                    href={item.target_url}
-                    target={item.target_url.startsWith('http') ? '_blank' : undefined}
-                    rel={item.target_url.startsWith('http') ? 'noopener noreferrer' : undefined}
-                    className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
-                  >
-                    <span>{item.button_label || t(lang, 'खोलें', 'Open')}</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </a>
-                ) : null}
+                {(() => {
+                  const btnLabel = item.button_label?.trim() || 'PDF Kholo';
+                  const matchedSubject = matchSubjectForQuickCard(item);
+                  const fallbackBook = matchedSubject ? catalogFirstPdfBySubject[matchedSubject] : null;
+                  if (item.locked) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('subscription')}
+                        className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 py-2.5 text-sm font-extrabold text-[#071124] shadow hover:bg-[#E8BE59]"
+                      >
+                        <Lock className="h-4 w-4 shrink-0" />
+                        <span>{`${btnLabel} · ${t(lang, 'प्रीमियम - ₹49', 'Premium - ₹49')}`}</span>
+                        <ArrowRight className="h-4 w-4 shrink-0" />
+                      </button>
+                    );
+                  }
+                  if (item.pdf_url) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQuickPdfModal({
+                            filename: '',
+                            externalUrl: item.pdf_url,
+                            title: item.title || item.pdf_name || 'PDF Document',
+                          })
+                        }
+                        className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 py-2.5 text-sm font-extrabold text-[#071124] shadow hover:bg-[#E8BE59]"
+                      >
+                        <FileText className="h-4 w-4 shrink-0" />
+                        <span>{btnLabel}</span>
+                        <ArrowRight className="h-4 w-4 shrink-0" />
+                      </button>
+                    );
+                  }
+                  if (item.target_url) {
+                    return (
+                      <a
+                        href={item.target_url}
+                        target={item.target_url.startsWith('http') ? '_blank' : undefined}
+                        rel={item.target_url.startsWith('http') ? 'noopener noreferrer' : undefined}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 py-2.5 text-sm font-extrabold text-[#071124] shadow hover:bg-[#E8BE59]"
+                      >
+                        <FileText className="h-4 w-4 shrink-0" />
+                        <span>{btnLabel}</span>
+                        <ArrowRight className="h-4 w-4 shrink-0" />
+                      </a>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (fallbackBook?.url) {
+                          setQuickPdfModal({
+                            filename: fallbackBook.filename,
+                            externalUrl: fallbackBook.url,
+                            title: fallbackBook.title || item.title,
+                          });
+                        } else if (matchedSubject) {
+                          onSelectSubject(matchedSubject);
+                        } else {
+                          setQuickPdfModal({
+                            filename: '',
+                            externalUrl: null,
+                            title: `${item.title || 'PDF'} — ${t(lang, 'PDF Jaldi Aa Raha Hai (Admin dobara upload karein)', 'PDF Coming Soon (Admin can re-upload)')}`,
+                          });
+                        }
+                      }}
+                      className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 py-2.5 text-sm font-extrabold text-[#071124] shadow hover:bg-[#E8BE59]"
+                    >
+                      <FileText className="h-4 w-4 shrink-0" />
+                      <span>{btnLabel}</span>
+                      <ArrowRight className="h-4 w-4 shrink-0" />
+                    </button>
+                  );
+                })()}
               </div>
             </article>
           ))}
         </section>
+      )}
+      {quickPdfModal && (
+        <PdfViewerModal
+          filename={quickPdfModal.filename}
+          externalUrl={quickPdfModal.externalUrl}
+          title={quickPdfModal.title}
+          lang={lang}
+          onClose={() => setQuickPdfModal(null)}
+        />
       )}
 
       {/* Quick 4-Button Shortcut Row (Top of Home — no scrolling needed) */}

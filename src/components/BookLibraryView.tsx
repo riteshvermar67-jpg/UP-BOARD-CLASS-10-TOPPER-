@@ -109,10 +109,11 @@ export function BookLibraryView({
     let cancelled = false;
     setLoading(true);
     setError('');
+    const cacheBust = Date.now();
     Promise.all([
-      apiRequest<{ summaries: SubjectBookSummary[] }>('/api/book-library/summary'),
-      apiRequest<{ chapters: ChapterItem[] }>('/api/chapters').catch(() => ({ chapters: [] as ChapterItem[] })),
-      apiRequest<{ pdfs: CmsPdfItem[] }>('/api/pdfs-library').catch(() => ({ pdfs: [] as CmsPdfItem[] })),
+      apiRequest<{ summaries: SubjectBookSummary[] }>(`/api/book-library/summary?t=${cacheBust}`, { cache: 'no-store' }),
+      apiRequest<{ chapters: ChapterItem[] }>(`/api/chapters?t=${cacheBust}`, { cache: 'no-store' }).catch(() => ({ chapters: [] as ChapterItem[] })),
+      apiRequest<{ pdfs: CmsPdfItem[] }>(`/api/pdfs-library?t=${cacheBust}`, { cache: 'no-store' }).catch(() => ({ pdfs: [] as CmsPdfItem[] })),
     ])
       .then(([sumRes, chRes, pdfRes]) => {
         if (!cancelled) {
@@ -493,10 +494,31 @@ export function BookLibraryView({
                             <CheckCircle2 className="h-3 w-3" />
                             <span>{t(lang, 'PDF उपलब्ध', 'PDF Ready')}</span>
                           </span>
+                        ) : user?.role === 'admin' ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenAdminUpload?.({
+                                subject: ch.subject_id,
+                                chapterId: ch.id,
+                                contentType: 'book',
+                                mode: 'single',
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#F6DC8C] hover:bg-[#D9A93E]/25"
+                          >
+                            <Upload className="h-3 w-3" />
+                            <span>PDF Upload Karo</span>
+                          </button>
+                        ) : !hasPremiumBookAccess && ch.chapter_number > 1 ? (
+                          <span className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/50 bg-[#D9A93E]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#F6DC8C]">
+                            <Lock className="h-3 w-3" />
+                            <span>Premium - 49</span>
+                          </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
                             <AlertCircle className="h-3 w-3" />
-                            <span>{t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}</span>
+                            <span>{t(lang, 'PDF Jaldi Aa Raha Hai', 'PDF Coming Soon')}</span>
                           </span>
                         )}
                       </div>
@@ -516,7 +538,7 @@ export function BookLibraryView({
                           className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"
                         >
                           <Lock className="h-3.5 w-3.5" />
-                          <span>{t(lang, 'अनलॉक PDF', 'Unlock PDF')}</span>
+                          <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                         </button>
                       ) : chapterPdf ? (() => {
                         const pickedChapterPdf = pickPdfForLang(chapterPdf, lang);
@@ -556,14 +578,39 @@ export function BookLibraryView({
                             )}
                           </>
                         );
-                      })() : (
+                      })() : !hasPremiumBookAccess && ch.chapter_number > 1 ? (
+                        <button
+                          type="button"
+                          onClick={handleLockedClick}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
+                        </button>
+                      ) : user?.role === 'admin' ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenAdminUpload?.({
+                              subject: ch.subject_id,
+                              chapterId: ch.id,
+                              contentType: 'book',
+                              mode: 'single',
+                            })
+                          }
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-2.5 text-[11px] font-bold text-[#F6DC8C] hover:bg-[#D9A93E]/25"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>PDF Upload Karo</span>
+                        </button>
+                      ) : (
                         <button
                           type="button"
                           disabled
                           className="inline-flex min-h-[36px] cursor-not-allowed items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 text-[11px] font-semibold text-amber-200"
                         >
                           <BookOpen className="h-3.5 w-3.5 text-amber-300" />
-                          <span>{t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}</span>
+                          <span>{t(lang, 'PDF Jaldi Aa Raha Hai', 'PDF Coming Soon')}</span>
                         </button>
                       )}
                       <button
@@ -639,10 +686,31 @@ export function BookLibraryView({
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           {t(lang, `${chapterBookCount} Chapter PDFs Uplabdh`, `${chapterBookCount} Chapter PDFs Ready`)}
                         </span>
+                      ) : user?.role === 'admin' ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenAdminUpload?.({
+                              subject: subject.id,
+                              chapterId: '',
+                              contentType: 'book',
+                              mode: 'single',
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C] hover:bg-[#D9A93E]/25"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>PDF Upload Karo</span>
+                        </button>
+                      ) : !hasPremiumBookAccess && totalChapters > 1 ? (
+                        <span className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/50 bg-[#D9A93E]/15 px-2 py-0.5 text-[11px] font-bold text-[#F6DC8C]">
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>Premium - 49</span>
+                        </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
                           <AlertCircle className="h-3.5 w-3.5" />
-                          {t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}
+                          {t(lang, 'PDF Jaldi Aa Raha Hai', 'PDF Coming Soon')}
                         </span>
                       )}
                     </div>
@@ -916,9 +984,32 @@ export function BookLibraryView({
                         <span className="font-semibold text-[#C7C4B8]">
                           {t(lang, 'पुस्तक PDF:', 'Book PDF:')}
                         </span>
-                        <span className="font-semibold text-amber-300">
-                          {t(lang, 'PDF Uplabdh Nahi', 'PDF Not Available')}
-                        </span>
+                        {user?.role === 'admin' ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenAdminUpload?.({
+                                subject: subject.id,
+                                chapterId: '',
+                                contentType: 'book',
+                                mode: 'single',
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#F6DC8C] hover:bg-[#D9A93E]/25"
+                          >
+                            <Upload className="h-3 w-3" />
+                            <span>PDF Upload Karo</span>
+                          </button>
+                        ) : !hasPremiumBookAccess && totalChapters > 1 ? (
+                          <span className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/50 bg-[#D9A93E]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#F6DC8C]">
+                            <Lock className="h-3 w-3" />
+                            <span>Premium - 49</span>
+                          </span>
+                        ) : (
+                          <span className="font-semibold text-amber-300">
+                            {t(lang, 'PDF Jaldi Aa Raha Hai', 'PDF Coming Soon')}
+                          </span>
+                        )}
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <button

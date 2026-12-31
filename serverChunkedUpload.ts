@@ -260,7 +260,23 @@ function moveFileAtomic(src: string, dest: string): void {
   }
 }
 
-export function registerChunkedUploadRoutes(app: Express, requireAdmin: Middleware): void {
+export type OnChunkFileSaved = (info: {
+  kind: 'pdf' | 'photo';
+  classLevel: '10' | '12';
+  target: ChunkUploadTarget;
+  filename: string;
+  originalName: string;
+  sizeBytes: number;
+  mimeType: string;
+  fileHash: string;
+  publicUrl: string;
+}) => void;
+
+export function registerChunkedUploadRoutes(
+  app: Express,
+  requireAdmin: Middleware,
+  onFileSaved?: OnChunkFileSaved
+): void {
   cleanupExpiredSessions();
 
   // 1. Initialize or resume a chunked upload session (supports up to 250 MB — zero 413!)
@@ -565,6 +581,21 @@ export function registerChunkedUploadRoutes(app: Express, requireAdmin: Middlewa
       }
 
       moveFileAtomic(paths.partPath, finalPath);
+      try {
+        onFileSaved?.({
+          kind: meta.kind,
+          classLevel: meta.classLevel,
+          target: meta.target,
+          filename,
+          originalName: meta.originalName,
+          sizeBytes: meta.totalSize,
+          mimeType: meta.mimeType,
+          fileHash,
+          publicUrl,
+        });
+      } catch {
+        // DB registration warning should not break completed upload response
+      }
       try {
         if (fs.existsSync(paths.metaPath)) fs.unlinkSync(paths.metaPath);
       } catch {

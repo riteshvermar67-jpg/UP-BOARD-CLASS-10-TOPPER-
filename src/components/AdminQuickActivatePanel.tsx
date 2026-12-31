@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Language } from '../types.ts';
 import { apiRequest, t } from '../lib/api.ts';
+import { syncStudentSubToFirestore } from '../lib/firestoreSync.ts';
 import { AuthProtectedImage } from './AuthProtectedImage.tsx';
 
 interface StudentPaymentSummary {
@@ -34,6 +35,7 @@ interface AdminSimpleStudent {
   name: string;
   phone: string;
   email: string;
+  firebase_uid?: string | null;
   class_name?: string;
   created_at: string;
   last_login_at?: string;
@@ -53,6 +55,7 @@ type FilterId = 'ALL' | 'CLASS_10' | 'CLASS_12' | 'PENDING' | 'ACTIVE' | 'REJECT
 
 interface Props {
   lang: Language;
+  firebaseAdminLinked?: boolean;
   onStatusChanged: () => void;
 }
 
@@ -94,7 +97,7 @@ function StatusBadge({ status }: { status: 'ACTIVE' | 'PENDING' | 'REJECTED' | '
   );
 }
 
-export function AdminQuickActivatePanel({ lang, onStatusChanged }: Props) {
+export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onStatusChanged }: Props) {
   const [students, setStudents] = useState<AdminSimpleStudent[]>([]);
   const [dataSource, setDataSource] = useState<'supabase' | 'sqlite'>('sqlite');
   const [supabaseConfigured, setSupabaseConfigured] = useState(false);
@@ -173,10 +176,26 @@ export function AdminQuickActivatePanel({ lang, onStatusChanged }: Props) {
         classLevel === '12'
           ? `/api/admin/class12/students/${student.id}/toggle-premium`
           : `/api/admin/students/${student.id}/toggle-premium`;
-      await apiRequest(endpoint, {
+      const res = await apiRequest<{
+        ok?: boolean;
+        student_firebase_uid?: string | null;
+        subscription_expires_at?: string | null;
+      }>(endpoint, {
         method: 'POST',
         body: JSON.stringify({ action, reason }),
       });
+      if (firebaseAdminLinked && classLevel === '10') {
+        const targetUid = res?.student_firebase_uid || student.firebase_uid || null;
+        if (targetUid) {
+          await syncStudentSubToFirestore(
+            targetUid,
+            action === 'activate' ? 'activate' : 'revoke',
+            res?.subscription_expires_at || null
+          ).catch((syncErr) => {
+            console.warn('[QuickActivate Firestore sync]', syncErr);
+          });
+        }
+      }
       setConfirmReject(null);
       setRejectReason('');
       setFeedback({

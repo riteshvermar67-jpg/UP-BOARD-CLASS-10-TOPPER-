@@ -416,14 +416,16 @@ export function AdminPaymentSettingsManager({
           (res.submission.student_uid && !res.submission.student_uid.startsWith('local_')
             ? res.submission.student_uid
             : null);
-        void verifyManualUpiSubmissionInFirestore({
+        await verifyManualUpiSubmissionInFirestore({
           submission: res.submission,
           action,
           adminNote: note,
           verifiedBy: res.submission.verified_by || 'MR, RITESH BABU',
           expiryDate: res.subscription_expires_at || res.submission.expiry_date,
           studentFirebaseUid: resolvedFbUid,
-        }).catch(() => {});
+        }).catch((syncErr) => {
+          console.warn('[PaymentVerify Firestore sync]', syncErr);
+        });
       }
 
       setFeedback({

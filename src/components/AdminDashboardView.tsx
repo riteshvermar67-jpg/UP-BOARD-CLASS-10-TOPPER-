@@ -1491,7 +1491,9 @@ export function AdminDashboardView({
       if (firebaseAdminLinked) {
         const stu = students.find((s) => s.id === studentId);
         if (stu?.firebase_uid) {
-          void syncStudentSubToFirestore(stu.firebase_uid, action, res.subscription_expires_at).catch(() => {});
+          await syncStudentSubToFirestore(stu.firebase_uid, action, res.subscription_expires_at).catch((syncErr) => {
+            console.warn('[AdminDashboard Firestore sync]', syncErr);
+          });
         }
       }
       setFeedback({
@@ -2024,6 +2026,7 @@ export function AdminDashboardView({
 
       <AdminQuickActivatePanel
         lang={lang}
+        firebaseAdminLinked={firebaseAdminLinked}
         onStatusChanged={() => {
           void loadAdminData();
           onContentChanged();

@@ -42,6 +42,9 @@ import {
   ensureAdminDocInFirestore,
   ensureStudentDocInFirestore,
   isFirebaseStudentReady,
+  isFirestoreStudentPremiumActive,
+  loadFreshStudentProfileFromFirestore,
+  subscribeStudentProfileFromFirestore,
 } from './lib/firestoreSync.ts';
 import { OWNER_ADMIN_EMAIL } from './lib/firestoreAdminContent.ts';
 import { BrandLogo } from './components/BrandLogo.tsx';
@@ -400,7 +403,25 @@ export default function App() {
         setAuthChecked(true);
         return;
       }
-      if (getAuthToken() || isManualAuthInProgress() || userRef.current) {
+      // If a DIFFERENT account signed into Firebase on the same phone, purge previous student state immediately!
+      const currentUser = userRef.current;
+      const isDifferentAccount = Boolean(
+        currentUser &&
+          currentUser.firebase_uid &&
+          currentUser.firebase_uid !== fbUser.uid
+      );
+      if (isDifferentAccount) {
+        overviewReqIdRef.current += 1;
+        setAuthToken(null);
+        setUser(null);
+        setProgress([]);
+        setAttempts([]);
+        try {
+          window.localStorage.removeItem('topper_local_student_profile');
+        } catch {
+          // ignore
+        }
+      } else if (getAuthToken() || isManualAuthInProgress() || userRef.current) {
         setAuthChecked(true);
         return;
       }
@@ -450,52 +471,185 @@ export default function App() {
     loadDashboard(user);
   }, [user, loadDashboard]);
 
-  // Live instant unlock polling when Admin clicks ACTIVE on the student's phone (Class 10 & 12)
+  // Single-source-of-truth live Premium sync:
+  // 1) For Firebase-linked students: real-time Firestore onSnapshot on students/{uid} + fresh getDocFromServer on app open/focus
+  //    + tamper-proof backend reconciliation via /api/auth/refresh-premium (so all PDFs unlock immediately without logout/re-login!).
+  // 2) For device phone-login students (without Firebase Auth): live /api/auth/me polling (even when active, so revoke is also instant).
   useEffect(() => {
-    if (
-      !user ||
-      user.role !== 'student' ||
-      (user.subscription_status === 'active' && user.subscription_status_12 === 'active')
-    ) {
+    if (!user || user.role !== 'student') {
       return;
     }
     let cancelled = false;
+    let syncingServer = false;
 
-    const checkLiveStatus = async () => {
+    const fbUser = auth.currentUser;
+    const hasMatchingFirebaseUid = Boolean(
+      fbUser &&
+        isFirebaseStudentReady(fbUser) &&
+        user.firebase_uid &&
+        fbUser.uid === user.firebase_uid
+    );
+
+    const reconcileServerFromFirestore = async (force = false) => {
+      if (cancelled || syncingServer) return;
+      if (!hasMatchingFirebaseUid || !fbUser) return;
+      syncingServer = true;
+      try {
+        const idToken = await fbUser.getIdToken(force);
+        if (cancelled) return;
+        const res = await apiRequest<{ user: UserProfile | null; source?: string }>(
+          `/api/auth/refresh-premium?t=${Date.now()}`,
+          {
+            method: 'POST',
+            cache: 'no-store',
+            body: JSON.stringify({ idToken }),
+          }
+        );
+        if (cancelled || !res.user) return;
+        const latest = userRef.current;
+        if (!latest || latest.id !== res.user.id) return;
+        if (
+          res.user.subscription_status !== latest.subscription_status ||
+          res.user.subscription_expires_at !== latest.subscription_expires_at ||
+          res.user.payment_request_status !== latest.payment_request_status ||
+          res.user.rejection_reason !== latest.rejection_reason ||
+          res.user.subscription_status_12 !== latest.subscription_status_12 ||
+          res.user.payment_request_status_12 !== latest.payment_request_status_12 ||
+          res.user.rejection_reason_12 !== latest.rejection_reason_12
+        ) {
+          setUser((prev) =>
+            prev && prev.id === res.user!.id
+              ? {
+                  ...prev,
+                  ...res.user,
+                  firebase_uid: res.user!.firebase_uid || prev.firebase_uid,
+                }
+              : prev
+          );
+          if (
+            res.user.subscription_status === 'active' ||
+            res.user.subscription_status_12 === 'active'
+          ) {
+            setPremiumModalOpen(false);
+          }
+          void loadOverview();
+        }
+      } catch {
+        // ignore transient refresh failure
+      } finally {
+        syncingServer = false;
+      }
+    };
+
+    const applyFirestoreDoc = (
+      profile: Parameters<typeof isFirestoreStudentPremiumActive>[0] & {
+        subscriptionExpiresAt?: string;
+        accountStatus?: string;
+      }
+    ) => {
+      if (cancelled || !profile) return;
+      const latest = userRef.current;
+      if (!latest || latest.firebase_uid !== fbUser?.uid) return;
+      const nextActive = isFirestoreStudentPremiumActive(profile);
+      const nextStatus: 'active' | 'free' = nextActive ? 'active' : 'free';
+      const nextExpiry = nextActive ? profile.subscriptionExpiresAt || latest.subscription_expires_at : null;
+      const changed =
+        latest.subscription_status !== nextStatus ||
+        (nextActive && profile.subscriptionExpiresAt && latest.subscription_expires_at !== profile.subscriptionExpiresAt);
+      if (changed) {
+        setUser((prev) =>
+          prev && prev.id === latest.id
+            ? {
+                ...prev,
+                subscription_status: nextStatus,
+                payment_request_status: nextActive ? 'active' : prev.payment_request_status,
+                subscription_expires_at: nextExpiry,
+              }
+            : prev
+        );
+        if (nextActive) {
+          setPremiumModalOpen(false);
+        }
+        void reconcileServerFromFirestore(false);
+        void loadOverview();
+      }
+    };
+
+    const checkLiveBackendStatus = async () => {
       if (cancelled) return;
       try {
         const res = await apiRequest<{ user: UserProfile | null }>(`/api/auth/me?t=${Date.now()}`, {
           cache: 'no-store',
         });
         if (cancelled || !res.user) return;
+        const latest = userRef.current;
+        if (!latest || latest.id !== res.user.id) return;
         if (
-          res.user.subscription_status !== user.subscription_status ||
-          res.user.payment_request_status !== user.payment_request_status ||
-          res.user.rejection_reason !== user.rejection_reason ||
-          res.user.subscription_status_12 !== user.subscription_status_12 ||
-          res.user.payment_request_status_12 !== user.payment_request_status_12 ||
-          res.user.rejection_reason_12 !== user.rejection_reason_12
+          res.user.subscription_status !== latest.subscription_status ||
+          res.user.subscription_expires_at !== latest.subscription_expires_at ||
+          res.user.payment_request_status !== latest.payment_request_status ||
+          res.user.rejection_reason !== latest.rejection_reason ||
+          res.user.subscription_status_12 !== latest.subscription_status_12 ||
+          res.user.payment_request_status_12 !== latest.payment_request_status_12 ||
+          res.user.rejection_reason_12 !== latest.rejection_reason_12
         ) {
-          setUser(res.user);
+          setUser((prev) =>
+            prev && prev.id === res.user!.id ? { ...prev, ...res.user } : prev
+          );
           if (
             res.user.subscription_status === 'active' ||
             res.user.subscription_status_12 === 'active'
           ) {
             setPremiumModalOpen(false);
-            void loadOverview();
           }
+          void loadOverview();
         }
       } catch {
         // ignore transient polling error
       }
     };
 
+    let unsubStudentDoc: (() => void) | null = null;
+    if (hasMatchingFirebaseUid && fbUser) {
+      // Fresh server read on every mount/account switch — never trust stale local cache
+      void loadFreshStudentProfileFromFirestore(fbUser.uid)
+        .then((fresh) => {
+          if (fresh) {
+            applyFirestoreDoc(fresh);
+            void reconcileServerFromFirestore(false);
+          }
+        })
+        .catch(() => {});
+      // Real-time Firestore listener: instant unlock the exact second Admin clicks APPROVE / ACTIVATE
+      unsubStudentDoc = subscribeStudentProfileFromFirestore(fbUser.uid, (liveProfile) => {
+        if (liveProfile) {
+          applyFirestoreDoc(liveProfile);
+        }
+      });
+    } else {
+      void checkLiveBackendStatus();
+    }
+
     const intervalId = window.setInterval(() => {
-      void checkLiveStatus();
-    }, 3500);
+      if (document.visibilityState !== 'visible') return;
+      if (hasMatchingFirebaseUid) {
+        void reconcileServerFromFirestore(false);
+      } else {
+        void checkLiveBackendStatus();
+      }
+    }, 4000);
+
     const onFocusOrVisible = () => {
-      if (document.visibilityState === 'visible') {
-        void checkLiveStatus();
+      if (document.visibilityState !== 'visible') return;
+      if (hasMatchingFirebaseUid && fbUser) {
+        void loadFreshStudentProfileFromFirestore(fbUser.uid)
+          .then((fresh) => {
+            if (fresh) applyFirestoreDoc(fresh);
+            void reconcileServerFromFirestore(false);
+          })
+          .catch(() => {});
+      } else {
+        void checkLiveBackendStatus();
       }
     };
     window.addEventListener('focus', onFocusOrVisible);
@@ -503,11 +657,12 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      if (unsubStudentDoc) unsubStudentDoc();
       window.clearInterval(intervalId);
       window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, [user, loadOverview]);
+  }, [user?.id, user?.role, user?.firebase_uid, loadOverview]);
 
   const chapterTotalsBySubject = useMemo(() => {
     const map: Record<string, number> = {};

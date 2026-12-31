@@ -44,6 +44,7 @@ import { ReferralOfferCard } from './ReferralOfferCard.tsx';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import { Class12QuickBox } from './Class12QuickBox.tsx';
 import { Class12SubjectCover } from './SubjectArtwork.tsx';
+import { PdfViewerModal } from './PdfViewerModal.tsx';
 import heroBannerImg from '../assets/images/hero_topper_banner_1797070856442.jpg';
 
 export type Class12HomeTarget =
@@ -95,6 +96,11 @@ export function Class12HomeView({
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [quickItems, setQuickItems] = useState<any[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [quickPdfModal, setQuickPdfModal] = useState<{
+    filename: string;
+    externalUrl?: string | null;
+    title: string;
+  } | null>(null);
   const {
     isInstallable,
     isInstalled,
@@ -304,40 +310,84 @@ export function Class12HomeView({
                     </p>
                   )}
                 </div>
-                {item.locked ? (
-                  <button
-                    type="button"
-                    onClick={onOpenPremium}
-                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
-                  >
-                    <Lock className="h-3.5 w-3.5" />
-                    <span>Unlock ₹49</span>
-                  </button>
-                ) : item.pdf_url ? (
-                  <a
-                    href={item.pdf_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-extrabold text-white hover:bg-blue-500"
-                  >
-                    <FileText className="h-3.5 w-3.5" />
-                    <span>{item.button_label || 'PDF Kholo'}</span>
-                  </a>
-                ) : item.target_url ? (
-                  <a
-                    href={item.target_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59]"
-                  >
-                    <span>{item.button_label || 'Dekho'}</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </a>
-                ) : null}
+                {(() => {
+                  const btnLabel = String(item.button_label || '').trim() || 'PDF Kholo';
+                  if (item.locked) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={onOpenPremium}
+                        className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 text-sm font-extrabold text-[#071124] shadow hover:bg-[#E8BE59]"
+                      >
+                        <Lock className="h-4 w-4 shrink-0" />
+                        <span>{`${btnLabel} · ₹49 Premium`}</span>
+                      </button>
+                    );
+                  }
+                  if (item.pdf_url) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQuickPdfModal({
+                            filename: '',
+                            externalUrl: item.pdf_url,
+                            title: item.title || item.pdf_name || 'PDF Document',
+                          })
+                        }
+                        className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-extrabold text-white shadow hover:bg-blue-500"
+                      >
+                        <FileText className="h-4 w-4 shrink-0" />
+                        <span>{btnLabel}</span>
+                        <ArrowRight className="h-4 w-4 shrink-0" />
+                      </button>
+                    );
+                  }
+                  if (item.target_url) {
+                    return (
+                      <a
+                        href={item.target_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 text-sm font-extrabold text-[#071124] shadow hover:bg-[#E8BE59]"
+                      >
+                        <FileText className="h-4 w-4 shrink-0" />
+                        <span>{btnLabel}</span>
+                        <ArrowRight className="h-4 w-4 shrink-0" />
+                      </a>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQuickPdfModal({
+                          filename: '',
+                          externalUrl: null,
+                          title: item.title || 'PDF Document',
+                        })
+                      }
+                      className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 text-sm font-extrabold text-[#071124] shadow hover:bg-[#E8BE59]"
+                    >
+                      <FileText className="h-4 w-4 shrink-0" />
+                      <span>{btnLabel}</span>
+                      <ArrowRight className="h-4 w-4 shrink-0" />
+                    </button>
+                  );
+                })()}
               </div>
             </article>
           ))}
         </section>
+      )}
+      {quickPdfModal && (
+        <PdfViewerModal
+          filename={quickPdfModal.filename}
+          externalUrl={quickPdfModal.externalUrl}
+          title={quickPdfModal.title}
+          lang={lang}
+          onClose={() => setQuickPdfModal(null)}
+        />
       )}
 
       {/* Quick 4-Button Shortcut Row (Top of Home — identical to Class 10th) */}

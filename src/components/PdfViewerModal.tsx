@@ -29,6 +29,7 @@ function getSafeSameOriginMediaUrl(url?: string | null): string | null {
   }
   if (
     /^\/api\/(?:chapter-media|class12\/files|pdfs)\/[a-zA-Z0-9._%\-]+(?:\?.*)?$/i.test(trimmed) ||
+    /^\/api\/quick-items\/[0-9]+\/pdf(?:\?.*)?$/i.test(trimmed) ||
     /^\/api\/(?:class12\/)?supabase-pdfs\/[0-9]+\/view(?:\?.*)?$/i.test(trimmed) ||
     /^\/assets\/(?:quick-uploads|app-control|aistudio)\/[a-zA-Z0-9._%\-]+(?:\?.*)?$/i.test(trimmed)
   ) {

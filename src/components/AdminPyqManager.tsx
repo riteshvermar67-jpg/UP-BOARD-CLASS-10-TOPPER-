@@ -390,33 +390,16 @@ export function AdminPyqManager({
       formData.append('published', published ? '1' : '0');
       formData.append('is_premium', isPremium ? '1' : '0');
       if (pdfFile) {
-        if (storageStatus?.enabled && firebaseAdminLinked) {
-          const uploaded = await uploadPdfToFirebaseStorage({
-            file: pdfFile,
-            subject,
-            contentType: 'pyq',
-            isPremium,
-            onProgress: () => {},
-          });
-          formData.append('storage_provider', 'firebase');
-          formData.append('storage_path', uploaded.storagePath);
-          formData.append('storage_url', uploaded.downloadUrl);
-          formData.append('pdf_original_name', pdfFile.name);
-        } else {
-          const up = await uploadFileDirectToSupabase({
-            file: pdfFile,
-            kind: 'pdf',
-            folder: `pyq-${subject}-${year}`,
-          });
-          formData.append('storage_provider', up.provider);
-          if (up.provider === 'supabase') {
-            formData.append('storage_path', up.objectPath);
-            formData.append('storage_url', up.publicUrl);
-          } else {
-            formData.append('uploaded_filename', up.filename || up.objectPath);
-          }
-          formData.append('pdf_original_name', up.originalName);
-        }
+        const up = await uploadFileDirectToSupabase({
+          file: pdfFile,
+          kind: 'pdf',
+          folder: `pyq-${subject}-${year}`,
+          classLevel: '10',
+          target: 'pdf',
+        });
+        formData.append('storage_provider', 'server');
+        formData.append('uploaded_filename', up.filename || up.objectPath);
+        formData.append('pdf_original_name', up.originalName);
       }
 
       const endpoint = editingId ? `/api/admin/pyq/${editingId}` : '/api/admin/pyq';
@@ -618,21 +601,6 @@ export function AdminPyqManager({
     setPaperUploading(true);
     setPaperProgress(5);
     try {
-      let firebaseUploadResult: { storagePath: string; downloadUrl: string } | null = null;
-      const useFirebase = Boolean(
-        paperFile && paperStorageProvider === 'firebase' && storageStatus?.enabled && firebaseAdminLinked
-      );
-
-      if (useFirebase && paperFile) {
-        firebaseUploadResult = await uploadPdfToFirebaseStorage({
-          file: paperFile,
-          subject: paperSubject,
-          contentType: paperType,
-          isPremium: paperPremium,
-          onProgress: (pct) => setPaperProgress(Math.min(85, Math.max(10, pct))),
-        });
-      }
-
       const fd = new FormData();
       fd.append('subject', paperSubject);
       fd.append('exam_year', paperYear);
@@ -645,27 +613,17 @@ export function AdminPyqManager({
       fd.append('is_premium', paperPremium ? '1' : '0');
       fd.append('allow_duplicate', '1');
 
-      if (firebaseUploadResult && paperFile) {
-        fd.append('storage_provider', 'firebase');
-        fd.append('storage_path', firebaseUploadResult.storagePath);
-        fd.append('storage_url', firebaseUploadResult.downloadUrl);
-        fd.append('file_size_bytes', String(paperFile.size));
-        fd.append('pdf_original_name', paperFile.name);
-        if (paperFileHash) fd.append('file_hash', paperFileHash);
-      } else if (paperFile) {
+      if (paperFile) {
         const up = await uploadFileDirectToSupabase({
           file: paperFile,
           kind: 'pdf',
           folder: `pyq-papers-${paperSubject}-${paperYear}`,
+          classLevel: '10',
+          target: 'pdf',
           onProgress: (st) => setPaperProgress(Math.min(92, Math.max(5, st.percent))),
         });
-        fd.append('storage_provider', up.provider);
-        if (up.provider === 'supabase') {
-          fd.append('storage_path', up.objectPath);
-          fd.append('storage_url', up.publicUrl);
-        } else {
-          fd.append('uploaded_filename', up.filename || up.objectPath);
-        }
+        fd.append('storage_provider', 'server');
+        fd.append('uploaded_filename', up.filename || up.objectPath);
         fd.append('file_size_bytes', String(up.sizeBytes));
         fd.append('pdf_original_name', up.originalName);
         if (up.fileHash || paperFileHash) fd.append('file_hash', up.fileHash || paperFileHash);
@@ -982,26 +940,10 @@ export function AdminPyqManager({
 
               <div className="rounded-xl border border-[#1E3766] bg-[#071124] p-3">
                 <p className="text-[11px] font-semibold text-[#959BB0]">{t(lang, 'स्टोरेज माध्यम', 'Storage Target')}</p>
-                <div className="mt-2 grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setPaperStorageProvider('server')}
-                    className={`min-h-[34px] rounded-lg px-2 text-[11px] font-bold ${
-                      paperStorageProvider === 'server' ? 'bg-[#102347] text-[#F6DC8C] border border-[#D9A93E]/50' : 'text-[#959BB0]'
-                    }`}
-                  >
-                    Server
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!storageStatus?.enabled || !firebaseAdminLinked}
-                    onClick={() => setPaperStorageProvider('firebase')}
-                    className={`min-h-[34px] rounded-lg px-2 text-[11px] font-bold disabled:opacity-40 ${
-                      paperStorageProvider === 'firebase' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/50' : 'text-[#959BB0]'
-                    }`}
-                  >
-                    Firebase
-                  </button>
+                <div className="mt-2">
+                  <div className="flex min-h-[34px] items-center justify-center rounded-lg border border-[#D9A93E]/50 bg-[#102347] px-2 text-[11px] font-bold text-[#F6DC8C]">
+                    App Server Storage
+                  </div>
                 </div>
               </div>
             </div>

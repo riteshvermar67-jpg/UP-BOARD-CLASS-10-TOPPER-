@@ -490,8 +490,16 @@ function FrontPageQuickBoxInner({
             file: customPdf,
             kind: 'pdf',
             folder: 'quick-pdfs',
+            classLevel: '10',
+            target: 'pdf',
             onProgress: setUploadProgress,
           });
+          if (
+            !up.publicUrl ||
+            (!up.publicUrl.startsWith('/api/') && !up.publicUrl.startsWith('https://'))
+          ) {
+            throw new Error('Upload Fail - Dobara Koshish Karo');
+          }
           uploadedPdfUrl = up.publicUrl;
           uploadedPdfName = up.originalName;
         } else if (wasPhoto && customImage) {
@@ -508,7 +516,7 @@ function FrontPageQuickBoxInner({
           title: customTitle.trim(),
           description: customDesc.trim(),
           section_label: customSection.trim() || t(lang, 'नया अपडेट', 'New Update'),
-          button_label: customBtnLabel.trim(),
+          button_label: customBtnLabel.trim() || 'PDF Kholo',
           target_url: customTargetUrl.trim(),
           media_type: wasPdf ? 'pdf' : 'image',
           is_premium: 1,
@@ -722,7 +730,16 @@ function FrontPageQuickBoxInner({
 
       onDataChanged();
     } catch (err: any) {
-      setErrorMsg(err?.message || t(lang, 'Save Nahi Hua - Dobara Try Karo', 'Could not save — please try again.'));
+      const raw = err?.message || '';
+      setErrorMsg(
+        raw.includes('Upload Fail')
+          ? raw
+          : t(
+              lang,
+              `Upload Fail - Dobara Koshish Karo${raw ? ` (${raw})` : ''}`,
+              `Upload Failed - Please Try Again${raw ? ` (${raw})` : ''}`
+            )
+      );
     } finally {
       submittingRef.current = false;
       setSaving(false);
@@ -1056,7 +1073,7 @@ function FrontPageQuickBoxInner({
                       type="text"
                       value={customBtnLabel}
                       onChange={(e) => setCustomBtnLabel(e.target.value)}
-                      placeholder={t(lang, 'Button Text (optional, e.g. Paper Dekho)', 'Button Text (optional, e.g. View Paper)')}
+                      placeholder={t(lang, 'Button Text (khali chhodne par "PDF Kholo" dikhega)', 'Button Text (defaults to "PDF Kholo")')}
                       className="min-h-[42px] rounded-xl border border-[#1E3766] bg-[#0B1830] px-3 text-xs text-[#F4F1E8] placeholder:text-[#6E7790] focus:border-[#D9A93E] focus:outline-none"
                     />
                     <input

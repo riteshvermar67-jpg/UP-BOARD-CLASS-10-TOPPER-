@@ -192,7 +192,7 @@ function Class12QuickBoxInner({ lang, subjects = CLASS12_SUBJECTS, onDataChanged
             title: cardTitle.trim(),
             description: cardDesc.trim(),
             section_label: cardSection.trim() || 'नया अपडेट',
-            button_label: cardBtn.trim(),
+            button_label: cardBtn.trim() || 'PDF Kholo',
             target_url: cardLink.trim(),
             is_premium: cardPremium ? '1' : '0',
             pdf_url: uploadedPdfUrl || undefined,

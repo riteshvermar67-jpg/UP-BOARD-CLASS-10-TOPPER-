@@ -66,12 +66,16 @@ function clamp(raw: unknown, max: number, fallback = ''): string {
 function sanitizeSafeUrl(raw: unknown): string {
   const s = String(raw ?? '').trim();
   if (!s) return '';
-  if (
-    s.startsWith('/assets/') ||
-    s.startsWith('/api/') ||
-    /^https:\/\/[a-zA-Z0-9._\-/=?&%:+~]+$/.test(s)
-  ) {
+  if (s.startsWith('/assets/') || s.startsWith('/api/')) {
     return s.slice(0, 1500);
+  }
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'https:') {
+      return parsed.toString().slice(0, 1500);
+    }
+  } catch {
+    return '';
   }
   return '';
 }
@@ -154,12 +158,14 @@ export async function createQuickItemInFirestore(input: {
   }
   const description = clamp(input.description, 2000);
   const sectionLabel = clamp(input.section_label || 'नया अपडेट', 60, 'नया अपडेट');
-  const buttonLabel = clamp(input.button_label, 60);
   const imageUrl = sanitizeSafeImageUrl(input.image_url);
   const pdfUrl = sanitizeSafeUrl(input.pdf_url);
   const targetUrl = sanitizeSafeUrl(input.target_url);
   const pdfName = clamp(input.pdf_name, 250);
-  const mediaType: 'image' | 'pdf' = input.media_type === 'pdf' ? 'pdf' : 'image';
+  const mediaType: 'image' | 'pdf' =
+    input.media_type === 'pdf' || Boolean(pdfUrl) || Boolean(pdfName) ? 'pdf' : 'image';
+  const rawBtnLabel = clamp(input.button_label, 60);
+  const buttonLabel = rawBtnLabel || (mediaType === 'pdf' || !targetUrl ? 'PDF Kholo' : '');
   const isPremiumNum = input.is_premium === 0 || input.is_premium === false ? 0 : 1;
 
   const parentPath = `quickItems/${docId}`;
@@ -272,18 +278,21 @@ function mapQuickDoc(docId: string, data: Record<string, unknown>): FirestoreQui
     typeof data.localId === 'number' && Number.isFinite(data.localId)
       ? data.localId
       : parseNumericSuffix(docId, 0);
+  const mediaType: 'image' | 'pdf' =
+    data.mediaType === 'pdf' || Boolean(String(data.pdfName || '').trim()) ? 'pdf' : 'image';
+  const rawBtn = String(data.buttonLabel || '').trim();
   return {
     id: numericId,
     firestoreDocId: docId,
     title: String(data.title || ''),
     description: String(data.description || ''),
     section_label: String(data.sectionLabel || 'नया अपडेट'),
-    button_label: String(data.buttonLabel || ''),
+    button_label: rawBtn || 'PDF Kholo',
     target_url: '',
     image_url: String(data.imageUrl || ''),
     pdf_url: '',
     pdf_name: String(data.pdfName || ''),
-    media_type: data.mediaType === 'pdf' ? 'pdf' : 'image',
+    media_type: mediaType,
     is_premium: Number(data.isPremium) === 0 ? 0 : 1,
     published: Number(data.published) === 0 ? 0 : 1,
     created_at: tsToIso(data.createdAt || data.updatedAt),
