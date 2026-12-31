@@ -57,6 +57,12 @@ import {
   pickPdfForLang,
   toNcertEnglishUrl,
 } from '../lib/langText.ts';
+import {
+  computeVerifiedChapterCounts,
+  getBundledStudyNoteForChapter,
+  mergeMaterialsWithBundled,
+  mergeMcqsWithBundled,
+} from '../data/chapterContent/index.ts';
 import { formatFileSize } from '../lib/firebaseStorage.ts';
 import { auth } from '../firebase.ts';
 import {
@@ -130,7 +136,7 @@ export function SubjectDetailView({
   );
   const [activeTab, setActiveTab] = useState<SubjectTab>(initialTab);
   const [baseChapters, setBaseChapters] = useState<ChapterItem[]>([]);
-  const [materials, setMaterials] = useState<StudyMaterial[]>([]);
+  const [apiMaterials, setApiMaterials] = useState<StudyMaterial[]>([]);
   const [baseCmsPdfs, setBaseCmsPdfs] = useState<CmsPdfItem[]>([]);
   const [fsChapters, setFsChapters] = useState<ChapterItem[]>([]);
   const [fsCmsPdfs, setFsCmsPdfs] = useState<CmsPdfItem[]>([]);
@@ -143,7 +149,7 @@ export function SubjectDetailView({
   const noteSummaryMode = getNoteFieldMode(subjectId, lang, 'summary');
   const [baseSubjectPyqs, setBaseSubjectPyqs] = useState<PyqQuestionItem[]>([]);
   const [fsPyqs, setFsPyqs] = useState<PyqQuestionItem[]>([]);
-  const [mcqs, setMcqs] = useState<McqQuestion[]>([]);
+  const [apiMcqs, setApiMcqs] = useState<McqQuestion[]>([]);
   const [selectedChapterId, setSelectedChapterId] = useState<number | 'all'>(initialChapterId);
   const [openedChapterId, setOpenedChapterId] = useState<number | null>(
     initialTab === 'syllabus' && typeof initialChapterId === 'number' ? initialChapterId : null
@@ -242,8 +248,8 @@ export function SubjectDetailView({
       .then(([chRes, matRes, mcqRes, pdfRes, catRes, pyqRes]) => {
         if (cancelled) return;
         setBaseChapters(chRes.chapters || []);
-        setMaterials(matRes.materials || []);
-        setMcqs(mcqRes.mcqs || []);
+        setApiMaterials(matRes.materials || []);
+        setApiMcqs(mcqRes.mcqs || []);
         const mergedMap = new Map<number, CmsPdfItem>();
         for (const p of pdfRes.pdfs || []) {
           mergedMap.set(p.id, p);
@@ -284,7 +290,7 @@ export function SubjectDetailView({
     };
   }, [subjectId, canAccessPremium]);
 
-  const chapters = useMemo(() => {
+  const rawChapters = useMemo(() => {
     const map = new Map<number, ChapterItem>();
     for (const c of baseChapters) {
       if (!deletedKeys.has(`chapter:${c.id}`) && !deletedKeys.has(`subject:${c.subject_id}`)) {
@@ -302,6 +308,50 @@ export function SubjectDetailView({
     }
     return Array.from(map.values()).sort((a, b) => a.chapter_number - b.chapter_number);
   }, [baseChapters, fsChapters, deletedKeys, subjectId]);
+
+  const materials = useMemo(
+    () => mergeMaterialsWithBundled(subjectId, rawChapters, apiMaterials),
+    [subjectId, rawChapters, apiMaterials]
+  );
+
+  const mcqs = useMemo(
+    () => mergeMcqsWithBundled(subjectId, rawChapters, apiMcqs),
+    [subjectId, rawChapters, apiMcqs]
+  );
+
+  const chapters = useMemo(() => {
+    const matsByCh = new Map<number, StudyMaterial[]>();
+    for (const m of materials) {
+      if (m.chapter_id === null || m.chapter_id === undefined) continue;
+      const arr = matsByCh.get(m.chapter_id) || [];
+      arr.push(m);
+      matsByCh.set(m.chapter_id, arr);
+    }
+    const mcqsByCh = new Map<number, McqQuestion[]>();
+    for (const q of mcqs) {
+      if (q.chapter_id === null || q.chapter_id === undefined) continue;
+      const arr = mcqsByCh.get(q.chapter_id) || [];
+      arr.push(q);
+      mcqsByCh.set(q.chapter_id, arr);
+    }
+    return rawChapters.map((ch) => {
+      const counts = computeVerifiedChapterCounts(
+        matsByCh.get(ch.id) || [],
+        mcqsByCh.get(ch.id) || []
+      );
+      return {
+        ...ch,
+        notes_count: counts.notesCount,
+        short_2m_count: counts.short2mCount,
+        medium_3m_count: counts.medium3mCount,
+        short_qa_count: counts.short2mCount + counts.medium3mCount,
+        long_qa_count: counts.long5mCount,
+        important_qa_count: counts.importantQaCount,
+        qa_count: counts.qaCount,
+        mcq_count: counts.mcqCount,
+      };
+    });
+  }, [rawChapters, materials, mcqs]);
 
   const cmsPdfs = useMemo(() => {
     const map = new Map<number, CmsPdfItem>();
@@ -412,20 +462,46 @@ export function SubjectDetailView({
       setBaseChapterVerifiedPyqs([]);
       return;
     }
+    const bundledNote = getBundledStudyNoteForChapter(
+      subjectId,
+      openedChapter.chapter_number,
+      openedChapter.id
+    );
+    if (bundledNote) {
+      setChapterStudyNote(bundledNote);
+      setExpandedAnswerIds((prev) => {
+        const next = { ...prev };
+        for (const m of materials) {
+          if (m.chapter_id === openedChapter.id && m.id < 0 && m.answer_hi) {
+            next[m.id] = true;
+          }
+        }
+        return next;
+      });
+    }
     let cancelled = false;
-    setLoadingExtras(true);
+    setLoadingExtras(!bundledNote);
     apiRequest<ChapterStudyExtrasResponse>(
       `/api/chapters/${openedChapter.id}/study-extras?t=${Date.now()}`,
       { cache: 'no-store' }
     )
       .then((res) => {
         if (cancelled) return;
-        setChapterStudyNote(res.studyNote || null);
+        const apiNote = res.studyNote || null;
+        if (bundledNote) {
+          const apiHasSubstantive =
+            Boolean(apiNote) &&
+            String(apiNote?.summary || '').trim().length >= 120 &&
+            String(apiNote?.definitions || '').trim().length >= 120;
+          setChapterStudyNote(apiHasSubstantive ? apiNote : bundledNote);
+        } else {
+          setChapterStudyNote(apiNote);
+        }
         setBaseChapterVerifiedPyqs(res.verifiedPyqs || []);
       })
       .catch(() => {
         if (!cancelled) {
-          setChapterStudyNote(null);
+          setChapterStudyNote(bundledNote || null);
           setBaseChapterVerifiedPyqs([]);
         }
       })
@@ -435,7 +511,7 @@ export function SubjectDetailView({
     return () => {
       cancelled = true;
     };
-  }, [openedChapter?.id, user?.id, user?.subscription_status, user?.role, extrasRefreshTick]);
+  }, [openedChapter?.id, openedChapter?.chapter_number, subjectId, user?.id, user?.subscription_status, user?.role, extrasRefreshTick]);
 
   const handleToggleChapterNoteBookmark = async () => {
     if (!user) {
@@ -444,6 +520,10 @@ export function SubjectDetailView({
     }
     if (user.role === 'admin' || !chapterStudyNote) return;
     const nextBookmarked = !chapterStudyNote.bookmarked;
+    if (chapterStudyNote.id < 0) {
+      setChapterStudyNote((prev) => (prev ? { ...prev, bookmarked: nextBookmarked } : prev));
+      return;
+    }
     setSavingBookmark(true);
     try {
       await apiRequest('/api/notes/bookmark', {
@@ -473,13 +553,16 @@ export function SubjectDetailView({
     }
     if (user.role === 'admin') return;
     const nextBookmarked = !item.bookmarked;
+    if (item.id < 0) {
+      return;
+    }
     setSavingMaterialBookmarkId(item.id);
     try {
       await apiRequest('/api/materials/bookmark', {
         method: 'POST',
         body: JSON.stringify({ materialId: item.id, bookmarked: nextBookmarked }),
       });
-      setMaterials((prev) =>
+      setApiMaterials((prev) =>
         prev.map((m) => (m.id === item.id ? { ...m, bookmarked: nextBookmarked } : m))
       );
     } catch {
