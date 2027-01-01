@@ -577,84 +577,135 @@ export async function uploadFileDirectToSupabase(params: {
     throw new Error(emptyErr);
   }
 
-  // Route PDFs directly to App Server Storage (verified 1 MB resumable chunked upload,
-  // %PDF- magic check, exact byte size & SHA-256 verification). No failing external storage hops!
+  // Route ALL PDFs & Photos directly to Supabase Storage ("pdfs" / "Photo" bucket).
+  // Never fall back PDFs to ephemeral local server storage or blob URLs.
   let supabaseFailedReason: unknown = null;
-  if (kind === 'photo') {
-    activeMode = 'supabase';
-    activeBucket = bucket;
+  activeMode = 'supabase';
+  activeBucket = bucket;
+  emit({
+    status: 'uploading',
+    percent: 0,
+    bytesUploaded: 0,
+    bytesTotal: file.size,
+    bucket,
+    mode: 'supabase',
+    resuming: false,
+  });
+
+  try {
+    const init = await apiRequest<DirectUploadInitResponse>('/api/admin/storage/direct-upload-init', {
+      method: 'POST',
+      signal,
+      body: JSON.stringify({
+        kind,
+        bucket,
+        folder,
+        fileName: originalName,
+        contentType,
+      }),
+    });
+    await uploadBlobToSupabaseDirectXhr({
+      init,
+      file,
+      contentType,
+      signal,
+      onProgress: (loaded, total) => {
+        const safeTotal = Math.max(total, file.size, 1);
+        const percent = Math.min(98, Math.round((loaded / safeTotal) * 98));
+        emit({
+          status: 'uploading',
+          percent,
+          bytesUploaded: Math.min(loaded, file.size),
+          bytesTotal: file.size,
+          bucket,
+          mode: 'supabase',
+          resuming: false,
+        });
+      },
+    });
+    if (!init.publicUrl || !init.publicUrl.startsWith('https://')) {
+      throw new Error('Upload Fail - Dobara Try Karo');
+    }
     emit({
-      status: 'uploading',
-      percent: 0,
-      bytesUploaded: 0,
+      status: 'success',
+      percent: 100,
+      bytesUploaded: file.size,
       bytesTotal: file.size,
       bucket,
       mode: 'supabase',
-      resuming: false,
     });
+    return {
+      publicUrl: init.publicUrl,
+      objectPath: init.objectPath,
+      bucket,
+      originalName,
+      sizeBytes: file.size,
+      mimeType: contentType,
+      provider: 'supabase',
+    };
+  } catch (supaErr: any) {
+    if (signal?.aborted || String(supaErr?.message || '').toLowerCase().includes('cancel')) {
+      const friendly = 'Upload Fail - Dobara Try Karo';
+      emit({ status: 'error', percent: lastPercent, bytesUploaded: lastBytesUploaded, bytesTotal: file.size, error: friendly });
+      throw new Error(friendly);
+    }
+    supabaseFailedReason = supaErr;
+  }
+
+  // For PDFs: fallback ONLY to direct public Supabase Storage "pdfs" bucket upload (never local ephemeral server disk).
+  if (kind === 'pdf') {
     try {
-      const init = await apiRequest<DirectUploadInitResponse>('/api/admin/storage/direct-upload-init', {
-        method: 'POST',
-        signal,
-        body: JSON.stringify({
-          kind,
-          bucket,
-          folder,
-          fileName: originalName,
-          contentType,
-        }),
-      });
-      await uploadBlobToSupabaseDirectXhr({
-        init,
+      const { uploadPdfToSupabaseBucket } = await import('./supabasePdfs.ts');
+      const directRes = await uploadPdfToSupabaseBucket({
         file,
-        contentType,
+        folder,
         signal,
-        onProgress: (loaded, total) => {
-          const safeTotal = Math.max(total, file.size, 1);
-          const percent = Math.min(98, Math.round((loaded / safeTotal) * 98));
+        onProgress: (percent, loaded, total) => {
           emit({
             status: 'uploading',
             percent,
             bytesUploaded: Math.min(loaded, file.size),
-            bytesTotal: file.size,
-            bucket,
+            bytesTotal: Math.max(total, file.size, 1),
+            bucket: 'pdfs',
             mode: 'supabase',
             resuming: false,
           });
         },
       });
-      const verified = await verifyPublicStorageUrlAccessible(init.publicUrl, signal);
-      if (!verified) {
-        throw new Error(`Supabase ${bucket} bucket public URL verify nahi hua.`);
-      }
       emit({
         status: 'success',
         percent: 100,
         bytesUploaded: file.size,
         bytesTotal: file.size,
-        bucket,
+        bucket: 'pdfs',
         mode: 'supabase',
       });
       return {
-        publicUrl: init.publicUrl,
-        objectPath: init.objectPath,
-        bucket,
-        originalName,
-        sizeBytes: file.size,
-        mimeType: contentType,
+        publicUrl: directRes.file_url,
+        objectPath: directRes.storage_path,
+        bucket: 'pdfs',
+        originalName: directRes.file_name,
+        sizeBytes: directRes.size_bytes,
+        mimeType: 'application/pdf',
         provider: 'supabase',
       };
-    } catch (supaErr: any) {
-      if (signal?.aborted || String(supaErr?.message || '').toLowerCase().includes('cancel')) {
-        const friendly = formatUploadErrorHindi(supaErr, lastPercent);
-        emit({ status: 'error', percent: lastPercent, bytesUploaded: lastBytesUploaded, bytesTotal: file.size, error: friendly });
-        throw new Error(friendly);
-      }
-      supabaseFailedReason = supaErr;
+    } catch {
+      const friendly = 'Upload Fail - Dobara Try Karo';
+      emit({
+        status: 'error',
+        percent: lastPercent,
+        bytesUploaded: lastBytesUploaded,
+        bytesTotal: file.size,
+        bucket: 'pdfs',
+        mode: 'supabase',
+        resuming: false,
+        error: friendly,
+      });
+      throw new Error(friendly);
     }
   }
 
-  // Verified 1 MB Resumable App Server Storage Upload (primary for all PDFs, fallback for photos)
+  // For photos only: fallback to chunked server upload if Supabase Storage failed
   activeMode = 'chunked';
   activeBucket = 'Server';
   emit({
@@ -692,7 +743,7 @@ export async function uploadFileDirectToSupabase(params: {
     });
 
     if (!result.publicUrl || (!result.publicUrl.startsWith('/api/') && !result.publicUrl.startsWith('/assets/') && !result.publicUrl.startsWith('https://'))) {
-      throw new Error('Upload Fail - Dobara Koshish Karo');
+      throw new Error('Upload Fail - Dobara Try Karo');
     }
 
     emit({
@@ -709,7 +760,7 @@ export async function uploadFileDirectToSupabase(params: {
     const detail = formatUploadErrorHindi(fallbackErr || supabaseFailedReason, lastPercent);
     const friendly = detail.includes('Upload Fail')
       ? detail
-      : `Upload Fail - Dobara Koshish Karo (${detail})`;
+      : `Upload Fail - Dobara Try Karo (${detail})`;
     emit({
       status: 'error',
       percent: lastPercent,

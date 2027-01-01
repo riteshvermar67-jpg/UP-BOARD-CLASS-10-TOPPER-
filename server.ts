@@ -5181,10 +5181,13 @@ app.get('/api/subjects/:subjectId/chapters', (req, res) => {
     const cmsBookCount = bookPdfCountByChapter.get(Number(ch.id)) || 0;
     const matPdfCount = Number(ch.pdf_count || 0);
     const officialSpec = getOfficialChapterPdfSpec(subjectId as any, Number(ch.chapter_number));
+    const officialUrlLower = String(officialSpec?.chapter?.pdfUrl || '').toLowerCase();
     const hasOfficialDirectPdf = Boolean(
       officialSpec?.chapter?.available &&
-        officialSpec.chapter.pdfUrl &&
-        officialSpec.chapter.pdfUrl.toLowerCase().endsWith('.pdf')
+        officialUrlLower &&
+        (officialUrlLower.endsWith('.pdf') ||
+          officialUrlLower === 'https://ncert.nic.in/textbook.php?jeff1=0-11' ||
+          officialUrlLower === 'https://ncert.nic.in/textbook.php?jefp1=0-10')
     );
     const effectiveBookPdfCount = Math.max(cmsBookCount, matPdfCount, hasOfficialDirectPdf ? 1 : 0);
     return {

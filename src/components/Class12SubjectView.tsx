@@ -770,7 +770,9 @@ export function Class12SubjectView({
               ) : (
                 <div className="rounded-2xl border border-[#D9A93E]/60 bg-[#0B1830] p-4 sm:p-5">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-[#E8BE59]">
-                    {t(lang, 'असली UPMSP / NCERT पाठ्यपुस्तक', 'Official UPMSP / NCERT Textbook')}
+                    {chapters.some((c) => Boolean(c.uploaded_pdf))
+                      ? 'Hamari Upload ki hui Book'
+                      : 'NCERT Book'}
                   </p>
                   <h2 className="mt-1 font-sans text-lg font-extrabold leading-snug text-[#F4F1E8] break-words sm:text-xl">
                     {lang === 'en' ? bookMeta.official_book_en : bookMeta.official_book_hi}

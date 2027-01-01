@@ -82,6 +82,10 @@ import {
   subscribeDeletedItemsFromFirestore,
   subscribePyqQuestionsFromFirestore,
 } from '../lib/firestoreAdminContent.ts';
+import {
+  listPdfRecordsFromSupabaseTable,
+  mapSupabasePdfToCmsPdf,
+} from '../lib/supabasePdfs.ts';
 
 type SubjectTab = 'syllabus' | 'books' | 'notes' | 'qa' | 'mcq' | 'papers';
 type ChapterHubSection =
@@ -244,15 +248,22 @@ export function SubjectDetailView({
         `/api/pyq?subject=${subjectId}&t=${cacheBust}`,
         { cache: 'no-store' }
       ).catch(() => ({ questions: [] })),
+      listPdfRecordsFromSupabaseTable({ subject: subjectId }).catch(() => []),
     ])
-      .then(([chRes, matRes, mcqRes, pdfRes, catRes, pyqRes]) => {
+      .then(([chRes, matRes, mcqRes, pdfRes, catRes, pyqRes, sbPdfRows]) => {
         if (cancelled) return;
         setBaseChapters(chRes.chapters || []);
         setApiMaterials(matRes.materials || []);
         setApiMcqs(mcqRes.mcqs || []);
         const mergedMap = new Map<number, CmsPdfItem>();
+        for (const r of sbPdfRows || []) {
+          const mapped = mapSupabasePdfToCmsPdf(r, canAccessPremium);
+          mergedMap.set(mapped.id, mapped);
+        }
         for (const p of pdfRes.pdfs || []) {
-          mergedMap.set(p.id, p);
+          if (!mergedMap.has(p.id)) {
+            mergedMap.set(p.id, p);
+          }
         }
         for (const entry of catRes.catalog || []) {
           if (entry.subject !== subjectId) continue;
@@ -439,7 +450,14 @@ export function SubjectDetailView({
   const groupedChapters = useMemo(() => {
     const groups: { unit: string; items: ChapterItem[] }[] = [];
     for (const ch of visibleSyllabusChapters) {
-      const unitLabel = t(contentLang, ch.unit_hi, ch.unit_en);
+      const unitLabel =
+        subjectId === 'english'
+          ? ch.chapter_number >= 1 && ch.chapter_number <= 19
+            ? 'Book 1 - First Flight (Prose + Poetry)'
+            : ch.chapter_number >= 20 && ch.chapter_number <= 28
+              ? 'Book 2 - Footprints Without Feet (Supplementary Reader)'
+              : t(contentLang, ch.unit_hi, ch.unit_en)
+          : t(contentLang, ch.unit_hi, ch.unit_en);
       let group = groups.find((g) => g.unit === unitLabel);
       if (!group) {
         group = { unit: unitLabel, items: [] };
@@ -448,7 +466,7 @@ export function SubjectDetailView({
       group.items.push(ch);
     }
     return groups;
-  }, [visibleSyllabusChapters, lang]);
+  }, [visibleSyllabusChapters, lang, contentLang, subjectId]);
 
   const openedChapterIndex = useMemo(
     () => (openedChapterId === null ? -1 : chapters.findIndex((c) => c.id === openedChapterId)),
@@ -831,7 +849,7 @@ export function SubjectDetailView({
 
               <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-[#959BB0]">
                 <span className="font-mono-tabular text-[#E8BE59]">
-                  {t(lang, `UPMSP विषय कोड: ${subject.code}`, `UPMSP Subject Code: ${subject.code}`)}
+                  {t(lang, `विषय कोड: ${subject.code}`, `Subject Code: ${subject.code}`)}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono-tabular">
@@ -1201,7 +1219,10 @@ export function SubjectDetailView({
                             : '';
                         return cleanFn ? buildPdfUrl(cleanFn, 'view') : null;
                       })();
-                      const directBookUrl = directAdminUrl || officialDirectUrl;
+                      const directBookUrl =
+                        subjectId === 'english' && officialDirectUrl
+                          ? officialDirectUrl
+                          : directAdminUrl || officialDirectUrl;
                       const isLockedPremiumCh = !canAccessPremium && openedChapter.chapter_number > 1;
                       return (
                         <>
@@ -1218,10 +1239,12 @@ export function SubjectDetailView({
                                 </span>
                               )}
                               {pickedPrimaryBook ? (
-                                <span className="text-[#C7C4B8]">{pickedPrimaryBook.title}</span>
+                                <span className="text-emerald-300 font-semibold">
+                                  {`Hamari Upload ki hui Book — ${pickedPrimaryBook.title}`}
+                                </span>
                               ) : officialDirectUrl ? (
-                                <span className="text-emerald-300">
-                                  {t(lang, 'NCERT आधिकारिक अध्याय PDF उपलब्ध', 'Official NCERT Chapter PDF Ready')}
+                                <span className="text-emerald-300 font-semibold">
+                                  NCERT Book
                                 </span>
                               ) : isOwnerAdmin ? (
                                 <button
@@ -1263,16 +1286,23 @@ export function SubjectDetailView({
                                   <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                 </button>
                               ) : (
-                                <a
-                                  href={directBookUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
-                                >
-                                  <BookOpen className="h-3.5 w-3.5" />
-                                  <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
-                                  <ExternalLink className="h-3.5 w-3.5" />
-                                </a>
+                                <div className="flex flex-col items-start gap-1">
+                                  <a
+                                    href={directBookUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
+                                  >
+                                    <BookOpen className="h-3.5 w-3.5" />
+                                    <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
+                                    <ExternalLink className="h-3.5 w-3.5" />
+                                  </a>
+                                  {subjectId === 'english' && officialDirectUrl && (
+                                    <span className="text-[10px] font-bold text-emerald-300">
+                                      NCERT Official Book - Yahan se Chapter chuno
+                                    </span>
+                                  )}
+                                </div>
                               )}
                             </div>
                           ) : isOwnerAdmin && onOpenAdminUpload ? (
@@ -1321,6 +1351,9 @@ export function SubjectDetailView({
                                     title: primaryBookPdf.title,
                                     filename: primaryBookPdf.pdf_filename,
                                     storage_url: primaryBookPdf.storage_url,
+                                    source: primaryBookPdf.source,
+                                    storage_path: primaryBookPdf.storage_path,
+                                    supabase_pdf_id: primaryBookPdf.supabase_pdf_id,
                                   }
                                 : null
                             }
@@ -1372,8 +1405,15 @@ export function SubjectDetailView({
 
               {/* SECTION A: CHAPTER NOTES & TEXTBOOK PDFs */}
               {chapterSection === 'notes' && (() => {
+                const hasEnglishOfficialBookLink =
+                  subjectId === 'english' &&
+                  openedChapter.chapter_number >= 1 &&
+                  openedChapter.chapter_number <= 28;
                 const chapterDocs = chapterHubData.pdfs.filter(
-                  (p) => p.content_type !== 'pyq' && p.content_type !== 'board_paper'
+                  (p) =>
+                    p.content_type !== 'pyq' &&
+                    p.content_type !== 'board_paper' &&
+                    !(hasEnglishOfficialBookLink && p.content_type === 'book')
                 );
                 const effectiveChapterNotePdf = pickNotePdfFilename(chapterStudyNote?.pdf_filename, lang);
                 const hasStudyNotePdf = Boolean(effectiveChapterNotePdf && !chapterStudyNote?.locked);
@@ -2082,55 +2122,6 @@ export function SubjectDetailView({
           ) : (
             /* ALL CLICKABLE CHAPTERS LIST */
             <div className="space-y-6">
-              {/* Completeness & Quick Chapter Filter */}
-              {chapters.length > 0 && (
-                <div className="space-y-3 rounded-2xl border border-[#1E3766] bg-[#0B1830] p-4 sm:p-5">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <p className="font-sans text-xs font-bold leading-snug text-[#E8BE59] sm:text-sm">
-                      {t(
-                        lang,
-                        `UPMSP 2026-27 संपूर्ण पाठ्यक्रम (${chapters.length} अध्याय) — किसी भी अध्याय पर क्लिक करें`,
-                        `Complete UPMSP 2026-27 Syllabus (${chapters.length} Chapters) — Tap any chapter to study`
-                      )}
-                    </p>
-                    <div className="relative w-full sm:w-64 shrink-0">
-                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#959BB0]" />
-                      <input
-                        type="search"
-                        value={chapterSearch}
-                        onChange={(e) => setChapterSearch(e.target.value)}
-                        placeholder={t(lang, 'अध्याय खोजें...', 'Filter chapters...')}
-                        className="min-h-[40px] w-full rounded-xl border border-[#1E3766] bg-[#071124] pl-9 pr-3 text-xs text-[#F4F1E8] placeholder-[#959BB0] focus:border-[#D9A93E] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                    <div className="flex min-h-[62px] flex-col justify-between rounded-xl border border-[#1E3766] bg-[#071124] px-3 py-2">
-                      <p className="text-[11px] leading-snug text-[#959BB0]">{t(lang, 'अध्याय नोट्स', 'Chapter Notes')}</p>
-                      <p className="font-mono-tabular text-sm font-bold text-[#F4F1E8]">
-                        {chapters.filter((c) => (c.notes_count || 0) > 0).length}/{chapters.length}
-                      </p>
-                    </div>
-                    <div className="flex min-h-[62px] flex-col justify-between rounded-xl border border-[#1E3766] bg-[#071124] px-3 py-2">
-                      <p className="text-[11px] leading-snug text-[#959BB0]">{t(lang, 'प्रश्नोत्तर (Q&A)', 'Q&A Ready')}</p>
-                      <p className="font-mono-tabular text-sm font-bold text-[#F4F1E8]">
-                        {chapters.filter((c) => (c.qa_count || 0) > 0).length}/{chapters.length}
-                      </p>
-                    </div>
-                    <div className="flex min-h-[62px] flex-col justify-between rounded-xl border border-[#1E3766] bg-[#071124] px-3 py-2">
-                      <p className="text-[11px] leading-snug text-[#959BB0]">{t(lang, 'MCQ अभ्यास', 'MCQ Ready')}</p>
-                      <p className="font-mono-tabular text-sm font-bold text-[#F4F1E8]">
-                        {chapters.filter((c) => (c.mcq_count || 0) > 0).length}/{chapters.length}
-                      </p>
-                    </div>
-                    <div className="flex min-h-[62px] flex-col justify-between rounded-xl border border-[#1E3766] bg-[#071124] px-3 py-2">
-                      <p className="text-[11px] leading-snug text-[#959BB0]">{t(lang, 'बोर्ड पेपर', 'Board Papers')}</p>
-                      <p className="font-mono-tabular text-sm font-bold text-[#E8BE59]">{boardPapers.length}</p>
-                    </div>
-                  </div>
-                </div>
-              )}
-
               {groupedChapters.length === 0 ? (
                 <div className="rounded-2xl border border-[#1E3766] bg-[#0B1830] p-8 text-center text-sm text-[#C7C4B8]">
                   {t(lang, 'इस खोज से मेल खाने वाला कोई अध्याय नहीं मिला।', 'No chapters matched your filter.')}
@@ -2179,7 +2170,10 @@ export function SubjectDetailView({
                           const cleanFn = picked.filename && picked.filename !== 'LOCKED_PREMIUM' ? picked.filename : '';
                           return cleanFn ? buildPdfUrl(cleanFn, 'view') : null;
                         })();
-                        const chDirectBookUrl = chDirectAdminUrl || chOfficialDirectUrl;
+                        const chDirectBookUrl =
+                          subjectId === 'english' && chOfficialDirectUrl
+                            ? chOfficialDirectUrl
+                            : chDirectAdminUrl || chOfficialDirectUrl;
                         return (
                           <div
                             key={ch.id}
@@ -2291,16 +2285,23 @@ export function SubjectDetailView({
                                       <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                     </button>
                                   ) : (
-                                    <a
-                                      href={chDirectBookUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 py-1.5 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
-                                    >
-                                      <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                                      <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
-                                      <ExternalLink className="h-3 w-3 shrink-0" />
-                                    </a>
+                                    <div className="flex flex-col items-start gap-1">
+                                      <a
+                                        href={chDirectBookUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 py-1.5 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
+                                      >
+                                        <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                                        <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
+                                        <ExternalLink className="h-3 w-3 shrink-0" />
+                                      </a>
+                                      {subjectId === 'english' && chOfficialDirectUrl && (
+                                        <span className="text-[10px] font-bold text-emerald-300">
+                                          NCERT Official Book - Yahan se Chapter chuno
+                                        </span>
+                                      )}
+                                    </div>
                                   );
                                 })()}
 
@@ -2344,6 +2345,9 @@ export function SubjectDetailView({
                                         title: chUploadedPdf.title,
                                         filename: chUploadedPdf.pdf_filename,
                                         storage_url: chUploadedPdf.storage_url,
+                                        source: chUploadedPdf.source,
+                                        storage_path: chUploadedPdf.storage_path,
+                                        supabase_pdf_id: chUploadedPdf.supabase_pdf_id,
                                       }
                                     : null
                                 }
@@ -2723,7 +2727,22 @@ export function SubjectDetailView({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {matchingChapters.map((ch) => {
+                  {matchingChapters.map((ch, chIdx) => {
+                    const getEnglishBookLabel = (num: number) =>
+                      num >= 1 && num <= 19
+                        ? 'Book 1 - First Flight (Prose + Poetry)'
+                        : num >= 20 && num <= 28
+                          ? 'Book 2 - Footprints Without Feet (Supplementary Reader)'
+                          : 'Reading, Writing & Grammar';
+                    const englishBookHeader =
+                      subjectId === 'english' ? getEnglishBookLabel(ch.chapter_number) : null;
+                    const prevEnglishBookHeader =
+                      subjectId === 'english' && chIdx > 0
+                        ? getEnglishBookLabel(matchingChapters[chIdx - 1].chapter_number)
+                        : null;
+                    const showEnglishBookHeader = Boolean(
+                      englishBookHeader && englishBookHeader !== prevEnglishBookHeader
+                    );
                     const chBookPdfs = cmsPdfs.filter(
                       (p) =>
                         (p.chapter_id === ch.id ||
@@ -2785,15 +2804,32 @@ export function SubjectDetailView({
                     const isLockedPremiumCh = !canAccessPremium && ch.chapter_number > 1;
 
                     return (
+                      <div key={`book-ch-${ch.id}`} className="space-y-3">
+                        {showEnglishBookHeader && englishBookHeader && (
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D9A93E]/40 bg-[#102242] px-4 py-2.5">
+                            <div className="flex items-center gap-2">
+                              <BookOpen className="h-4 w-4 text-[#E8BE59] shrink-0" />
+                              <h4 className="text-sm font-extrabold text-[#F6DC8C] sm:text-base">
+                                {englishBookHeader}
+                              </h4>
+                            </div>
+                            {ch.chapter_number <= 28 && (
+                              <span className="rounded border border-emerald-500/40 bg-emerald-950/70 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                                NCERT Official Book
+                              </span>
+                            )}
+                          </div>
+                        )}
                       <div
-                        key={`book-ch-${ch.id}`}
                         className="rounded-2xl border border-[#1E3766] bg-[#0B1830] p-4 sm:p-5"
                       >
                         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#959BB0]">
                               <span className="font-mono-tabular font-bold text-[#E8BE59]">
-                                {t(lang, `अध्याय ${ch.chapter_number}`, `Chapter ${ch.chapter_number}`)}
+                                {subjectId === 'english' && ch.chapter_number >= 20 && ch.chapter_number <= 28
+                                  ? `Footprints Ch ${ch.chapter_number - 19}`
+                                  : t(lang, `अध्याय ${ch.chapter_number}`, `Chapter ${ch.chapter_number}`)}
                               </span>
                               {bookOfficialCode && (
                                 <span className="rounded bg-[#14284C] px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-[#F6DC8C]">
@@ -2816,8 +2852,8 @@ export function SubjectDetailView({
                                     {primaryBookPdf && chBookPdfs.length === 0 && pairedUnitPdf
                                       ? t(lang, `First Flight Unit ${pairedUnitChNum} PDF`, `Included in Unit ${pairedUnitChNum} PDF`)
                                       : primaryBookPdf || legacyBookItem
-                                        ? t(lang, 'प्रकाशित (Published)', 'Published')
-                                        : t(lang, 'NCERT PDF उपलब्ध', 'NCERT PDF Ready')}
+                                        ? 'Hamari Upload ki hui Book'
+                                        : 'NCERT Book'}
                                   </span>
                                 </span>
                               ) : isOwnerAdmin ? (
@@ -2864,7 +2900,34 @@ export function SubjectDetailView({
 
                           {/* Action Buttons: Clean 2-per-row compact grid — zero overlap or cutoff */}
                           <div className="grid w-full grid-cols-2 gap-2 lg:w-[320px] shrink-0">
-                            {primaryBookPdf ? (
+                            {subjectId === 'english' && bookOfficialDirectUrl ? (
+                              isLockedPremiumCh ? (
+                                <button
+                                  type="button"
+                                  onClick={handleLockedPremiumClick}
+                                  className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
+                                >
+                                  <Lock className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
+                                </button>
+                              ) : (
+                                <div className="flex flex-col gap-1">
+                                  <a
+                                    href={bookOfficialDirectUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
+                                  >
+                                    <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                                    <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
+                                    <ExternalLink className="h-3 w-3 shrink-0" />
+                                  </a>
+                                  <span className="text-center text-[10px] font-bold text-emerald-300">
+                                    NCERT Official Book - Yahan se Chapter chuno
+                                  </span>
+                                </div>
+                              )
+                            ) : primaryBookPdf ? (
                               primaryBookPdf.locked || isLockedPremiumCh ? (
                                 <button
                                   type="button"
@@ -3057,6 +3120,9 @@ export function SubjectDetailView({
                                     title: chBookPdfs[0].title,
                                     filename: chBookPdfs[0].pdf_filename,
                                     storage_url: chBookPdfs[0].storage_url,
+                                    source: chBookPdfs[0].source,
+                                    storage_path: chBookPdfs[0].storage_path,
+                                    supabase_pdf_id: chBookPdfs[0].supabase_pdf_id,
                                   }
                                 : null
                             }
@@ -3127,6 +3193,7 @@ export function SubjectDetailView({
                             )}
                           </div>
                         )}
+                      </div>
                       </div>
                     );
                   })}

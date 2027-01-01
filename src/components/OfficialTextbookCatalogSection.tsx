@@ -19,9 +19,6 @@ import {
   isAuthorizedOfficialUrl,
   isBlankNcertPortalUrl,
   OFFICIAL_TEXTBOOK_CATALOG,
-  UPMSP_OFFICIAL_HOME_URL,
-  UPMSP_OFFICIAL_MODEL_PAPER_PAGE_URL,
-  UPMSP_OFFICIAL_SYLLABUS_PAGE_URL,
   type OfficialTextbookCatalogEntry,
 } from '../data/textbookCatalog.ts';
 import { apiRequest, buildPdfUrl, getSafeFirebaseStoragePdfUrl, t } from '../lib/api.ts';
@@ -301,60 +298,25 @@ export function OfficialTextbookCatalogSection({
             <span>
               {t(
                 lang,
-                'सत्यापित आधिकारिक पाठ्यपुस्तक सूची (UPMSP & NCERT)',
-                'Verified Official Textbook Catalogue (UPMSP & NCERT)'
+                'पुस्तक सूची (NCERT Book एवं Hamari Upload ki hui Book)',
+                'Textbook List (NCERT Book & Our Uploaded Books)'
               )}
             </span>
           </div>
           <h2 className={`${compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'} font-bold text-[#F4F1E8]`}>
             {t(
               lang,
-              'सभी 6 विषयों की अधिकृत पुस्तकें व अध्यायवार उपलब्धता',
-              'Prescribed Official Textbooks & Chapter-Wise Availability'
+              'सभी 6 विषयों की पुस्तकें व अध्यायवार उपलब्धता',
+              '6-Subject Books & Chapter-Wise Availability'
             )}
           </h2>
           <p className="text-xs leading-relaxed text-[#C7C4B8] sm:text-sm">
             {t(
               lang,
-              'कॉपीराइट सम्मान के तहत इस ऐप में अनधिकृत PDF कॉपी नहीं रखी गई हैं। हर उपलब्ध पुस्तक व अध्याय सीधे अधिकृत स्रोत (NCERT / UPMSP) पर खुलता है। अनुपलब्ध पुस्तकें स्पष्ट रूप से "Unavailable" चिह्नित हैं।',
-              'Instead of copying copyrighted PDFs, every available textbook and chapter links directly to its authorized official source (NCERT / UPMSP). Textbooks without free official PDFs are clearly marked "Unavailable".'
+              'यहाँ केवल वास्तविक उपलब्ध लिंक दिखाए जाते हैं — NCERT की पुस्तकें "NCERT Book" और एडमिन द्वारा अपलोड की गई पुस्तकें "Hamari Upload ki hui Book" के रूप में चिह्नित हैं।',
+              'Only real available books are shown — NCERT links are labeled "NCERT Book" and admin-uploaded PDFs are labeled "Hamari Upload ki hui Book".'
             )}
           </p>
-        </div>
-
-        {/* Official Portal Quick Links */}
-        <div className="flex flex-wrap gap-2 shrink-0">
-          <a
-            href={UPMSP_OFFICIAL_HOME_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#D9A93E]/55 bg-[#071124] px-3.5 text-xs font-bold text-[#F6DC8C] transition-colors hover:bg-[#14284C]"
-          >
-            <ExternalLink className="h-3.5 w-3.5 text-[#E8BE59]" />
-            <span>{t(lang, 'UPMSP पोर्टल', 'UPMSP Official')}</span>
-          </a>
-          {!compact && (
-            <>
-              <a
-                href={UPMSP_OFFICIAL_SYLLABUS_PAGE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 text-xs font-semibold text-[#C7C4B8] transition-colors hover:border-[#D9A93E]/60 hover:text-white"
-              >
-                <FileText className="h-3.5 w-3.5 text-[#E8BE59]" />
-                <span>{t(lang, 'UPMSP सिलेबस', 'UPMSP Syllabus')}</span>
-              </a>
-              <a
-                href={UPMSP_OFFICIAL_MODEL_PAPER_PAGE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#1E3766] bg-[#071124] px-3.5 text-xs font-semibold text-[#C7C4B8] transition-colors hover:border-[#D9A93E]/60 hover:text-white"
-              >
-                <FileCheck2 className="h-3.5 w-3.5 text-sky-300" />
-                <span>{t(lang, 'UPMSP मॉडल पेपर', 'UPMSP Model Papers')}</span>
-              </a>
-            </>
-          )}
         </div>
       </div>
 
@@ -487,8 +449,6 @@ export function OfficialTextbookCatalogSection({
                     .find((p): p is CmsPdfItem => Boolean(p)) || null
                 : null);
             const prelimsSafe = isAuthorizedOfficialUrl(book.prelimsUrl) && !isBlankNcertPortalUrl(book.prelimsUrl);
-            const syllabusSafe = isAuthorizedOfficialUrl(book.officialSyllabusPdfUrl);
-            const modelSafe = isAuthorizedOfficialUrl(book.officialModelPaperPdfUrl);
             const visibleChapters = query.trim()
               ? book.chapters.filter((ch) =>
                   `${ch.chapterNumber} ${ch.titleHi} ${ch.titleEn} ${ch.ncertCode || ''}`
@@ -516,15 +476,20 @@ export function OfficialTextbookCatalogSection({
                       </span>
                     </span>
 
-                    {book.officialPdfAvailable ? (
+                    {firstUploadedBookPdf ? (
                       <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-950/60 px-2 py-0.5 font-bold text-emerald-300">
                         <CheckCircle2 className="h-3 w-3 shrink-0" />
-                        <span>{t(lang, 'आधिकारिक उपलब्ध (NCERT)', 'Available Online')}</span>
+                        <span>Hamari Upload ki hui Book</span>
+                      </span>
+                    ) : book.officialPdfAvailable ? (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-950/60 px-2 py-0.5 font-bold text-emerald-300">
+                        <CheckCircle2 className="h-3 w-3 shrink-0" />
+                        <span>NCERT Book</span>
                       </span>
                     ) : availableChapterCount > 0 ? (
                       <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-950/60 px-2 py-0.5 font-bold text-emerald-300">
                         <CheckCircle2 className="h-3 w-3 shrink-0" />
-                        <span>{t(lang, 'PDF उपलब्ध / Available', 'PDF Available')}</span>
+                        <span>Hamari Upload ki hui Book</span>
                       </span>
                     ) : isAdmin ? (
                       <span className="inline-flex items-center gap-1 rounded-md border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-2 py-0.5 font-bold text-[#F6DC8C]">
@@ -633,33 +598,6 @@ export function OfficialTextbookCatalogSection({
                         </div>
                       )}
 
-                      {(syllabusSafe || modelSafe) && (
-                        <div className="flex flex-wrap gap-2">
-                          {syllabusSafe && book.officialSyllabusPdfUrl && (
-                            <a
-                              href={book.officialSyllabusPdfUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex min-h-[40px] flex-1 min-w-[140px] items-center justify-center gap-1.5 rounded-lg border border-[#1E3766] bg-[#0B1830] px-3 text-[11px] font-semibold text-[#E6E2D6] hover:border-[#D9A93E]/60 hover:text-white"
-                            >
-                              <FileText className="h-3.5 w-3.5 shrink-0 text-[#E8BE59]" />
-                              <span>{t(lang, 'UPMSP सिलेबस PDF', 'Official Syllabus PDF')}</span>
-                            </a>
-                          )}
-                          {modelSafe && book.officialModelPaperPdfUrl && (
-                            <a
-                              href={book.officialModelPaperPdfUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex min-h-[40px] flex-1 min-w-[140px] items-center justify-center gap-1.5 rounded-lg border border-[#1E3766] bg-[#0B1830] px-3 text-[11px] font-semibold text-[#E6E2D6] hover:border-[#D9A93E]/60 hover:text-white"
-                            >
-                              <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-                              <span>{t(lang, 'UPMSP मॉडल पेपर PDF', 'Official Model Paper')}</span>
-                            </a>
-                          )}
-                        </div>
-                      )}
-
                       {/* 2. Bottom Normal White Box: Direct PDF Link */}
                       {firstUploadedBookPdf ? (
                         firstUploadedBookPdf.locked && !canAccessPremiumBooks ? (
@@ -691,7 +629,7 @@ export function OfficialTextbookCatalogSection({
                             </div>
                           );
                         })()
-                      ) : portalSafe && !portalIsBlankNcert ? (
+                      ) : book.officialPdfAvailable && portalSafe && !portalIsBlankNcert ? (
                         <a
                           href={lang === 'en' ? toNcertEnglishUrl(book.officialPortalUrl) || book.officialPortalUrl : book.officialPortalUrl}
                           target="_blank"
@@ -699,11 +637,7 @@ export function OfficialTextbookCatalogSection({
                           className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-[#071124] transition-colors hover:bg-slate-100"
                         >
                           <BookOpen className="h-4 w-4 shrink-0" />
-                          <span>
-                            {book.officialPdfAvailable
-                              ? t(lang, 'Pustak Kholo', 'Open Book')
-                              : t(lang, 'UPMSP वेबसाइट खोलें', 'Open Official UPMSP')}
-                          </span>
+                          <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
                           <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                         </a>
                       ) : (
@@ -716,7 +650,23 @@ export function OfficialTextbookCatalogSection({
                   ) : (
                     <>
                       <div className="flex flex-wrap gap-2">
-                        {firstUploadedBookPdf ? (
+                        {book.subject === 'english' && book.officialPdfAvailable && portalSafe ? (
+                          <div className="flex flex-1 min-w-[165px] flex-col gap-1">
+                            <a
+                              href={book.officialPortalUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 text-xs font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
+                            >
+                              <BookOpen className="h-4 w-4 shrink-0" />
+                              <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
+                              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                            </a>
+                            <span className="text-center text-[10px] font-bold text-emerald-300">
+                              NCERT Official Book - Yahan se Chapter chuno
+                            </span>
+                          </div>
+                        ) : firstUploadedBookPdf ? (
                           firstUploadedBookPdf.locked && !canAccessPremiumBooks ? (
                             <button
                               type="button"
@@ -746,23 +696,15 @@ export function OfficialTextbookCatalogSection({
                               </div>
                             );
                           })()
-                        ) : portalSafe && !portalIsBlankNcert ? (
+                        ) : book.officialPdfAvailable && portalSafe && !portalIsBlankNcert ? (
                           <a
                             href={lang === 'en' ? toNcertEnglishUrl(book.officialPortalUrl) || book.officialPortalUrl : book.officialPortalUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className={`inline-flex min-h-[44px] flex-1 min-w-[165px] items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold transition-colors ${
-                              book.officialPdfAvailable
-                                ? 'bg-[#D9A93E] text-[#071124] hover:bg-[#E8BE59]'
-                                : 'border border-[#D9A93E]/60 bg-[#0B1830] text-[#F6DC8C] hover:bg-[#14284C]'
-                            }`}
+                            className="inline-flex min-h-[44px] flex-1 min-w-[165px] items-center justify-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 text-xs font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
                           >
                             <BookOpen className="h-4 w-4 shrink-0" />
-                            <span>
-                              {book.officialPdfAvailable
-                                ? t(lang, 'Pustak Kholo', 'Open Book')
-                                : t(lang, 'UPMSP वेबसाइट खोलें', 'Open Official UPMSP')}
-                            </span>
+                            <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
                             <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                           </a>
                         ) : (
@@ -784,34 +726,6 @@ export function OfficialTextbookCatalogSection({
                           </a>
                         )}
                       </div>
-
-                      {/* Verified UPMSP Syllabus & Model Paper Links */}
-                      {(syllabusSafe || modelSafe) && (
-                        <div className="flex flex-wrap gap-2">
-                          {syllabusSafe && book.officialSyllabusPdfUrl && (
-                            <a
-                              href={book.officialSyllabusPdfUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex min-h-[40px] flex-1 min-w-[140px] items-center justify-center gap-1.5 rounded-lg border border-[#1E3766] bg-[#0B1830] px-3 text-[11px] font-semibold text-[#E6E2D6] hover:border-[#D9A93E]/60 hover:text-white"
-                            >
-                              <FileText className="h-3.5 w-3.5 shrink-0 text-[#E8BE59]" />
-                              <span>{t(lang, 'UPMSP सिलेबस PDF', 'Official Syllabus PDF')}</span>
-                            </a>
-                          )}
-                          {modelSafe && book.officialModelPaperPdfUrl && (
-                            <a
-                              href={book.officialModelPaperPdfUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex min-h-[40px] flex-1 min-w-[140px] items-center justify-center gap-1.5 rounded-lg border border-[#1E3766] bg-[#0B1830] px-3 text-[11px] font-semibold text-[#E6E2D6] hover:border-[#D9A93E]/60 hover:text-white"
-                            >
-                              <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-                              <span>{t(lang, 'UPMSP मॉडल पेपर PDF', 'Official Model Paper')}</span>
-                            </a>
-                          )}
-                        </div>
-                      )}
 
                       {/* Toggle Full Chapter List */}
                       <button
@@ -859,12 +773,12 @@ export function OfficialTextbookCatalogSection({
                                   {hasAdminPdf ? (
                                     <span className="inline-flex items-center gap-1 font-bold text-emerald-300">
                                       <CheckCircle2 className="h-3 w-3" />
-                                      <span>{t(lang, 'PDF उपलब्ध / Available', 'PDF Available')}</span>
+                                      <span>Hamari Upload ki hui Book</span>
                                     </span>
                                   ) : chapterLinkSafe ? (
                                     <span className="inline-flex items-center gap-1 font-bold text-emerald-300">
                                       <CheckCircle2 className="h-3 w-3" />
-                                      <span>{t(lang, 'आधिकारिक उपलब्ध', 'Available')}</span>
+                                      <span>NCERT Book</span>
                                     </span>
                                   ) : isAdmin ? (
                                     <span className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-1.5 py-0.5 font-bold text-[#F6DC8C]">
@@ -886,12 +800,47 @@ export function OfficialTextbookCatalogSection({
                                       {ch.ncertCode}
                                     </span>
                                   )}
+                                  {book.subject === 'english' && chapterLinkSafe && (
+                                    <span className="rounded bg-emerald-950/70 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300 border border-emerald-500/40">
+                                      NCERT Official Book
+                                    </span>
+                                  )}
                                 </div>
                               </div>
 
                               {(() => {
                                 const isChapterBookLocked = !canAccessPremiumBooks && ch.chapterNumber !== 1;
-                                {hasAdminPdf && adminPdf ? (
+                                const englishExactOfficialUrl =
+                                  book.subject === 'english' && chapterLinkSafe && ch.pdfUrl ? ch.pdfUrl : null;
+                                if (englishExactOfficialUrl) {
+                                  return isChapterBookLocked ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onLockedClick?.()}
+                                      className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"
+                                    >
+                                      <Lock className="h-3 w-3" />
+                                      <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
+                                    </button>
+                                  ) : (
+                                    <div className="flex flex-col items-start gap-1 shrink-0">
+                                      <a
+                                        href={englishExactOfficialUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg bg-[#D9A93E] px-3 text-[11px] font-bold text-[#071124] hover:bg-[#E8BE59]"
+                                      >
+                                        <BookOpen className="h-3 w-3" />
+                                        <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
+                                        <ExternalLink className="h-3 w-3" />
+                                      </a>
+                                      <span className="text-[10px] font-bold text-emerald-300 whitespace-nowrap">
+                                        NCERT Official Book - Yahan se Chapter chuno
+                                      </span>
+                                    </div>
+                                  );
+                                }
+                                return hasAdminPdf && adminPdf ? (
                                   adminPdf.locked || isChapterBookLocked ? (
                                     <button
                                       type="button"
@@ -959,7 +908,7 @@ export function OfficialTextbookCatalogSection({
                                   <span className="inline-flex min-h-[34px] shrink-0 items-center justify-center rounded-lg border border-amber-500/35 bg-amber-950/30 px-2.5 text-[11px] font-semibold text-amber-200">
                                     {t(lang, 'Book PDF Jaldi Aa Raha Hai', 'Book PDF Coming Soon')}
                                   </span>
-                                )}
+                                );
                               })()}
                             </div>
 

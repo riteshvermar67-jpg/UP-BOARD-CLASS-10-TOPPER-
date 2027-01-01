@@ -16,6 +16,11 @@ import {
   uploadFileDirectToSupabase,
   type DirectUploadProgressState,
 } from '../lib/supabaseDirectUpload.ts';
+import {
+  deletePdfRecordFromSupabase,
+  savePdfRecordToSupabaseTable,
+  uploadPdfToSupabaseBucket,
+} from '../lib/supabasePdfs.ts';
 import { DirectUploadProgress } from './DirectUploadProgress.tsx';
 import { deleteCmsPdfFromFirestore, syncCmsPdfToFirestore } from '../lib/firestoreSync.ts';
 import {
@@ -29,6 +34,9 @@ export interface InlineChapterExistingPdf {
   title?: string;
   filename?: string | null;
   storage_url?: string | null;
+  source?: string | null;
+  storage_path?: string | null;
+  supabase_pdf_id?: number | string | null;
 }
 
 interface Props {
@@ -147,77 +155,88 @@ function AdminInlineChapterPdfControlsInner({
       const isImg = isImageFile(selectedFile);
 
       if (classLevel === '10') {
-        let uploadedResp: { pdf?: CmsPdfItem } | null = null;
         if (!isImg) {
-          const uploaded = await uploadFileDirectToSupabase({
+          setNotice({ type: 'ok', text: 'PDF upload ho raha hai...' });
+          setUploadProgress({
+            status: 'uploading',
+            percent: 5,
+            bytesUploaded: 0,
+            bytesTotal: selectedFile.size,
+            bytesRemaining: selectedFile.size,
+            fileName: selectedFile.name,
+            bucket: 'pdfs',
+            mode: 'supabase',
+          });
+
+          const uploaded = await uploadPdfToSupabaseBucket({
             file: selectedFile,
-            kind: 'pdf',
             folder: `chapter-books/c10/${subjectId}/ch-${chapterNumber}`,
-            classLevel: '10',
-            target: 'pdf',
-            onProgress: setUploadProgress,
+            onProgress: (percent, loaded, total) => {
+              setUploadProgress({
+                status: 'uploading',
+                percent,
+                bytesUploaded: Math.min(loaded, selectedFile.size),
+                bytesTotal: Math.max(total, selectedFile.size, 1),
+                bytesRemaining: Math.max(0, selectedFile.size - loaded),
+                fileName: selectedFile.name,
+                bucket: 'pdfs',
+                mode: 'supabase',
+              });
+            },
           });
-          uploadedResp = await apiRequest<{ pdf?: CmsPdfItem }>('/api/admin/chapter-book-upload', {
-            method: 'POST',
-            body: JSON.stringify(
-              uploaded.provider === 'supabase'
-                ? {
-                    subject: subjectId,
-                    chapter_id: chapterId || undefined,
-                    chapter_number: chapterNumber,
-                    title,
-                    is_premium: isPremium ? '1' : '0',
-                    storage_provider: 'supabase',
-                    storage_path: uploaded.objectPath,
-                    storage_url: uploaded.publicUrl,
-                    pdf_original_name: uploaded.originalName,
-                    file_size_bytes: selectedFile.size,
-                  }
-                : {
-                    subject: subjectId,
-                    chapter_id: chapterId || undefined,
-                    chapter_number: chapterNumber,
-                    title,
-                    is_premium: isPremium ? '1' : '0',
-                    uploaded_filename: uploaded.filename || uploaded.objectPath,
-                    storage_provider: 'server',
-                    pdf_original_name: uploaded.originalName,
-                    file_size_bytes: selectedFile.size,
-                  }
-            ),
+
+          await savePdfRecordToSupabaseTable({
+            file_url: uploaded.file_url,
+            storage_path: uploaded.storage_path,
+            title,
+            section: 'chapter_book',
+            subject: subjectId,
+            class_level: '10',
+            file_name: uploaded.file_name,
+            chapter_id: chapterId || null,
+            chapter_number: chapterNumber,
+            button_label: 'PDF Kholo',
+            description: `${chapterTitle || `Ch ${chapterNumber}`}`,
+            is_premium: isPremium ? 1 : 0,
           });
-        } else {
-          const form = new FormData();
-          form.append('file', selectedFile);
-          form.append('subject', subjectId);
-          if (chapterId && chapterId > 0) form.append('chapter_id', String(chapterId));
-          form.append('chapter_number', String(chapterNumber));
-          form.append('title', title);
-          form.append('is_premium', isPremium ? '1' : '0');
-          uploadedResp = await apiRequest<{ pdf?: CmsPdfItem }>('/api/admin/chapter-book-upload', {
-            method: 'POST',
-            body: form,
+
+          setUploadProgress({
+            status: 'success',
+            percent: 100,
+            bytesUploaded: selectedFile.size,
+            bytesTotal: selectedFile.size,
+            bytesRemaining: 0,
+            fileName: uploaded.file_name,
+            bucket: 'pdfs',
+            mode: 'supabase',
           });
+
+          resetForm();
+          setAddOpen(false);
+          setNotice({
+            type: 'ok',
+            text: 'PDF Save Ho Gaya',
+          });
+          emitUpdate();
+          return;
         }
-        let liveSynced = true;
+
+        const form = new FormData();
+        form.append('file', selectedFile);
+        form.append('subject', subjectId);
+        if (chapterId && chapterId > 0) form.append('chapter_id', String(chapterId));
+        form.append('chapter_number', String(chapterNumber));
+        form.append('title', title);
+        form.append('is_premium', isPremium ? '1' : '0');
+        const uploadedResp = await apiRequest<{ pdf?: CmsPdfItem }>('/api/admin/chapter-book-upload', {
+          method: 'POST',
+          body: form,
+        });
         const savedPdf = uploadedResp?.pdf;
         if (!savedPdf?.id) {
-          throw new Error('Upload Fail - Dobara Koshish Karo');
+          throw new Error('Upload Fail - Dobara Try Karo');
         }
         if (isCurrentUserOwnerAdminFirebase()) {
-          const actualProvider =
-            savedPdf.storage_provider === 'supabase'
-              ? 'supabase'
-              : savedPdf.storage_provider === 'firebase'
-                ? 'firebase'
-                : 'server';
-          const resolvedUrl =
-            actualProvider === 'supabase' || actualProvider === 'firebase'
-              ? savedPdf.storage_url || undefined
-              : savedPdf.storage_url ||
-                (savedPdf.pdf_filename
-                  ? `${window.location.origin}/api/pdfs/${savedPdf.pdf_filename}?mode=view`
-                  : undefined);
           await syncCmsPdfToFirestore(savedPdf.id, {
             title: savedPdf.title,
             description: savedPdf.description,
@@ -226,30 +245,24 @@ function AdminInlineChapterPdfControlsInner({
             chapter: savedPdf.chapter,
             examYear: savedPdf.exam_year,
             contentType: savedPdf.content_type,
-            storageProvider: actualProvider,
-            pdfFilename: actualProvider === 'server' ? savedPdf.pdf_filename : null,
+            storageProvider: 'server',
+            pdfFilename: savedPdf.pdf_filename,
             pdfOriginalName: savedPdf.pdf_original_name,
             storagePath: savedPdf.storage_path,
-            storageUrl: resolvedUrl,
+            storageUrl: savedPdf.storage_url || undefined,
             fileSizeBytes: savedPdf.file_size_bytes,
             fileHash: savedPdf.file_hash,
             source: savedPdf.source,
             verified: savedPdf.verified,
             published: savedPdf.published,
             isPremium: savedPdf.is_premium === 1,
-          }).catch(() => {
-            liveSynced = false;
-          });
-        } else {
-          liveSynced = false;
+          }).catch(() => {});
         }
         resetForm();
         setAddOpen(false);
         setNotice({
           type: 'ok',
-          text: liveSynced
-            ? 'PDF Uplabdh! Students ko turant dikhegi.'
-            : 'Save Ho Gaya! PDF Student aur Admin dono ko turant dikhegi.',
+          text: 'Save Ho Gaya! Photo Student aur Admin dono ko turant dikhegi.',
         });
         emitUpdate();
         return;
@@ -300,13 +313,10 @@ function AdminInlineChapterPdfControlsInner({
       setAddOpen(false);
       setNotice({ type: 'ok', text: 'PDF Uplabdh! Isi chapter me lag gayi.' });
       emitUpdate();
-    } catch (err: any) {
-      const rawMsg = err?.message || '';
+    } catch {
       setNotice({
         type: 'err',
-        text: rawMsg.includes('Upload Fail')
-          ? rawMsg
-          : `Upload Fail - Dobara Koshish Karo${rawMsg ? ` (${rawMsg})` : ''}`,
+        text: 'Upload Fail - Dobara Try Karo',
       });
     } finally {
       setBusy(false);
@@ -318,6 +328,23 @@ function AdminInlineChapterPdfControlsInner({
     setBusy(true);
     setNotice(null);
     try {
+      const isSupabaseRow =
+        existingPdf.source === 'supabase_pdfs' || existingPdf.supabase_pdf_id != null;
+      if (isSupabaseRow) {
+        await deletePdfRecordFromSupabase({
+          id: existingPdf.supabase_pdf_id ?? existingPdf.id,
+          file_url: existingPdf.storage_url,
+          storage_path: existingPdf.storage_path,
+        });
+        setConfirmDeleteOpen(false);
+        setNotice({
+          type: 'ok',
+          text: 'PDF Supabase se delete ho gayi!',
+        });
+        emitUpdate();
+        return;
+      }
+
       const url =
         classLevel === '10'
           ? `/api/admin/pdfs/${existingPdf.id}`
@@ -341,7 +368,7 @@ function AdminInlineChapterPdfControlsInner({
         type: 'ok',
         text: liveDeleted
           ? 'Sirf is chapter ki PDF delete ho gayi! Students ke paas se turant hat gayi.'
-          : 'PDF delete ho gayi. Live sync ke liye Owner Admin Gmail se login karein.',
+          : 'PDF delete ho gayi.',
       });
       emitUpdate();
     } catch (err: any) {
@@ -524,7 +551,7 @@ function AdminInlineChapterPdfControlsInner({
                 className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl bg-[#D9A93E] px-4 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59] disabled:opacity-50"
               >
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                <span>{busy ? 'Upload ho raha hai...' : 'Upload & Lagao'}</span>
+                <span>{busy ? 'PDF upload ho raha hai...' : 'Upload & Lagao'}</span>
               </button>
             </div>
           </div>

@@ -357,8 +357,8 @@ export function BookLibraryView({
             <p className="text-sm leading-relaxed text-[#C7C4B8]">
               {t(
                 lang,
-                'UPMSP व NCERT आधिकारिक पाठ्यपुस्तक सूची, अध्यायवार "Book PDF Kholo" लिंक, नोट्स और प्रश्नोत्तर एक स्थान पर।',
-                'Browse official UPMSP & NCERT textbooks, chapter-wise "Open Book PDF" links, notes, and Q&A in one place.'
+                'NCERT Book और हमारी अपलोड की हुई Book के अध्यायवार "Pustak Kholo" लिंक, नोट्स और प्रश्नोत्तर एक स्थान पर।',
+                'Browse NCERT Book and our uploaded books, chapter-wise "Open Book PDF" links, notes, and Q&A in one place.'
               )}
             </p>
           </div>
@@ -416,7 +416,7 @@ export function BookLibraryView({
         {!loading && summaries.length > 0 && (
           <div className="mt-6 grid grid-cols-2 gap-3 border-t border-[#1E3766] pt-5 sm:grid-cols-4">
             <div className="rounded-xl border border-[#1E3766] bg-[#071124] p-3.5">
-              <p className="text-[11px] text-[#959BB0]">{t(lang, 'सत्यापित UPMSP अध्याय', 'Verified UPMSP Chapters')}</p>
+              <p className="text-[11px] text-[#959BB0]">{t(lang, 'कुल अध्याय', 'Total Chapters')}</p>
               <p className="mt-1 font-mono-tabular text-xl font-bold text-[#F4F1E8]">{totals.chapters}</p>
             </div>
             <div className="rounded-xl border border-[#1E3766] bg-[#071124] p-3.5">
@@ -765,9 +765,11 @@ export function BookLibraryView({
                                       : 'bg-amber-950/70 text-amber-300'
                                   }`}
                                 >
-                                  {book.officialPdfAvailable || uploadedBookForCard
-                                    ? t(lang, 'उपलब्ध', 'Available')
-                                    : t(lang, 'अनुपलब्ध', 'Unavailable')}
+                                  {uploadedBookForCard
+                                    ? 'Hamari Upload ki hui Book'
+                                    : book.officialPdfAvailable
+                                      ? 'NCERT Book'
+                                      : t(lang, 'अनुपलब्ध', 'Unavailable')}
                                 </span>
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -835,22 +837,14 @@ export function BookLibraryView({
                                       <ExternalLink className="h-3 w-3" />
                                     </a>
                                   )
-                                ) : canOpenOfficial && !portalIsBlankNcert ? (
+                                ) : book.officialPdfAvailable && canOpenOfficial && !portalIsBlankNcert ? (
                                   <a
                                     href={lang === 'en' ? toNcertEnglishUrl(book.officialPortalUrl) || book.officialPortalUrl : book.officialPortalUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-md px-2.5 text-[10px] font-bold transition-colors ${
-                                      book.officialPdfAvailable
-                                        ? 'bg-[#D9A93E]/90 text-[#071124] hover:bg-[#E8BE59]'
-                                        : 'border border-[#D9A93E]/45 bg-[#071124] text-[#F6DC8C] hover:bg-[#14284C]'
-                                    }`}
+                                    className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#D9A93E]/90 px-2.5 text-[10px] font-bold text-[#071124] transition-colors hover:bg-[#E8BE59]"
                                   >
-                                    <span>
-                                      {book.officialPdfAvailable
-                                        ? t(lang, 'Pustak Kholo', 'Open Book')
-                                        : t(lang, 'UPMSP पोर्टल', 'UPMSP Official')}
-                                    </span>
+                                    <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
                                     <ExternalLink className="h-3 w-3" />
                                   </a>
                                 ) : (
@@ -1191,8 +1185,8 @@ export function BookLibraryView({
             <h2 className="text-lg font-bold text-[#F4F1E8]">
               {t(
                 lang,
-                'पिछले 5 वर्षों के UPMSP बोर्ड प्रश्न-पत्र एवं अध्यायवार PYQ बैंक',
-                'Official UPMSP 5-Year Question Papers & Verified PYQ Archive'
+                'पिछले 5 वर्षों के बोर्ड प्रश्न-पत्र एवं अध्यायवार PYQ बैंक',
+                '5-Year Board Question Papers & Verified PYQ Archive'
               )}
             </h2>
             <p className="text-xs text-[#C7C4B8]">

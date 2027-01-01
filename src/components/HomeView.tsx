@@ -38,12 +38,21 @@ import {
   subscribeQuickItemsFromFirestore,
 } from '../lib/firestoreAdminContent.ts';
 import { uploadFileDirectToSupabase } from '../lib/supabaseDirectUpload.ts';
+import {
+  listPdfRecordsFromSupabaseTable,
+  mapSupabasePdfToQuickCard,
+  savePdfRecordToSupabaseTable,
+  uploadPdfToSupabaseBucket,
+} from '../lib/supabasePdfs.ts';
 import { ReferralOfferCard } from './ReferralOfferCard.tsx';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
 
 interface QuickFrontItem {
   id: number;
+  supabase_pdf_id?: number | string;
+  storage_path?: string;
+  source?: string;
   title: string;
   description: string;
   section_label: string;
@@ -55,6 +64,7 @@ interface QuickFrontItem {
   media_type?: string;
   is_premium?: number;
   locked?: boolean;
+  subject?: string;
   created_at: string;
 }
 
@@ -227,6 +237,7 @@ export function HomeView({
   const [fsAnnouncements, setFsAnnouncements] = useState<AnnouncementItem[]>([]);
   const [serverQuickItems, setServerQuickItems] = useState<QuickFrontItem[]>([]);
   const [fsQuickItems, setFsQuickItems] = useState<QuickFrontItem[]>([]);
+  const [sbQuickItems, setSbQuickItems] = useState<QuickFrontItem[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
   const [attachingCardId, setAttachingCardId] = useState<number | null>(null);
   const [attachCardStatus, setAttachCardStatus] = useState<{ id: number; ok: boolean; msg: string } | null>(null);
@@ -313,6 +324,13 @@ export function HomeView({
       })
       .catch(() => {});
 
+    listPdfRecordsFromSupabaseTable({ excludeSection: 'chapter_book' })
+      .then((rows) => {
+        if (!active) return;
+        setSbQuickItems(rows.map((r) => mapSupabasePdfToQuickCard(r, canAccessPremium)));
+      })
+      .catch(() => {});
+
     apiRequest<{ announcements?: AnnouncementItem[] }>(`/api/announcements?t=${Date.now()}`, {
       cache: 'no-store',
     })
@@ -350,8 +368,12 @@ export function HomeView({
   }, [user?.id, user?.subscription_status, canAccessPremium, refreshTick]);
 
   const quickItems = useMemo(
-    () => sortAndNormalizeQuickItems([...serverQuickItems, ...fsQuickItems], canAccessPremium),
-    [serverQuickItems, fsQuickItems, canAccessPremium]
+    () =>
+      sortAndNormalizeQuickItems(
+        [...sbQuickItems, ...serverQuickItems, ...fsQuickItems],
+        canAccessPremium
+      ),
+    [sbQuickItems, serverQuickItems, fsQuickItems, canAccessPremium]
   );
 
   const announcements = useMemo(() => {
@@ -383,50 +405,62 @@ export function HomeView({
       return;
     }
     setAttachingCardId(item.id);
-    setAttachCardStatus(null);
+    setAttachCardStatus({
+      id: item.id,
+      ok: true,
+      msg: 'PDF upload ho raha hai...',
+    });
     try {
-      const up = await uploadFileDirectToSupabase({
+      const up = await uploadPdfToSupabaseBucket({
         file,
-        kind: 'pdf',
         folder: 'quick-pdfs',
-        classLevel: '10',
-        target: 'pdf',
       });
-      if (!up.publicUrl || (!up.publicUrl.startsWith('/api/') && !up.publicUrl.startsWith('https://'))) {
-        throw new Error('Upload Fail - Dobara Koshish Karo');
-      }
-      const res = await apiRequest<{ item?: QuickFrontItem }>(`/api/admin/quick-items/${item.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          title: item.title,
-          description: item.description || '',
-          section_label: item.section_label || t(lang, 'नया अपडेट', 'New Update'),
-          button_label: item.button_label?.trim() || 'PDF Kholo',
-          target_url: item.target_url || '',
-          image_url: item.image_url || '',
-          pdf_url: up.publicUrl,
-          pdf_name: up.originalName || file.name,
-          media_type: 'pdf',
-          is_premium: item.is_premium ?? 1,
-        }),
+      const matchedSubject = matchSubjectForQuickCard(item) || 'general';
+      const savedSb = await savePdfRecordToSupabaseTable({
+        file_url: up.file_url,
+        storage_path: up.storage_path,
+        title: item.title,
+        section: item.section_label || t(lang, 'नया अपडेट', 'New Update'),
+        subject: matchedSubject,
+        class_level: '10',
+        file_name: up.file_name,
+        button_label: item.button_label?.trim() || 'PDF Kholo',
+        description: item.description || '',
+        is_premium: item.is_premium ?? 1,
       });
-      if (res?.item) {
-        setServerQuickItems((prev) => [
-          res.item as QuickFrontItem,
-          ...prev.filter((x) => Number(x.id) !== Number(item.id)),
-        ]);
+
+      const mapped = mapSupabasePdfToQuickCard(savedSb, canAccessPremium);
+      setSbQuickItems((prev) => [mapped, ...prev.filter((x) => x.id !== mapped.id)]);
+
+      if (item.source !== 'supabase_pdfs' && item.id > 0) {
+        void apiRequest<{ item?: QuickFrontItem }>(`/api/admin/quick-items/${item.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            title: item.title,
+            description: item.description || '',
+            section_label: item.section_label || t(lang, 'नया अपडेट', 'New Update'),
+            button_label: item.button_label?.trim() || 'PDF Kholo',
+            target_url: item.target_url || '',
+            image_url: item.image_url || '',
+            pdf_url: up.file_url,
+            pdf_name: up.file_name,
+            media_type: 'pdf',
+            is_premium: item.is_premium ?? 1,
+          }),
+        }).catch(() => {});
       }
+
       setAttachCardStatus({
         id: item.id,
         ok: true,
-        msg: t(lang, 'Save Ho Gaya! PDF Card se jud gayi!', 'Saved! PDF attached to this card!'),
+        msg: 'PDF Save Ho Gaya',
       });
       setRefreshTick((n) => n + 1);
-    } catch (err: any) {
+    } catch {
       setAttachCardStatus({
         id: item.id,
         ok: false,
-        msg: err?.message || 'Upload Fail - Dobara Koshish Karo',
+        msg: 'Upload Fail - Dobara Try Karo',
       });
     } finally {
       setAttachingCardId(null);
@@ -565,12 +599,20 @@ export function HomeView({
           onDataChanged={() => setRefreshTick((n) => n + 1)}
           onQuickItemAdded={(savedItem) => {
             if (!savedItem || !savedItem.id) return;
-            setServerQuickItems((prev) => [
-              savedItem as QuickFrontItem,
-              ...prev.filter((x) => Number(x.id) !== Number(savedItem.id)),
-            ]);
+            if (savedItem.source === 'supabase_pdfs') {
+              setSbQuickItems((prev) => [
+                savedItem as QuickFrontItem,
+                ...prev.filter((x) => Number(x.id) !== Number(savedItem.id)),
+              ]);
+            } else {
+              setServerQuickItems((prev) => [
+                savedItem as QuickFrontItem,
+                ...prev.filter((x) => Number(x.id) !== Number(savedItem.id)),
+              ]);
+            }
           }}
           onQuickItemDeleted={(deletedId) => {
+            setSbQuickItems((prev) => prev.filter((x) => Number(x.id) !== Number(deletedId)));
             setServerQuickItems((prev) => prev.filter((x) => Number(x.id) !== Number(deletedId)));
             setFsQuickItems((prev) => prev.filter((x) => Number(x.id) !== Number(deletedId)));
           }}

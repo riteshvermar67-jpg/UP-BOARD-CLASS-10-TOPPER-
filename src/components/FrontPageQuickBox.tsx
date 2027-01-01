@@ -22,6 +22,14 @@ import {
   uploadFileDirectToSupabase,
   type DirectUploadProgressState,
 } from '../lib/supabaseDirectUpload.ts';
+import {
+  deletePdfRecordFromSupabase,
+  getSyntheticSupabasePdfId,
+  listPdfRecordsFromSupabaseTable,
+  mapSupabasePdfToQuickCard,
+  savePdfRecordToSupabaseTable,
+  uploadPdfToSupabaseBucket,
+} from '../lib/supabasePdfs.ts';
 import { DirectUploadProgress } from './DirectUploadProgress.tsx';
 import { signInWithPopup } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase.ts';
@@ -73,6 +81,9 @@ interface MyUploadRow {
   subtitle: string;
   photo_count?: number;
   created_at?: string;
+  supabase_pdf_id?: number | string;
+  file_url?: string;
+  storage_path?: string;
 }
 
 const MY_UPLOAD_LABELS: Record<MyUploadCategory, { hi: string; en: string }> = {
@@ -123,6 +134,9 @@ interface QuickBoxRow {
   photo_count?: number;
   image_url?: string;
   created_at?: string;
+  supabase_pdf_id?: number | string;
+  file_url?: string;
+  storage_path?: string;
 }
 
 interface ChapterOption {
@@ -278,7 +292,8 @@ function FrontPageQuickBoxInner({
     try {
       const needle = q.trim().toLowerCase();
       if (type === 'custom') {
-        const [srvRes, fsItems] = await Promise.all([
+        const [sbPdfs, srvRes, fsItems] = await Promise.all([
+          listPdfRecordsFromSupabaseTable({ excludeSection: 'chapter_book' }).catch(() => []),
           apiRequest<{ items?: Array<any> }>(`/api/quick-items?t=${Date.now()}`, { cache: 'no-store' }).catch(
             () => ({ items: [] })
           ),
@@ -287,6 +302,23 @@ function FrontPageQuickBoxInner({
             : Promise.resolve([]),
         ]);
         const byId = new Map<number, QuickBoxRow>();
+        for (const p of sbPdfs) {
+          const synId = getSyntheticSupabasePdfId(p.id);
+          const title = String(p.title || '');
+          const subtitle = String(p.section || 'नया अपडेट');
+          const extra = String(p.description || '');
+          if (needle && !`${title} ${subtitle} ${extra} ${p.file_name}`.toLowerCase().includes(needle)) continue;
+          byId.set(synId, {
+            id: synId,
+            title,
+            subtitle,
+            extra,
+            created_at: p.created_at,
+            supabase_pdf_id: p.id,
+            file_url: p.file_url,
+            storage_path: p.storage_path,
+          });
+        }
         for (const x of [...(srvRes.items || []), ...fsItems]) {
           const numId = Number(x?.id);
           if (!numId || byId.has(numId)) continue;
@@ -383,8 +415,9 @@ function FrontPageQuickBoxInner({
     setMyUploadsLoading(true);
     setErrorMsg('');
     try {
-      const [deletedKeys, fsCardsRes, fsNoticesRes, fsPdfsRes, fsChaptersRes, srvRes] =
+      const [sbPdfsRes, deletedKeys, fsCardsRes, fsNoticesRes, fsPdfsRes, fsChaptersRes, srvRes] =
         await Promise.all([
+          listPdfRecordsFromSupabaseTable().catch(() => []),
           listDeletedKeysForAdminFromFirestore().catch(() => new Set<string>()),
           listQuickItemsForAdminFromFirestore('').catch(() => []),
           listAnnouncementsForAdminFromFirestore('').catch(() => []),
@@ -411,6 +444,21 @@ function FrontPageQuickBoxInner({
         if (!merged.has(row.key)) merged.set(row.key, row);
       };
 
+      for (const sp of sbPdfsRes) {
+        const isChapter = sp.section.toLowerCase() === 'chapter_book';
+        const synId = getSyntheticSupabasePdfId(sp.id);
+        addRow({
+          key: `supabase_pdf:${sp.id}`,
+          id: synId,
+          type: isChapter ? 'cms_pdf' : 'custom',
+          title: sp.title,
+          subtitle: isChapter ? `${sp.subject} · Chapter PDF` : sp.section || 'Front Page Card',
+          created_at: sp.created_at,
+          supabase_pdf_id: sp.id,
+          file_url: sp.file_url,
+          storage_path: sp.storage_path,
+        });
+      }
       for (const c of fsCardsRes) {
         addRow({
           key: `custom:${c.id}`,
@@ -572,29 +620,99 @@ function FrontPageQuickBoxInner({
           }
         }
 
-        // Direct resumable chunked upload to Supabase Storage (pdfs / Photo bucket) — zero MB limit, zero 413.
-        let uploadedImageUrl = '';
-        let uploadedPdfUrl = '';
-        let uploadedPdfName = '';
+        const finalBtnLabel = customBtnLabel.trim() || 'PDF Kholo';
+        const finalSectionLabel = customSection.trim() || t(lang, 'नया अपडेट', 'New Update');
 
         if (wasPdf && customPdf) {
-          const up = await uploadFileDirectToSupabase({
-            file: customPdf,
-            kind: 'pdf',
-            folder: 'quick-pdfs',
-            classLevel: '10',
-            target: 'pdf',
-            onProgress: setUploadProgress,
+          setStatusMsg('PDF upload ho raha hai...');
+          setUploadProgress({
+            status: 'uploading',
+            percent: 5,
+            bytesUploaded: 0,
+            bytesTotal: customPdf.size,
+            bytesRemaining: customPdf.size,
+            fileName: customPdf.name,
+            bucket: 'pdfs',
+            mode: 'supabase',
           });
-          if (
-            !up.publicUrl ||
-            (!up.publicUrl.startsWith('/api/') && !up.publicUrl.startsWith('https://'))
-          ) {
-            throw new Error('Upload Fail - Dobara Koshish Karo');
-          }
-          uploadedPdfUrl = up.publicUrl;
-          uploadedPdfName = up.originalName;
-        } else if (wasPhoto && customImage) {
+
+          const uploaded = await uploadPdfToSupabaseBucket({
+            file: customPdf,
+            folder: 'quick-pdfs',
+            onProgress: (percent, loaded, total) => {
+              setUploadProgress({
+                status: 'uploading',
+                percent,
+                bytesUploaded: Math.min(loaded, customPdf.size),
+                bytesTotal: Math.max(total, customPdf.size, 1),
+                bytesRemaining: Math.max(0, customPdf.size - loaded),
+                fileName: customPdf.name,
+                bucket: 'pdfs',
+                mode: 'supabase',
+              });
+            },
+          });
+
+          const hay = `${customTitle} ${finalSectionLabel} ${customPdf.name}`.toLowerCase();
+          const detectedSubject = /(social\s*science|sst|सामाजिक)/.test(hay)
+            ? 'social_science'
+            : /(science|विज्ञान)/.test(hay)
+              ? 'science'
+              : /(maths?|गणित)/.test(hay)
+                ? 'maths'
+                : /(english|अंग्रेजी|अंग्रेज़ी)/.test(hay)
+                  ? 'english'
+                  : /(drawing|kala|art|कला|चित्रकला)/.test(hay)
+                    ? 'drawing'
+                    : /(hindi|हिन्दी|हिंदी)/.test(hay)
+                      ? 'hindi'
+                      : 'general';
+
+          const savedRecord = await savePdfRecordToSupabaseTable({
+            file_url: uploaded.file_url,
+            storage_path: uploaded.storage_path,
+            title: customTitle.trim(),
+            section: finalSectionLabel,
+            subject: detectedSubject,
+            class_level: '10',
+            file_name: uploaded.file_name,
+            button_label: finalBtnLabel,
+            description: customDesc.trim(),
+            is_premium: 1,
+          });
+
+          setUploadProgress({
+            status: 'success',
+            percent: 100,
+            bytesUploaded: customPdf.size,
+            bytesTotal: customPdf.size,
+            bytesRemaining: 0,
+            fileName: uploaded.file_name,
+            bucket: 'pdfs',
+            mode: 'supabase',
+          });
+
+          const mappedCard = mapSupabasePdfToQuickCard(savedRecord, true);
+          onQuickItemAdded?.(mappedCard);
+
+          setCustomTitle('');
+          setCustomDesc('');
+          setCustomBtnLabel('');
+          setCustomTargetUrl('');
+          setCustomImage(null);
+          setCustomPdf(null);
+          setUploadProgress(IDLE_UPLOAD_PROGRESS);
+          if (photoInputRef.current) photoInputRef.current.value = '';
+          if (pdfInputRef.current) pdfInputRef.current.value = '';
+
+          showSuccess('PDF Save Ho Gaya');
+          onDataChanged();
+          return;
+        }
+
+        // Photo or text/link card flow (unchanged)
+        let uploadedImageUrl = '';
+        if (wasPhoto && customImage) {
           const up = await uploadFileDirectToSupabase({
             file: customImage,
             kind: 'photo',
@@ -604,43 +722,37 @@ function FrontPageQuickBoxInner({
           uploadedImageUrl = up.publicUrl;
         }
 
-        const finalBtnLabel = customBtnLabel.trim() || 'PDF Kholo';
-        const finalSectionLabel = customSection.trim() || t(lang, 'नया अपडेट', 'New Update');
         const payload = {
           title: customTitle.trim(),
           description: customDesc.trim(),
           section_label: finalSectionLabel,
           button_label: finalBtnLabel,
           target_url: customTargetUrl.trim(),
-          media_type: wasPdf ? 'pdf' : 'image',
+          media_type: 'image',
           is_premium: 1,
           image_url: uploadedImageUrl || '',
-          pdf_url: uploadedPdfUrl || '',
-          pdf_name: uploadedPdfName || '',
+          pdf_url: '',
+          pdf_name: '',
         };
 
-        // Primary save via verified Admin Mode backend session (never blocked by Google Login loop)
         const srvRes = await apiRequest<{ item?: any }>('/api/admin/quick-items', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
         const savedItem = srvRes?.item;
         if (!savedItem || !savedItem.id) {
-          throw new Error('Upload Fail - Dobara Koshish Karo');
+          throw new Error('Upload Fail - Dobara Try Karo');
         }
 
-        // Silent non-blocking Firestore mirror only if Owner Admin Google session is already active
         if (isCurrentUserOwnerAdminFirebase()) {
           void createQuickItemInFirestore({
             ...payload,
-            media_type: wasPdf ? 'pdf' : 'image',
+            media_type: 'image',
           }).catch(() => {});
         }
 
-        // Notify parent immediately with verified saved card
         onQuickItemAdded?.(savedItem);
 
-        // Clear form ONCE only after verified save
         setCustomTitle('');
         setCustomDesc('');
         setCustomBtnLabel('');
@@ -652,9 +764,7 @@ function FrontPageQuickBoxInner({
         if (pdfInputRef.current) pdfInputRef.current.value = '';
 
         showSuccess(
-          wasPdf
-            ? t(lang, 'Save Ho Gaya! PDF Card Home Page par dikh raha hai!', 'Saved! PDF Card is now live on the Home Page!')
-            : t(lang, 'Save Ho Gaya! Front Page Card Home Page par dikh raha hai!', 'Saved! Front Page Card is now live on the Home Page!')
+          t(lang, 'Save Ho Gaya! Front Page Card Home Page par dikh raha hai!', 'Saved! Front Page Card is now live on the Home Page!')
         );
       } else if (itemType === 'announcement') {
         if (!annTitle.trim() || !annMsg.trim()) {
@@ -854,16 +964,27 @@ function FrontPageQuickBoxInner({
 
       onDataChanged();
     } catch (err: any) {
+      setStatusMsg('');
+      const isPdfFlow = itemType === 'custom' && customMediaTab === 'pdf';
       const raw = err?.message || '';
-      setErrorMsg(
-        raw.includes('Upload Fail')
-          ? raw
-          : t(
-              lang,
-              `Upload Fail - Dobara Koshish Karo${raw ? ` (${raw})` : ''}`,
-              `Upload Failed - Please Try Again${raw ? ` (${raw})` : ''}`
-            )
-      );
+      if (isPdfFlow) {
+        setUploadProgress((prev) => ({
+          ...prev,
+          status: 'error',
+          error: 'Upload Fail - Dobara Try Karo',
+        }));
+        setErrorMsg('Upload Fail - Dobara Try Karo');
+      } else {
+        setErrorMsg(
+          raw.includes('Upload Fail')
+            ? raw
+            : t(
+                lang,
+                `Upload Fail - Dobara Try Karo${raw ? ` (${raw})` : ''}`,
+                `Upload Failed - Please Try Again${raw ? ` (${raw})` : ''}`
+              )
+        );
+      }
     } finally {
       submittingRef.current = false;
       setSaving(false);
@@ -876,10 +997,19 @@ function FrontPageQuickBoxInner({
     setErrorMsg('');
     try {
       if (itemType === 'custom') {
-        await apiRequest(`/api/admin/quick-items/${id}`, { method: 'DELETE' });
-        if (isCurrentUserOwnerAdminFirebase()) {
-          await deleteQuickItemFromFirestore(id).catch(() => {});
-          await markItemDeletedInFirestore('quick_item', id).catch(() => {});
+        const targetRow = listItems.find((x) => x.id === id);
+        if (targetRow?.supabase_pdf_id != null) {
+          await deletePdfRecordFromSupabase({
+            id: targetRow.supabase_pdf_id,
+            file_url: targetRow.file_url,
+            storage_path: targetRow.storage_path,
+          });
+        } else {
+          await apiRequest(`/api/admin/quick-items/${id}`, { method: 'DELETE' });
+          if (isCurrentUserOwnerAdminFirebase()) {
+            await deleteQuickItemFromFirestore(id).catch(() => {});
+            await markItemDeletedInFirestore('quick_item', id).catch(() => {});
+          }
         }
         onQuickItemDeleted?.(id);
       } else if (itemType === 'announcement') {
@@ -921,7 +1051,16 @@ function FrontPageQuickBoxInner({
     setDeletingMyUploadKey(row.key);
     setErrorMsg('');
     try {
-      if (row.type === 'custom') {
+      if (row.supabase_pdf_id != null) {
+        await deletePdfRecordFromSupabase({
+          id: row.supabase_pdf_id,
+          file_url: row.file_url,
+          storage_path: row.storage_path,
+        });
+        if (row.type === 'custom') {
+          onQuickItemDeleted?.(row.id);
+        }
+      } else if (row.type === 'custom') {
         await apiRequest(`/api/admin/quick-items/${row.id}`, { method: 'DELETE' });
         if (isCurrentUserOwnerAdminFirebase()) {
           await deleteQuickItemFromFirestore(row.id).catch(() => {});
@@ -1665,7 +1804,11 @@ function FrontPageQuickBoxInner({
                   className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-6 text-sm font-extrabold text-[#071124] hover:bg-[#E8BE59] disabled:opacity-60"
                 >
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                  <span>{t(lang, 'Save / ADD Karo', 'Save / Add')}</span>
+                  <span>
+                    {saving && itemType === 'custom' && customMediaTab === 'pdf'
+                      ? 'PDF upload ho raha hai...'
+                      : t(lang, 'Save / ADD Karo', 'Save / Add')}
+                  </span>
                 </button>
               </div>
             </form>

@@ -893,6 +893,7 @@ export interface CmsPdfItem {
   created_at: string;
   updated_at?: string;
   locked?: boolean;
+  supabase_pdf_id?: number | string | null;
 }
 
 export interface AdminPdfUploadPreset {
