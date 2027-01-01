@@ -338,62 +338,12 @@ function clearChromeFallbackTimer() {
   }
 }
 
-export function openInChrome() {
-  if (typeof window === 'undefined') return;
-  const currentHref = window.location.href;
-  const env = detectEnvironment();
+export const CHROME_INTENT_URL =
+  'intent://up-board-class-10-topper.ai.studio#Intent;scheme=https;package=com.android.chrome;end';
 
-  clearChromeFallbackTimer();
+const CHROME_FALLBACK_TOAST = 'Upar 3 dots dabao > Open in Chrome chuno';
 
-  try {
-    const parsed = new URL(currentHref);
-    const scheme = parsed.protocol === 'http:' ? 'http' : parsed.protocol === 'https:' ? 'https' : '';
-    if (!scheme) {
-      openInstallGuide();
-      showPWAToast('Upar 3 dots dabao aur "Open in Chrome" chuno', 5000);
-      return;
-    }
-
-    if (env.isAndroid) {
-      openInstallGuide();
-      showPWAToast('Upar 3 dots dabao aur "Open in Chrome" chuno ya Link Copy karo', 5500);
-      return;
-    }
-
-    if (env.isIOS) {
-      const chromeScheme = scheme === 'https' ? 'googlechromes://' : 'googlechrome://';
-      window.location.href = `${chromeScheme}${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}`;
-      chromeFallbackTimer = window.setTimeout(() => {
-        chromeFallbackTimer = null;
-        if (document.visibilityState === 'visible') {
-          openInstallGuide();
-          showPWAToast('Agar Chrome na khule to upar 3 dots se "Open in Browser / Safari" dabao', 5500);
-        }
-      }, 950);
-      return;
-    }
-
-    openInstallGuide();
-    showPWAToast('Is link ko copy karke Chrome browser me kholo', 4500);
-  } catch {
-    openInstallGuide();
-    showPWAToast('Upar 3 dots dabao aur "Open in Chrome" chuno', 5000);
-  }
-}
-
-export async function copyCurrentAppLink(): Promise<boolean> {
-  if (typeof window === 'undefined') return false;
-  const link = window.location.href;
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(link);
-      showPWAToast('Link copy ho gaya! Ab Chrome me paste karke kholo');
-      return true;
-    }
-  } catch {
-    // Fallback below
-  }
-
+function copyLinkTextSyncOrAsync(link: string): Promise<boolean> {
   try {
     const input = document.createElement('textarea');
     input.value = link;
@@ -404,15 +354,103 @@ export async function copyCurrentAppLink(): Promise<boolean> {
     input.select();
     const ok = document.execCommand('copy');
     document.body.removeChild(input);
+    if (ok) return Promise.resolve(true);
+  } catch {
+    // fallback to Clipboard API below
+  }
+
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    return navigator.clipboard
+      .writeText(link)
+      .then(() => true)
+      .catch(() => false);
+  }
+  return Promise.resolve(false);
+}
+
+export function openInChrome() {
+  if (typeof window === 'undefined') return;
+  const currentHref = window.location.href;
+  const env = detectEnvironment();
+
+  clearChromeFallbackTimer();
+  // Always close the popup immediately when "Chrome Me Kholo" is tapped
+  closeInstallGuide();
+
+  const triggerFallbackCopyAndToast = () => {
+    void copyLinkTextSyncOrAsync(currentHref).finally(() => {
+      showPWAToast(CHROME_FALLBACK_TOAST, 5500);
+    });
+  };
+
+  try {
+    if (env.isAndroid) {
+      let leftApp = false;
+      const onLeave = () => {
+        if (document.visibilityState === 'hidden') {
+          leftApp = true;
+          clearChromeFallbackTimer();
+          document.removeEventListener('visibilitychange', onLeave);
+          window.removeEventListener('pagehide', onLeave);
+        }
+      };
+      document.addEventListener('visibilitychange', onLeave);
+      window.addEventListener('pagehide', onLeave);
+
+      try {
+        const anchor = document.createElement('a');
+        anchor.href = CHROME_INTENT_URL;
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+      } catch {
+        window.location.href = CHROME_INTENT_URL;
+      }
+
+      chromeFallbackTimer = window.setTimeout(() => {
+        chromeFallbackTimer = null;
+        document.removeEventListener('visibilitychange', onLeave);
+        window.removeEventListener('pagehide', onLeave);
+        if (!leftApp && document.visibilityState === 'visible') {
+          triggerFallbackCopyAndToast();
+        }
+      }, 1100);
+      return;
+    }
+
+    if (env.isIOS) {
+      const parsed = new URL(currentHref);
+      const scheme = parsed.protocol === 'http:' ? 'http' : 'https';
+      const chromeScheme = scheme === 'https' ? 'googlechromes://' : 'googlechrome://';
+      window.location.href = `${chromeScheme}${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}`;
+      chromeFallbackTimer = window.setTimeout(() => {
+        chromeFallbackTimer = null;
+        if (document.visibilityState === 'visible') {
+          triggerFallbackCopyAndToast();
+        }
+      }, 1000);
+      return;
+    }
+
+    triggerFallbackCopyAndToast();
+  } catch {
+    triggerFallbackCopyAndToast();
+  }
+}
+
+export async function copyCurrentAppLink(silent = false): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const link = window.location.href;
+  const ok = await copyLinkTextSyncOrAsync(link);
+  if (!silent) {
     if (ok) {
       showPWAToast('Link copy ho gaya! Ab Chrome me paste karke kholo');
-      return true;
+    } else {
+      showPWAToast(CHROME_FALLBACK_TOAST);
     }
-  } catch {
-    // ignore
   }
-  showPWAToast('Upar 3 dots dabao aur "Copy link" karke Chrome me kholo');
-  return false;
+  return ok;
 }
 
 export function openInstalledApp() {
