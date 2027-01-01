@@ -72,6 +72,10 @@ import {
 } from '../lib/firestoreSync.ts';
 import { SubjectArtwork } from './SubjectArtwork.tsx';
 import { PdfViewerModal } from './PdfViewerModal.tsx';
+import {
+  notifyBookComingSoonAndOpenNotes,
+  resolveSafeBookPdfUrl,
+} from '../lib/openExternalBook.ts';
 import { AdminInlineChapterPdfControls } from './AdminInlineChapterPdfControls.tsx';
 import { OfficialTextbookCatalogSection } from './OfficialTextbookCatalogSection.tsx';
 import { AdminInlinePyqYearControls } from './AdminInlinePyqYearControls.tsx';
@@ -1219,10 +1223,9 @@ export function SubjectDetailView({
                             : '';
                         return cleanFn ? buildPdfUrl(cleanFn, 'view') : null;
                       })();
-                      const directBookUrl =
-                        subjectId === 'english' && officialDirectUrl
-                          ? officialDirectUrl
-                          : directAdminUrl || officialDirectUrl;
+                      const directBookUrl = resolveSafeBookPdfUrl(
+                        directAdminUrl || officialDirectUrl,
+                      );
                       const isLockedPremiumCh = !canAccessPremium && openedChapter.chapter_number > 1;
                       return (
                         <>
@@ -1267,6 +1270,10 @@ export function SubjectDetailView({
                                   <Lock className="h-3 w-3 shrink-0" />
                                   <span>Premium - 49</span>
                                 </span>
+                              ) : subjectId === 'hindi' ? (
+                                <span className="font-semibold text-emerald-300">
+                                  {t(lang, 'Notes Uplabdh', 'Notes Ready')}
+                                </span>
                               ) : (
                                 <span className="font-semibold text-amber-300">
                                   {t(lang, 'Book PDF Jaldi Aa Raha Hai', 'Book PDF Coming Soon')}
@@ -1286,23 +1293,29 @@ export function SubjectDetailView({
                                   <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                 </button>
                               ) : (
-                                <div className="flex flex-col items-start gap-1">
-                                  <a
-                                    href={directBookUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
-                                  >
-                                    <BookOpen className="h-3.5 w-3.5" />
-                                    <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
-                                    <ExternalLink className="h-3.5 w-3.5" />
-                                  </a>
-                                  {subjectId === 'english' && officialDirectUrl && (
-                                    <span className="text-[10px] font-bold text-emerald-300">
-                                      NCERT Official Book - Yahan se Chapter chuno
-                                    </span>
-                                  )}
-                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const chTitle = `${openedChapter.chapter_number}. ${t(contentLang, openedChapter.title_hi, openedChapter.title_en)}`;
+                                    const safeUrl = resolveSafeBookPdfUrl(directBookUrl);
+                                    if (safeUrl) {
+                                      setPdfModal({
+                                        filename: '',
+                                        externalUrl: safeUrl,
+                                        title: chTitle,
+                                      });
+                                    } else {
+                                      notifyBookComingSoonAndOpenNotes(
+                                        () => setChapterSection('notes'),
+                                        chTitle,
+                                      );
+                                    }
+                                  }}
+                                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
+                                >
+                                  <BookOpen className="h-3.5 w-3.5" />
+                                  <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
+                                </button>
                               )}
                             </div>
                           ) : isOwnerAdmin && onOpenAdminUpload ? (
@@ -1329,6 +1342,15 @@ export function SubjectDetailView({
                             >
                               <Lock className="h-3.5 w-3.5" />
                               <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
+                            </button>
+                          ) : subjectId === 'hindi' ? (
+                            <button
+                              type="button"
+                              onClick={() => setChapterSection('notes')}
+                              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#D9A93E] px-3 py-1.5 text-xs font-bold text-[#071124] hover:bg-[#E8BE59] shrink-0"
+                            >
+                              <BookOpen className="h-3.5 w-3.5" />
+                              <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
                             </button>
                           ) : (
                             <span className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-1.5 text-xs font-semibold text-amber-200">
@@ -1524,11 +1546,28 @@ export function SubjectDetailView({
                                         ? buildPdfUrl(pickedDoc.filename, 'view')
                                         : null);
                                     return directDocUrl ? (
-                                      <a
-                                        href={directDocUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#D9A93E] px-3.5 py-2 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const docTitle = t(contentLang, pdf.title, pdf.title_en || pdf.title);
+                                          const safeUrl = resolveSafeBookPdfUrl(directDocUrl);
+                                          if (safeUrl) {
+                                            setPdfModal({
+                                              filename:
+                                                pickedDoc.filename && pickedDoc.filename !== 'LOCKED_PREMIUM'
+                                                  ? pickedDoc.filename
+                                                  : '',
+                                              externalUrl: safeUrl,
+                                              title: docTitle,
+                                            });
+                                          } else {
+                                            notifyBookComingSoonAndOpenNotes(
+                                              () => setChapterSection('notes'),
+                                              docTitle,
+                                            );
+                                          }
+                                        }}
+                                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-[#D9A93E] px-3.5 py-2 text-xs font-bold text-[#071124] hover:bg-[#E8BE59]"
                                       >
                                         <BookOpen className="h-4 w-4" />
                                         <span>
@@ -1536,8 +1575,7 @@ export function SubjectDetailView({
                                             ? t(lang, 'Pustak Kholo', 'Open Book')
                                             : t(lang, 'ऑनलाइन पढ़ें', 'Read Online')}
                                         </span>
-                                        <ExternalLink className="h-3.5 w-3.5" />
-                                      </a>
+                                      </button>
                                     ) : (
                                       <span className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-950/30 px-3.5 py-2 text-xs font-semibold text-amber-200">
                                         {t(lang, 'Book PDF Jaldi Aa Raha Hai', 'Book PDF Coming Soon')}
@@ -2170,10 +2208,9 @@ export function SubjectDetailView({
                           const cleanFn = picked.filename && picked.filename !== 'LOCKED_PREMIUM' ? picked.filename : '';
                           return cleanFn ? buildPdfUrl(cleanFn, 'view') : null;
                         })();
-                        const chDirectBookUrl =
-                          subjectId === 'english' && chOfficialDirectUrl
-                            ? chOfficialDirectUrl
-                            : chDirectAdminUrl || chOfficialDirectUrl;
+                        const chDirectBookUrl = resolveSafeBookPdfUrl(
+                          chDirectAdminUrl || chOfficialDirectUrl,
+                        );
                         return (
                           <div
                             key={ch.id}
@@ -2220,6 +2257,13 @@ export function SubjectDetailView({
                                       <span className="inline-flex items-center gap-1 rounded border border-[#D9A93E]/60 bg-[#D9A93E]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#F6DC8C]">
                                         <Upload className="h-3 w-3 shrink-0" />
                                         <span>PDF Upload Karo</span>
+                                      </span>
+                                    </>
+                                  ) : subjectId === 'hindi' ? (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="font-semibold text-emerald-300">
+                                        {t(lang, 'Notes Uplabdh', 'Notes Ready')}
                                       </span>
                                     </>
                                   ) : (
@@ -2269,12 +2313,13 @@ export function SubjectDetailView({
                                   <span>{t(lang, 'अध्याय खोलें', 'Open Chapter')}</span>
                                 </button>
 
-                                {chDirectBookUrl && (() => {
+                                {(() => {
                                   const isChBookLocked =
                                     Boolean(chUploadedPdf?.locked) ||
                                     (user?.role !== 'admin' &&
                                       user?.subscription_status !== 'active' &&
                                       ch.chapter_number !== 1);
+                                  if (!chDirectBookUrl && subjectId !== 'hindi') return null;
                                   return isChBookLocked ? (
                                     <button
                                       type="button"
@@ -2285,23 +2330,26 @@ export function SubjectDetailView({
                                       <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                     </button>
                                   ) : (
-                                    <div className="flex flex-col items-start gap-1">
-                                      <a
-                                        href={chDirectBookUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 py-1.5 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
-                                      >
-                                        <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                                        <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
-                                        <ExternalLink className="h-3 w-3 shrink-0" />
-                                      </a>
-                                      {subjectId === 'english' && chOfficialDirectUrl && (
-                                        <span className="text-[10px] font-bold text-emerald-300">
-                                          NCERT Official Book - Yahan se Chapter chuno
-                                        </span>
-                                      )}
-                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const chTitle = `${ch.chapter_number}. ${t(contentLang, ch.title_hi, ch.title_en)}`;
+                                        const safeUrl = resolveSafeBookPdfUrl(chDirectBookUrl);
+                                        if (safeUrl) {
+                                          setPdfModal({
+                                            filename: '',
+                                            externalUrl: safeUrl,
+                                            title: chTitle,
+                                          });
+                                        } else {
+                                          openChapterHub(ch.id, 'notes');
+                                        }
+                                      }}
+                                      className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#D9A93E] px-2.5 py-1.5 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
+                                    >
+                                      <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                                      <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
+                                    </button>
                                   );
                                 })()}
 
@@ -2371,10 +2419,31 @@ export function SubjectDetailView({
       {!loading && !error && activeTab === 'books' && (() => {
         const query = bookSearch.trim().toLowerCase();
         const isRealUploadedBookPdf = (p: CmsPdfItem) =>
-          p.content_type === 'book' &&
-          p.is_admin_uploaded !== false;
+          p.content_type === 'book' && p.is_admin_uploaded !== false;
+        const hasRealReadableBookPdf = (p: CmsPdfItem): boolean => {
+          const picked = pickPdfForLang(p, lang);
+          const rawUrl = p.bookPdfUrl || p.storage_url || picked.externalUrl || null;
+          const safeUrl = resolveSafeBookPdfUrl(rawUrl);
+          const hasFilename = Boolean(picked.filename && picked.filename !== 'LOCKED_PREMIUM');
+          if (!safeUrl && !hasFilename) return false;
+          // Drop fake 0 KB Complete Book entries (only keep real non-empty PDFs or verified Supabase URLs)
+          const isSupabaseUrl = Boolean(safeUrl && safeUrl.includes('supabase.co'));
+          if (subjectId === 'hindi' && (p.file_size_bytes || 0) <= 0 && !isSupabaseUrl) {
+            return false;
+          }
+          if (subjectId === 'hindi' && !safeUrl && !hasFilename) {
+            return false;
+          }
+          return true;
+        };
         const completeBookPdfs = cmsPdfs.filter(
-          (p) => isRealUploadedBookPdf(p) && p.chapter_id === null
+          (p) =>
+            isRealUploadedBookPdf(p) &&
+            p.chapter_id === null &&
+            (subjectId !== 'hindi' ||
+              (hasRealReadableBookPdf(p) &&
+                ((p.file_size_bytes || 0) > 0 ||
+                  Boolean((p.bookPdfUrl || p.storage_url || '').includes('supabase.co')))))
         );
         const chapterBookPdfSet = new Set<number>();
         for (const p of cmsPdfs) {
@@ -2521,6 +2590,7 @@ export function SubjectDetailView({
               </div>
 
               {/* Complete Subject Book Slot (Supports Multiple Complete Books & Honest Unavailable State) */}
+              {(subjectId !== 'hindi' || completeBookPdfs.length > 0 || isOwnerAdmin) && (
               <div className="mt-4 rounded-xl border border-[#1E3766] bg-[#071124] p-4 space-y-3">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
@@ -2657,8 +2727,8 @@ export function SubjectDetailView({
                           <div className="min-w-0">
                             <p className="truncate text-xs font-bold text-[#F4F1E8]">{pickedCb.title}</p>
                             <p className="text-[11px] text-[#959BB0]">
-                              {formatFileSize(cb.file_size_bytes)}
-                              {cb.source ? ` · ${cb.source}` : ''}
+                              {(cb.file_size_bytes || 0) > 0 ? `${formatFileSize(cb.file_size_bytes)}` : ''}
+                              {cb.source && (cb.file_size_bytes || 0) > 0 ? ` · ${cb.source}` : cb.source || ''}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -2698,6 +2768,7 @@ export function SubjectDetailView({
                   </div>
                 )}
               </div>
+              )}
             </div>
 
             {/* Complete Chapter-Wise Textbook, Notes & Q&A Matrix */}
@@ -2878,10 +2949,10 @@ export function SubjectDetailView({
                                   <span>Premium - 49</span>
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
-                                  <AlertCircle className="h-3 w-3" />
+                                <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+                                  <CheckCircle2 className="h-3 w-3" />
                                   <span>
-                                    {chNotesCount > 0
+                                    {subjectId === 'hindi' || chNotesCount > 0
                                       ? t(lang, 'Notes Uplabdh', 'Notes Ready')
                                       : t(lang, 'Book PDF Jaldi Aa Raha Hai', 'Book PDF Coming Soon')}
                                   </span>
@@ -2900,34 +2971,7 @@ export function SubjectDetailView({
 
                           {/* Action Buttons: Clean 2-per-row compact grid — zero overlap or cutoff */}
                           <div className="grid w-full grid-cols-2 gap-2 lg:w-[320px] shrink-0">
-                            {subjectId === 'english' && bookOfficialDirectUrl ? (
-                              isLockedPremiumCh ? (
-                                <button
-                                  type="button"
-                                  onClick={handleLockedPremiumClick}
-                                  className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
-                                >
-                                  <Lock className="h-3.5 w-3.5 shrink-0" />
-                                  <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
-                                </button>
-                              ) : (
-                                <div className="flex flex-col gap-1">
-                                  <a
-                                    href={bookOfficialDirectUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
-                                  >
-                                    <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                                    <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
-                                    <ExternalLink className="h-3 w-3 shrink-0" />
-                                  </a>
-                                  <span className="text-center text-[10px] font-bold text-emerald-300">
-                                    NCERT Official Book - Yahan se Chapter chuno
-                                  </span>
-                                </div>
-                              )
-                            ) : primaryBookPdf ? (
+                            {primaryBookPdf ? (
                               primaryBookPdf.locked || isLockedPremiumCh ? (
                                 <button
                                   type="button"
@@ -2944,30 +2988,44 @@ export function SubjectDetailView({
                                   primaryBookPdf.storage_url ||
                                   pickedBook.externalUrl ||
                                   null;
-                                const directUrl =
-                                  (rawUrl && (rawUrl.startsWith('/api/') || rawUrl.startsWith('/assets/'))
-                                    ? rawUrl
-                                    : rawUrl && !isBlankNcertPortalUrl(rawUrl)
-                                      ? getSafeFirebaseStoragePdfUrl(rawUrl)
-                                      : null) ||
-                                  (pickedBook.filename && pickedBook.filename !== 'LOCKED_PREMIUM'
-                                    ? buildPdfUrl(pickedBook.filename, 'view')
-                                    : null);
+                                const directUrl = resolveSafeBookPdfUrl(
+                                  rawUrl ||
+                                    (pickedBook.filename && pickedBook.filename !== 'LOCKED_PREMIUM'
+                                      ? buildPdfUrl(pickedBook.filename, 'view')
+                                      : null),
+                                );
                                 return directUrl ? (
-                                  <a
-                                    href={directUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPdfModal({
+                                        filename:
+                                          pickedBook.filename && pickedBook.filename !== 'LOCKED_PREMIUM'
+                                            ? pickedBook.filename
+                                            : '',
+                                        externalUrl: directUrl,
+                                        title: `${ch.chapter_number}. ${t(contentLang, ch.title_hi, ch.title_en)}`,
+                                      })
+                                    }
+                                    className="inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
                                   >
                                     <BookOpen className="h-3.5 w-3.5 shrink-0" />
                                     <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
-                                    <ExternalLink className="h-3 w-3 shrink-0" />
-                                  </a>
+                                  </button>
                                 ) : (
-                                  <span className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl border border-amber-500/40 bg-amber-950/30 px-2.5 py-2 text-center text-[11px] font-semibold text-amber-200">
-                                    <span>{t(lang, 'Book PDF Jaldi Aa Raha Hai', 'Book PDF Coming Soon')}</span>
-                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      notifyBookComingSoonAndOpenNotes(
+                                        () => openChapterHub(ch.id, 'notes'),
+                                        `${ch.chapter_number}. ${t(contentLang, ch.title_hi, ch.title_en)}`,
+                                      )
+                                    }
+                                    className="inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-1 rounded-xl border border-amber-500/40 bg-amber-950/30 px-2.5 py-2 text-center text-[11px] font-semibold text-amber-200 hover:bg-amber-900/40"
+                                  >
+                                    <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                                    <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
+                                  </button>
                                 );
                               })()
                             ) : legacyBookItem ? (
@@ -2984,18 +3042,22 @@ export function SubjectDetailView({
                                   <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                 </button>
                               ) : (
-                                <a
-                                  href={buildPdfUrl(legacyBookItem.pdf_filename!, 'view')}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPdfModal({
+                                      filename: legacyBookItem.pdf_filename || '',
+                                      externalUrl: buildPdfUrl(legacyBookItem.pdf_filename!, 'view'),
+                                      title: `${ch.chapter_number}. ${t(contentLang, ch.title_hi, ch.title_en)}`,
+                                    })
+                                  }
+                                  className="inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
                                 >
                                   <BookOpen className="h-3.5 w-3.5 shrink-0" />
                                   <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
-                                  <ExternalLink className="h-3 w-3 shrink-0" />
-                                </a>
+                                </button>
                               )
-                            ) : bookOfficialDirectUrl ? (
+                            ) : resolveSafeBookPdfUrl(bookOfficialDirectUrl) ? (
                               isLockedPremiumCh ? (
                                 <button
                                   type="button"
@@ -3006,16 +3068,20 @@ export function SubjectDetailView({
                                   <span>{t(lang, 'Premium - 49', 'Premium - 49')}</span>
                                 </button>
                               ) : (
-                                <a
-                                  href={bookOfficialDirectUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPdfModal({
+                                      filename: '',
+                                      externalUrl: resolveSafeBookPdfUrl(bookOfficialDirectUrl),
+                                      title: `${ch.chapter_number}. ${t(contentLang, ch.title_hi, ch.title_en)}`,
+                                    })
+                                  }
+                                  className="inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-1 rounded-xl bg-[#D9A93E] px-2.5 py-2 text-center text-[11px] font-bold leading-snug text-[#071124] hover:bg-[#E8BE59]"
                                 >
                                   <BookOpen className="h-3.5 w-3.5 shrink-0" />
                                   <span>{t(lang, 'Pustak Kholo', 'Open Book')}</span>
-                                  <ExternalLink className="h-3 w-3 shrink-0" />
-                                </a>
+                                </button>
                               )
                             ) : (
                               <>
@@ -4196,6 +4262,14 @@ export function SubjectDetailView({
           title={pdfModal.title}
           lang={lang}
           onClose={() => setPdfModal(null)}
+          onOpenNotes={
+            openedChapterId
+              ? () => {
+                  setChapterSection('notes');
+                  setActiveTab('syllabus');
+                }
+              : undefined
+          }
         />
       )}
     </div>

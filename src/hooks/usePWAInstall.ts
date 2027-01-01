@@ -355,18 +355,8 @@ export function openInChrome() {
     }
 
     if (env.isAndroid) {
-      const fallback = encodeURIComponent(parsed.toString());
-      const intentUrl = `intent://${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${fallback};end`;
-      window.location.href = intentUrl;
-
-      // If the in-app WebView blocked the intent and stayed on screen, show clear instructions.
-      chromeFallbackTimer = window.setTimeout(() => {
-        chromeFallbackTimer = null;
-        if (document.visibilityState === 'visible') {
-          openInstallGuide();
-          showPWAToast('Upar 3 dots dabao aur "Open in Chrome" chuno ya Link Copy karo', 5500);
-        }
-      }, 950);
+      openInstallGuide();
+      showPWAToast('Upar 3 dots dabao aur "Open in Chrome" chuno ya Link Copy karo', 5500);
       return;
     }
 

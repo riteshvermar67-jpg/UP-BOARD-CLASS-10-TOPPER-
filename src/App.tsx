@@ -48,6 +48,7 @@ import {
 } from './lib/firestoreSync.ts';
 import { OWNER_ADMIN_EMAIL } from './lib/firestoreAdminContent.ts';
 import { BrandLogo } from './components/BrandLogo.tsx';
+import { ExternalBookToastHost } from './components/ExternalBookToastHost.tsx';
 import { SplashScreen } from './components/SplashScreen.tsx';
 import { HomeView } from './components/HomeView.tsx';
 import { SubjectDetailView } from './components/SubjectDetailView.tsx';
@@ -1757,6 +1758,7 @@ export default function App() {
             </div>
           )}
       </main>
+      <ExternalBookToastHost />
 
       {/* Clean Editorial Footer (Desktop & Scrollable Bottom) */}
       <footer className="border-t border-[#1E3766] bg-[#050C1B] pb-20 md:pb-8">

@@ -121,9 +121,9 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     officialPdfAvailable: false,
     availabilityStatus: 'unavailable',
     availabilityNoteHi:
-      'इस पुस्तक की ऑनलाइन PDF तभी उपलब्ध होगी जब Admin द्वारा "Hamari Upload ki hui Book" के रूप में PDF अपलोड की जाएगी।',
+      'Hindi ke sabhi 31 chapters ke Notes turant khulte hain; Admin PDF upload karte hi direct PDF bhi yahin se khulega.',
     availabilityNoteEn:
-      'This book PDF will appear here once uploaded by Admin as "Hamari Upload ki hui Book".',
+      'All 31 Hindi chapters open Notes immediately; direct PDF opens here once uploaded by Admin.',
     officialPortalUrl: '',
     officialSyllabusPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.hindi.syllabusPdfUrl,
     officialModelPaperPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.hindi.modelPaperPdfUrl,
@@ -178,34 +178,34 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     roleHi: 'Book 1 — मुख्य पुस्तक (Prose Ch 1–9 + Poetry Ch 10–19)',
     roleEn: 'Book 1 — Main Textbook (Prose Ch 1–9 + Poetry Ch 10–19)',
     sourceLabel: 'NCERT Official Book',
-    officialPdfAvailable: true,
-    availabilityStatus: 'available',
-    availabilityNoteHi: 'NCERT Official Book - Yahan se Chapter chuno (First Flight Ch 1–19).',
-    availabilityNoteEn: 'NCERT Official Book - Yahan se Chapter chuno (First Flight Ch 1–19).',
-    officialPortalUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11',
+    officialPdfAvailable: false,
+    availabilityStatus: 'unavailable',
+    availabilityNoteHi: 'Book jald aa rahi hai, Notes padho.',
+    availabilityNoteEn: 'Book jald aa rahi hai, Notes padho.',
+    officialPortalUrl: '',
     officialSyllabusPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.english.syllabusPdfUrl,
     officialModelPaperPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.english.modelPaperPdfUrl,
     totalChaptersInBook: 19,
     chapters: [
-      { chapterNumber: 1, titleHi: 'A Letter to God (+ Dust of Snow, Fire and Ice)', titleEn: 'A Letter to God (+ Dust of Snow, Fire and Ice)', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true },
-      { chapterNumber: 2, titleHi: 'Nelson Mandela (+ A Tiger in the Zoo)', titleEn: 'Nelson Mandela (+ A Tiger in the Zoo)', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true },
-      { chapterNumber: 3, titleHi: 'Two Stories About Flying (+ Poems)', titleEn: 'Two Stories About Flying (+ Poems)', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true },
-      { chapterNumber: 4, titleHi: 'From the Diary of Anne Frank (+ Amanda!)', titleEn: 'From the Diary of Anne Frank (+ Amanda!)', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true },
-      { chapterNumber: 5, titleHi: 'Glimpses of India (+ The Trees)', titleEn: 'Glimpses of India (+ The Trees)', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true },
-      { chapterNumber: 6, titleHi: 'Mijbil the Otter (+ Fog)', titleEn: 'Mijbil the Otter (+ Fog)', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true },
-      { chapterNumber: 7, titleHi: 'Madam Rides the Bus (+ Custard the Dragon)', titleEn: 'Madam Rides the Bus (+ Custard the Dragon)', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true },
-      { chapterNumber: 8, titleHi: 'The Sermon at Benares (+ For Anne Gregory)', titleEn: 'The Sermon at Benares (+ For Anne Gregory)', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true },
-      { chapterNumber: 9, titleHi: 'The Proposal', titleEn: 'The Proposal', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true },
-      { chapterNumber: 10, titleHi: 'Dust of Snow — Robert Frost', titleEn: 'Dust of Snow — Robert Frost', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true, sharedWithUnitChapterNumber: 1 },
-      { chapterNumber: 11, titleHi: 'Fire and Ice — Robert Frost', titleEn: 'Fire and Ice — Robert Frost', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true, sharedWithUnitChapterNumber: 1 },
-      { chapterNumber: 12, titleHi: 'A Tiger in the Zoo — Leslie Norris', titleEn: 'A Tiger in the Zoo — Leslie Norris', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true, sharedWithUnitChapterNumber: 2 },
-      { chapterNumber: 13, titleHi: 'How to Tell Wild Animals — Carolyn Wells', titleEn: 'How to Tell Wild Animals — Carolyn Wells', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true, sharedWithUnitChapterNumber: 3 },
-      { chapterNumber: 14, titleHi: 'The Ball Poem — John Berryman', titleEn: 'The Ball Poem — John Berryman', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true, sharedWithUnitChapterNumber: 3 },
-      { chapterNumber: 15, titleHi: 'Amanda! — Robin Klein', titleEn: 'Amanda! — Robin Klein', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true, sharedWithUnitChapterNumber: 4 },
-      { chapterNumber: 16, titleHi: 'The Trees — Adrienne Rich', titleEn: 'The Trees — Adrienne Rich', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true, sharedWithUnitChapterNumber: 5 },
-      { chapterNumber: 17, titleHi: 'Fog — Carl Sandburg', titleEn: 'Fog — Carl Sandburg', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true, sharedWithUnitChapterNumber: 6 },
-      { chapterNumber: 18, titleHi: 'The Tale of Custard the Dragon — Ogden Nash', titleEn: 'The Tale of Custard the Dragon — Ogden Nash', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true, sharedWithUnitChapterNumber: 7 },
-      { chapterNumber: 19, titleHi: 'For Anne Gregory — W.B. Yeats', titleEn: 'For Anne Gregory — W.B. Yeats', ncertCode: 'jeff1', pdfUrl: 'https://ncert.nic.in/textbook.php?jeff1=0-11', available: true, sharedWithUnitChapterNumber: 8 },
+      { chapterNumber: 1, titleHi: 'A Letter to God (+ Dust of Snow, Fire and Ice)', titleEn: 'A Letter to God (+ Dust of Snow, Fire and Ice)', ncertCode: 'jeff1', pdfUrl: '', available: false },
+      { chapterNumber: 2, titleHi: 'Nelson Mandela (+ A Tiger in the Zoo)', titleEn: 'Nelson Mandela (+ A Tiger in the Zoo)', ncertCode: 'jeff1', pdfUrl: '', available: false },
+      { chapterNumber: 3, titleHi: 'Two Stories About Flying (+ Poems)', titleEn: 'Two Stories About Flying (+ Poems)', ncertCode: 'jeff1', pdfUrl: '', available: false },
+      { chapterNumber: 4, titleHi: 'From the Diary of Anne Frank (+ Amanda!)', titleEn: 'From the Diary of Anne Frank (+ Amanda!)', ncertCode: 'jeff1', pdfUrl: '', available: false },
+      { chapterNumber: 5, titleHi: 'Glimpses of India (+ The Trees)', titleEn: 'Glimpses of India (+ The Trees)', ncertCode: 'jeff1', pdfUrl: '', available: false },
+      { chapterNumber: 6, titleHi: 'Mijbil the Otter (+ Fog)', titleEn: 'Mijbil the Otter (+ Fog)', ncertCode: 'jeff1', pdfUrl: '', available: false },
+      { chapterNumber: 7, titleHi: 'Madam Rides the Bus (+ Custard the Dragon)', titleEn: 'Madam Rides the Bus (+ Custard the Dragon)', ncertCode: 'jeff1', pdfUrl: '', available: false },
+      { chapterNumber: 8, titleHi: 'The Sermon at Benares (+ For Anne Gregory)', titleEn: 'The Sermon at Benares (+ For Anne Gregory)', ncertCode: 'jeff1', pdfUrl: '', available: false },
+      { chapterNumber: 9, titleHi: 'The Proposal', titleEn: 'The Proposal', ncertCode: 'jeff1', pdfUrl: '', available: false },
+      { chapterNumber: 10, titleHi: 'Dust of Snow — Robert Frost', titleEn: 'Dust of Snow — Robert Frost', ncertCode: 'jeff1', pdfUrl: '', available: false, sharedWithUnitChapterNumber: 1 },
+      { chapterNumber: 11, titleHi: 'Fire and Ice — Robert Frost', titleEn: 'Fire and Ice — Robert Frost', ncertCode: 'jeff1', pdfUrl: '', available: false, sharedWithUnitChapterNumber: 1 },
+      { chapterNumber: 12, titleHi: 'A Tiger in the Zoo — Leslie Norris', titleEn: 'A Tiger in the Zoo — Leslie Norris', ncertCode: 'jeff1', pdfUrl: '', available: false, sharedWithUnitChapterNumber: 2 },
+      { chapterNumber: 13, titleHi: 'How to Tell Wild Animals — Carolyn Wells', titleEn: 'How to Tell Wild Animals — Carolyn Wells', ncertCode: 'jeff1', pdfUrl: '', available: false, sharedWithUnitChapterNumber: 3 },
+      { chapterNumber: 14, titleHi: 'The Ball Poem — John Berryman', titleEn: 'The Ball Poem — John Berryman', ncertCode: 'jeff1', pdfUrl: '', available: false, sharedWithUnitChapterNumber: 3 },
+      { chapterNumber: 15, titleHi: 'Amanda! — Robin Klein', titleEn: 'Amanda! — Robin Klein', ncertCode: 'jeff1', pdfUrl: '', available: false, sharedWithUnitChapterNumber: 4 },
+      { chapterNumber: 16, titleHi: 'The Trees — Adrienne Rich', titleEn: 'The Trees — Adrienne Rich', ncertCode: 'jeff1', pdfUrl: '', available: false, sharedWithUnitChapterNumber: 5 },
+      { chapterNumber: 17, titleHi: 'Fog — Carl Sandburg', titleEn: 'Fog — Carl Sandburg', ncertCode: 'jeff1', pdfUrl: '', available: false, sharedWithUnitChapterNumber: 6 },
+      { chapterNumber: 18, titleHi: 'The Tale of Custard the Dragon — Ogden Nash', titleEn: 'The Tale of Custard the Dragon — Ogden Nash', ncertCode: 'jeff1', pdfUrl: '', available: false, sharedWithUnitChapterNumber: 7 },
+      { chapterNumber: 19, titleHi: 'For Anne Gregory — W.B. Yeats', titleEn: 'For Anne Gregory — W.B. Yeats', ncertCode: 'jeff1', pdfUrl: '', available: false, sharedWithUnitChapterNumber: 8 },
     ],
   },
   {
@@ -220,24 +220,24 @@ export const OFFICIAL_TEXTBOOK_CATALOG: OfficialTextbookCatalogEntry[] = [
     roleHi: 'Book 2 — पूरक पाठ्यपुस्तक (Ch 1–9 / Syllabus Ch 20–28)',
     roleEn: 'Book 2 — Supplementary Reader (Ch 1–9 / Syllabus Ch 20–28)',
     sourceLabel: 'NCERT Official Book',
-    officialPdfAvailable: true,
-    availabilityStatus: 'available',
-    availabilityNoteHi: 'NCERT Official Book - Yahan se Chapter chuno (Footprints Ch 20–28).',
-    availabilityNoteEn: 'NCERT Official Book - Yahan se Chapter chuno (Footprints Ch 20–28).',
-    officialPortalUrl: 'https://ncert.nic.in/textbook.php?jefp1=0-10',
+    officialPdfAvailable: false,
+    availabilityStatus: 'unavailable',
+    availabilityNoteHi: 'Book jald aa rahi hai, Notes padho.',
+    availabilityNoteEn: 'Book jald aa rahi hai, Notes padho.',
+    officialPortalUrl: '',
     officialSyllabusPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.english.syllabusPdfUrl,
     officialModelPaperPdfUrl: UPMSP_OFFICIAL_SUBJECT_RESOURCES.english.modelPaperPdfUrl,
     totalChaptersInBook: 9,
     chapters: [
-      { chapterNumber: 20, titleHi: 'Ch 1: A Triumph of Surgery — James Herriot', titleEn: 'Ch 1: A Triumph of Surgery — James Herriot', ncertCode: 'jefp1', pdfUrl: 'https://ncert.nic.in/textbook.php?jefp1=0-10', available: true },
-      { chapterNumber: 21, titleHi: "Ch 2: The Thief's Story — Ruskin Bond", titleEn: "Ch 2: The Thief's Story — Ruskin Bond", ncertCode: 'jefp1', pdfUrl: 'https://ncert.nic.in/textbook.php?jefp1=0-10', available: true },
-      { chapterNumber: 22, titleHi: 'Ch 3: The Midnight Visitor — Robert Arthur', titleEn: 'Ch 3: The Midnight Visitor — Robert Arthur', ncertCode: 'jefp1', pdfUrl: 'https://ncert.nic.in/textbook.php?jefp1=0-10', available: true },
-      { chapterNumber: 23, titleHi: 'Ch 4: A Question of Trust — Victor Canning', titleEn: 'Ch 4: A Question of Trust — Victor Canning', ncertCode: 'jefp1', pdfUrl: 'https://ncert.nic.in/textbook.php?jefp1=0-10', available: true },
-      { chapterNumber: 24, titleHi: 'Ch 5: Footprints Without Feet — H.G. Wells', titleEn: 'Ch 5: Footprints Without Feet — H.G. Wells', ncertCode: 'jefp1', pdfUrl: 'https://ncert.nic.in/textbook.php?jefp1=0-10', available: true },
-      { chapterNumber: 25, titleHi: 'Ch 6: The Making of a Scientist — Robert W. Peterson', titleEn: 'Ch 6: The Making of a Scientist — Robert W. Peterson', ncertCode: 'jefp1', pdfUrl: 'https://ncert.nic.in/textbook.php?jefp1=0-10', available: true },
-      { chapterNumber: 26, titleHi: 'Ch 7: The Necklace — Guy de Maupassant', titleEn: 'Ch 7: The Necklace — Guy de Maupassant', ncertCode: 'jefp1', pdfUrl: 'https://ncert.nic.in/textbook.php?jefp1=0-10', available: true },
-      { chapterNumber: 27, titleHi: 'Ch 8: Bholi — K.A. Abbas', titleEn: 'Ch 8: Bholi — K.A. Abbas', ncertCode: 'jefp1', pdfUrl: 'https://ncert.nic.in/textbook.php?jefp1=0-10', available: true },
-      { chapterNumber: 28, titleHi: 'Ch 9: The Book That Saved the Earth — Claire Boiko', titleEn: 'Ch 9: The Book That Saved the Earth — Claire Boiko', ncertCode: 'jefp1', pdfUrl: 'https://ncert.nic.in/textbook.php?jefp1=0-10', available: true },
+      { chapterNumber: 20, titleHi: 'Ch 1: A Triumph of Surgery — James Herriot', titleEn: 'Ch 1: A Triumph of Surgery — James Herriot', ncertCode: 'jefp1', pdfUrl: '', available: false },
+      { chapterNumber: 21, titleHi: "Ch 2: The Thief's Story — Ruskin Bond", titleEn: "Ch 2: The Thief's Story — Ruskin Bond", ncertCode: 'jefp1', pdfUrl: '', available: false },
+      { chapterNumber: 22, titleHi: 'Ch 3: The Midnight Visitor — Robert Arthur', titleEn: 'Ch 3: The Midnight Visitor — Robert Arthur', ncertCode: 'jefp1', pdfUrl: '', available: false },
+      { chapterNumber: 23, titleHi: 'Ch 4: A Question of Trust — Victor Canning', titleEn: 'Ch 4: A Question of Trust — Victor Canning', ncertCode: 'jefp1', pdfUrl: '', available: false },
+      { chapterNumber: 24, titleHi: 'Ch 5: Footprints Without Feet — H.G. Wells', titleEn: 'Ch 5: Footprints Without Feet — H.G. Wells', ncertCode: 'jefp1', pdfUrl: '', available: false },
+      { chapterNumber: 25, titleHi: 'Ch 6: The Making of a Scientist — Robert W. Peterson', titleEn: 'Ch 6: The Making of a Scientist — Robert W. Peterson', ncertCode: 'jefp1', pdfUrl: '', available: false },
+      { chapterNumber: 26, titleHi: 'Ch 7: The Necklace — Guy de Maupassant', titleEn: 'Ch 7: The Necklace — Guy de Maupassant', ncertCode: 'jefp1', pdfUrl: '', available: false },
+      { chapterNumber: 27, titleHi: 'Ch 8: Bholi — K.A. Abbas', titleEn: 'Ch 8: Bholi — K.A. Abbas', ncertCode: 'jefp1', pdfUrl: '', available: false },
+      { chapterNumber: 28, titleHi: 'Ch 9: The Book That Saved the Earth — Claire Boiko', titleEn: 'Ch 9: The Book That Saved the Earth — Claire Boiko', ncertCode: 'jefp1', pdfUrl: '', available: false },
     ],
   },
   {
@@ -569,17 +569,11 @@ export function getAllImportableOfficialChapterSpecs(subjectFilter?: SubjectId |
   return list;
 }
 
-/** Returns true for half-blank NCERT portal pages (textbook.php) instead of direct .pdf files or verified English interactive textbook URLs. */
+/** Returns true for slow NCERT textbook.php portal pages which must not be opened. */
 export function isBlankNcertPortalUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   const low = url.toLowerCase().trim();
-  if (low.includes('.pdf')) return false;
-  if (
-    low === 'https://ncert.nic.in/textbook.php?jeff1=0-11' ||
-    low === 'https://ncert.nic.in/textbook.php?jefp1=0-10'
-  ) {
-    return false;
-  }
+  if (low.includes('textbook.php')) return true;
   return low.includes('ncert.nic.in/textbook') || low.includes('ncert.in/textbook');
 }
 
