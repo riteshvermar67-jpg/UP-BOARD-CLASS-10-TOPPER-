@@ -60,6 +60,69 @@ if (typeof window !== 'undefined') {
     // ignore storage errors
   }
 
+  // Disable pinch zoom, double-tap zoom, and browser Ctrl/Cmd zoom outside PDF viewers
+  const isInsidePdfZoomArea = (target: EventTarget | null): boolean => {
+    if (!(target instanceof Element)) return false;
+    return Boolean(target.closest('[data-pdf-zoom="allow"]'));
+  };
+
+  const preventGestureZoom = (e: Event) => {
+    if (!isInsidePdfZoomArea(e.target)) {
+      e.preventDefault();
+    }
+  };
+  document.addEventListener('gesturestart', preventGestureZoom, { passive: false });
+  document.addEventListener('gesturechange', preventGestureZoom, { passive: false });
+  document.addEventListener('gestureend', preventGestureZoom, { passive: false });
+
+  document.addEventListener(
+    'touchmove',
+    (e: TouchEvent) => {
+      if (e.touches.length > 1 && !isInsidePdfZoomArea(e.target)) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+
+  let lastTouchEndTime = 0;
+  document.addEventListener(
+    'touchend',
+    (e: TouchEvent) => {
+      if (isInsidePdfZoomArea(e.target)) return;
+      const targetEl = e.target instanceof Element ? e.target : null;
+      if (targetEl?.closest('button, a, input, textarea, select, label, [role="button"]')) {
+        lastTouchEndTime = Date.now();
+        return;
+      }
+      const now = Date.now();
+      if (now - lastTouchEndTime <= 300) {
+        e.preventDefault();
+      }
+      lastTouchEndTime = now;
+    },
+    { passive: false }
+  );
+
+  document.addEventListener(
+    'wheel',
+    (e: WheelEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !isInsidePdfZoomArea(e.target)) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+
+  document.addEventListener('keydown', (e: KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && !isInsidePdfZoomArea(e.target)) {
+      const k = e.key;
+      if (k === '+' || k === '=' || k === '-' || k === '_' || k === '0') {
+        e.preventDefault();
+      }
+    }
+  });
+
   let activeSwReg: ServiceWorkerRegistration | null = null;
   let hadController = false;
   let reloadingForSw = false;

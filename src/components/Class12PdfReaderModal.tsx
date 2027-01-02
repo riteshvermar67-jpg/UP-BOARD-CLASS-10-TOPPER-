@@ -213,7 +213,11 @@ export function Class12PdfReaderModal({
       </div>
 
       {/* Scrollable Printed Book Page Area */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
+      <div
+        ref={scrollRef}
+        data-pdf-zoom="allow"
+        className="allow-pdf-zoom flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6"
+      >
         <div className="mx-auto max-w-3xl">
           {loading ? (
             <div className="rounded-2xl border border-[#1E3766] bg-[#0B1830] p-12 text-center text-sm font-bold text-[#F6DC8C]">

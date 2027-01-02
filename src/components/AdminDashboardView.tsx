@@ -68,6 +68,7 @@ import {
   uploadFileDirectToSupabase,
   type DirectUploadProgressState,
 } from '../lib/supabaseDirectUpload.ts';
+import { formatIstDateTime, isIstToday } from '../lib/deviceModel.ts';
 import { DirectUploadProgress } from './DirectUploadProgress.tsx';
 import { AdminSupportMessagesPanel } from './AdminSupportMessagesPanel.tsx';
 import { AdminReferralsPanel } from './AdminReferralsPanel.tsx';
@@ -4150,7 +4151,13 @@ export function AdminDashboardView({
       {activeTab === 'students' && (
         <div className="space-y-6">
           {/* Student Account KPI Summary */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div className="rounded-xl border border-emerald-500/45 bg-emerald-950/25 p-4">
+              <p className="text-xs text-emerald-200">{t(lang, 'आज लॉगिन हुए', 'Today Logins')}</p>
+              <p className="mt-1 font-mono-tabular text-2xl font-bold text-emerald-300">
+                {students.filter((s) => isIstToday(s.last_login_at || s.created_at)).length}
+              </p>
+            </div>
             <div className="rounded-xl border border-[#1E3766] bg-[#0B1830] p-4">
               <p className="text-xs text-[#959BB0]">{t(lang, 'कुल पंजीकृत छात्र', 'Total Registered')}</p>
               <p className="mt-1 font-mono-tabular text-2xl font-bold text-[#E8BE59]">{students.length}</p>
@@ -4326,9 +4333,14 @@ export function AdminDashboardView({
                               {st.phone || ''}
                             </p>
                             <p className="mt-0.5 font-mono-tabular text-[10px] text-[#959BB0]">
-                              {t(lang, 'पंजीकरण:', 'Registered:')}{' '}
-                              {st.created_at ? new Date(st.created_at).toLocaleDateString('hi-IN') : '—'}
+                              {t(lang, 'अंतिम लॉगिन:', 'Last Login:')}{' '}
+                              {formatIstDateTime(st.last_login_at || st.created_at)}
                             </p>
+                            {st.phone_model && (
+                              <p className="truncate text-[10px] text-sky-300/90">
+                                {st.phone_model}
+                              </p>
+                            )}
                           </div>
                           <span
                             className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
@@ -4452,7 +4464,7 @@ export function AdminDashboardView({
                     <thead className="border-b border-[#1E3766] bg-[#071124] text-[#959BB0]">
                       <tr>
                         <th className="px-4 py-3">{t(lang, 'छात्र विवरण', 'Student')}</th>
-                        <th className="px-4 py-3">{t(lang, 'पंजीकरण तिथि', 'Registered Date')}</th>
+                        <th className="px-4 py-3">{t(lang, 'लॉगिन तिथि व समय', 'Login Date & Time')}</th>
                         <th className="px-4 py-3">{t(lang, 'खाता स्थिति', 'Account')}</th>
                         <th className="px-4 py-3">{t(lang, 'अध्ययन प्रगति', 'Progress')}</th>
                         <th className="px-4 py-3">{t(lang, 'सदस्यता स्थिति', 'Subscription')}</th>
@@ -4482,7 +4494,12 @@ export function AdminDashboardView({
                               </p>
                             </td>
                             <td className="px-4 py-3 font-mono-tabular text-[11px] text-[#C7C4B8]">
-                              {st.created_at ? new Date(st.created_at).toLocaleDateString('hi-IN') : '—'}
+                              <div>{formatIstDateTime(st.last_login_at || st.created_at)}</div>
+                              {st.phone_model && (
+                                <div className="mt-0.5 font-sans text-[10px] text-sky-300/90">
+                                  {st.phone_model}
+                                </div>
+                              )}
                             </td>
                             <td className="px-4 py-3">
                               <span

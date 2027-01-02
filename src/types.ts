@@ -186,6 +186,7 @@ export interface AdminStudentRecord {
   pending_order_created_at?: string | null;
   created_at: string;
   last_login_at?: string | null;
+  phone_model?: string;
   completed_chapters: number;
   test_attempts_count: number;
   firebase_uid?: string | null;

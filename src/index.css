@@ -21,6 +21,9 @@
     background-color: var(--navy-950);
     color: var(--ivory-100);
     font-family: "Noto Sans Devanagari", "Plus Jakarta Sans", system-ui, sans-serif;
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
 
   body {
@@ -28,6 +31,12 @@
     color: var(--ivory-100);
     letter-spacing: 0.01em;
     overflow-x: hidden;
+    touch-action: pan-x pan-y;
+  }
+
+  [data-pdf-zoom="allow"],
+  .allow-pdf-zoom {
+    touch-action: pan-x pan-y pinch-zoom;
   }
 
   h1, h2, h3, .font-display {

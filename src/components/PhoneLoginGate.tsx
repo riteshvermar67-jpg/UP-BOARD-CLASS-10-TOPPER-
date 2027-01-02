@@ -9,6 +9,7 @@ import {
   clearSavedReferralCode,
   normalizeReferralCode,
 } from '../lib/referral.ts';
+import { getClientPhoneModel } from '../lib/deviceModel.ts';
 
 interface Props {
   lang: Language;
@@ -126,6 +127,7 @@ export function PhoneLoginGate({ lang, onLangChange, onSuccess, onOpenAdmin, onO
           phone: rawDigits,
           class_name: className,
           device_key: deviceKey,
+          phone_model: getClientPhoneModel(),
           ...(cleanRef ? { referral_code: cleanRef } : {}),
         }),
       });

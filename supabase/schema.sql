@@ -525,6 +525,7 @@ alter table public.students add column if not exists full_name text not null def
 alter table public.students add column if not exists email text not null default '';
 alter table public.students add column if not exists phone text not null default '';
 alter table public.students add column if not exists class_name text not null default 'Class 10';
+alter table public.students add column if not exists phone_model text not null default '';
 alter table public.students add column if not exists account_status text not null default 'active';
 alter table public.students add column if not exists subscription_status text not null default 'free';
 alter table public.students add column if not exists payment_request_status text not null default 'free';

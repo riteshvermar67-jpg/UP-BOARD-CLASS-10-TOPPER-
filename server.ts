@@ -805,6 +805,11 @@ try {
 } catch {
   // column already exists
 }
+try {
+  db.exec("ALTER TABLE users ADD COLUMN phone_model TEXT NOT NULL DEFAULT ''");
+} catch {
+  // column already exists
+}
 
 // Safe migration to allow admin_upi_verify in subscription_payments.verification_source
 try {
@@ -2296,7 +2301,7 @@ function sha256(val: string): string {
 function createSessionToken(userId: number | null, role: 'student' | 'admin'): string {
   const rawToken = crypto.randomBytes(32).toString('hex');
   const tokenHash = sha256(rawToken);
-  const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 7).toISOString();
+  const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 365).toISOString(); // 365 days persistent session
   db.prepare('INSERT INTO sessions (token_hash, user_id, role, expires_at) VALUES (?, ?, ?, ?)').run(
     tokenHash,
     userId,
@@ -2392,7 +2397,7 @@ function isHttpsRequest(req: Request): boolean {
 }
 
 function setSessionCookie(req: Request, res: Response, rawToken: string) {
-  const maxAge = 60 * 60 * 24 * 7; // 7 days
+  const maxAge = 60 * 60 * 24 * 365; // 365 days persistent login cookie
   const secureAttrs = isHttpsRequest(req) ? '; SameSite=None; Secure; Partitioned' : '; SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
@@ -3218,14 +3223,89 @@ function normalizeStudentPhone10(raw: unknown): string {
   return digits;
 }
 
+let lastSupabaseStudentsWriteStatus: 'unknown' | 'ok' | 'rls_blocked' | 'error' | 'not_configured' = 'unknown';
+
+function getSupabaseStudentsClient(): SupabaseClient | null {
+  return getSupabaseServerAdminClient() || getSupabaseAnonClient();
+}
+
+function parseUtcMsServer(raw?: string | null): number {
+  if (!raw) return 0;
+  const s = String(raw).trim();
+  if (!s) return 0;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(s)) {
+    const ms = new Date(`${s.replace(' ', 'T')}Z`).getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  const ms = new Date(s).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function getIstDateKeyServer(ms: number): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}
+
+function isIstTodayServer(raw?: string | null): boolean {
+  const ms = parseUtcMsServer(raw);
+  if (!ms) return false;
+  return getIstDateKeyServer(ms) === getIstDateKeyServer(Date.now());
+}
+
+function extractServerPhoneModel(req: Request): string {
+  const fromBody = String(req.body?.phone_model || '').trim().slice(0, 80);
+  if (fromBody) return fromBody;
+  const ua = String(req.headers['user-agent'] || '');
+  if (!ua) return '';
+  if (/android/i.test(ua)) {
+    const m = ua.match(/Android[^;]*;\s*([^;)]+?)(?:\s+Build\/|\))/i);
+    if (m && m[1]) {
+      const model = m[1].replace(/\bwv\b/gi, '').trim();
+      if (model && model.toLowerCase() !== 'k' && model.length <= 60) {
+        return `Android · ${model}`;
+      }
+    }
+    return 'Android Phone';
+  }
+  if (/iPhone/i.test(ua)) return 'iPhone';
+  if (/iPad/i.test(ua)) return 'iPad';
+  if (/Windows/i.test(ua)) return 'Windows PC';
+  if (/Macintosh|Mac OS X/i.test(ua)) return 'Mac';
+  return ua.slice(0, 48);
+}
+
+function isSupabaseRlsError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const code = String(err.code || '').toUpperCase();
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    code === '42501' ||
+    msg.includes('row-level security') ||
+    msg.includes('permission denied') ||
+    msg.includes('violates row-level')
+  );
+}
+
 async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
-  const supa = getSupabaseServerAdminClient();
-  if (!supa || !Number.isInteger(userId) || userId <= 0) return false;
+  const supa = getSupabaseStudentsClient();
+  if (!supa || !Number.isInteger(userId) || userId <= 0) {
+    if (!supa) lastSupabaseStudentsWriteStatus = 'not_configured';
+    return false;
+  }
   try {
     const row = db
       .prepare(
         `SELECT id, name, email, phone, firebase_uid,
                 COALESCE(NULLIF(class_name, ''), 'Class 10') as class_name,
+                COALESCE(phone_model, '') as phone_model,
                 COALESCE(account_status, 'active') as account_status,
                 COALESCE(subscription_status, 'free') as subscription_status,
                 COALESCE(payment_request_status, 'free') as payment_request_status,
@@ -3246,6 +3326,7 @@ async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
           phone: string;
           firebase_uid: string | null;
           class_name: string;
+          phone_model: string;
           account_status: string;
           subscription_status: string;
           payment_request_status: string;
@@ -3283,14 +3364,17 @@ async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
         (latestShot?.amount_inr && latestShot.amount_inr > 0) ||
         row.subscription_status === 'active'
     );
+    const lastLoginMs = parseUtcMsServer(row.last_login_at) || Date.now();
+    const createdMs = parseUtcMsServer(row.created_at) || lastLoginMs;
 
-    const payload = {
+    const payload: Record<string, unknown> = {
       local_user_id: row.id,
       firebase_uid: row.firebase_uid || null,
       full_name: String(row.name || 'Student').slice(0, 100),
       email: String(row.email || '').slice(0, 160),
       phone: String(cleanPhone || row.phone || '').slice(0, 24),
       class_name: normalizeStudentClassName(row.class_name),
+      phone_model: String(row.phone_model || '').slice(0, 80),
       account_status: row.account_status === 'inactive' ? 'inactive' : 'active',
       subscription_status: row.subscription_status === 'active' ? 'active' : 'free',
       payment_request_status: ['free', 'pending', 'active', 'rejected'].includes(row.payment_request_status)
@@ -3310,13 +3394,16 @@ async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
       upi_app: String(latestShot?.upi_app || '').slice(0, 40),
       payment_screenshot_url: latestShot?.screenshot_url || '',
       payment_date: latestShot?.created_at || null,
-      last_login_at: row.last_login_at || new Date().toISOString(),
-      created_at: row.created_at || new Date().toISOString(),
+      last_login_at: new Date(lastLoginMs).toISOString(),
+      created_at: new Date(createdMs).toISOString(),
       updated_at: new Date().toISOString(),
     };
 
-    // Smart deduplication: update existing row by normalized phone or firebase_uid or local_user_id or email
-    // so the same student logging in from a different device NEVER creates a duplicate row.
+    const payloadWithoutPhoneModel = { ...payload };
+    delete payloadWithoutPhoneModel.phone_model;
+
+    // Smart deduplication: update existing row by normalized phone, firebase_uid, local_user_id, or email
+    // so the same student logging in again NEVER creates a duplicate row.
     let existingSupaId: number | null = null;
     if (cleanPhone.length === 10) {
       const { data: byPhone } = await supa
@@ -3327,7 +3414,6 @@ async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
         .limit(1);
       if (Array.isArray(byPhone) && byPhone[0]?.id) {
         existingSupaId = Number(byPhone[0].id);
-        // Never accidentally downgrade an existing ACTIVE cloud Premium record when syncing a free device row
         if (byPhone[0].subscription_status === 'active' && payload.subscription_status !== 'active') {
           const expMs = byPhone[0].subscription_expires_at
             ? new Date(byPhone[0].subscription_expires_at).getTime()
@@ -3337,15 +3423,23 @@ async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
             payload.payment_request_status = 'active';
             payload.subscription_expires_at = byPhone[0].subscription_expires_at;
             payload.payment_done = true;
+            payloadWithoutPhoneModel.subscription_status = 'active';
+            payloadWithoutPhoneModel.payment_request_status = 'active';
+            payloadWithoutPhoneModel.subscription_expires_at = byPhone[0].subscription_expires_at;
+            payloadWithoutPhoneModel.payment_done = true;
           }
         }
         if (!payload.utr_number && byPhone[0].utr_number) {
           payload.utr_number = String(byPhone[0].utr_number);
           payload.payment_done = true;
+          payloadWithoutPhoneModel.utr_number = payload.utr_number;
+          payloadWithoutPhoneModel.payment_done = true;
         }
         if (!payload.payment_screenshot_url && byPhone[0].payment_screenshot_url) {
           payload.payment_screenshot_url = String(byPhone[0].payment_screenshot_url);
           payload.payment_done = true;
+          payloadWithoutPhoneModel.payment_screenshot_url = payload.payment_screenshot_url;
+          payloadWithoutPhoneModel.payment_done = true;
         }
       }
     }
@@ -3357,6 +3451,16 @@ async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
         .limit(1);
       if (Array.isArray(byUid) && byUid[0]?.id) {
         existingSupaId = Number(byUid[0].id);
+      }
+    }
+    if (!existingSupaId) {
+      const { data: byLocal } = await supa
+        .from('students')
+        .select('id')
+        .eq('local_user_id', row.id)
+        .limit(1);
+      if (Array.isArray(byLocal) && byLocal[0]?.id) {
+        existingSupaId = Number(byLocal[0].id);
       }
     }
     if (!existingSupaId && row.email && !row.email.endsWith('@device.local')) {
@@ -3379,42 +3483,58 @@ async function syncStudentToSupabaseSafely(userId: number): Promise<boolean> {
       account_status: payload.account_status,
       subscription_status: payload.subscription_status,
       subscription_expires_at: payload.subscription_expires_at,
+      last_login_at: payload.last_login_at,
+    };
+
+    const recordResult = (err: any): boolean => {
+      if (!err) {
+        lastSupabaseStudentsWriteStatus = 'ok';
+        return true;
+      }
+      if (isSupabaseRlsError(err)) {
+        lastSupabaseStudentsWriteStatus = 'rls_blocked';
+      } else {
+        lastSupabaseStudentsWriteStatus = 'error';
+      }
+      return false;
     };
 
     if (existingSupaId) {
-      const { error: updErr } = await supa
+      const { error: updErr } = await supa.from('students').update(payload).eq('id', existingSupaId);
+      if (!updErr) return recordResult(null);
+      if (isSupabaseRlsError(updErr)) return recordResult(updErr);
+      const { error: updNoModel } = await supa
         .from('students')
-        .update(payload)
+        .update(payloadWithoutPhoneModel)
         .eq('id', existingSupaId);
-      if (updErr) {
-        const { error: fallbackUpdErr } = await supa
-          .from('students')
-          .update(legacyPayload)
-          .eq('id', existingSupaId);
-        return !fallbackUpdErr;
-      }
-      return true;
+      if (!updNoModel) return recordResult(null);
+      const { error: fallbackUpdErr } = await supa
+        .from('students')
+        .update(legacyPayload)
+        .eq('id', existingSupaId);
+      return recordResult(fallbackUpdErr);
     }
 
-    const { error } = await supa
+    const { error: insErr } = await supa.from('students').insert(payload);
+    if (!insErr) return recordResult(null);
+    if (isSupabaseRlsError(insErr)) return recordResult(insErr);
+    const { error: insNoModel } = await supa.from('students').insert(payloadWithoutPhoneModel);
+    if (!insNoModel) return recordResult(null);
+    const { error: upsErr } = await supa
       .from('students')
-      .upsert(payload, { onConflict: 'local_user_id' });
-    if (error) {
-      // Fallback for older schemas missing optional columns
-      const { error: fallbackErr } = await supa
-        .from('students')
-        .upsert(legacyPayload, { onConflict: 'local_user_id' });
-      return !fallbackErr;
-    }
-    return true;
+      .upsert(payloadWithoutPhoneModel, { onConflict: 'local_user_id' });
+    if (!upsErr) return recordResult(null);
+    const { error: fallbackErr } = await supa.from('students').insert(legacyPayload);
+    return recordResult(fallbackErr);
   } catch {
+    lastSupabaseStudentsWriteStatus = 'error';
     return false;
   }
 }
 
 let lastStudentBackfillMs = 0;
 async function syncAllStudentsToSupabaseSafely(force = false): Promise<number> {
-  const supa = getSupabaseServerAdminClient();
+  const supa = getSupabaseStudentsClient();
   if (!supa) return 0;
   const now = Date.now();
   if (!force && now - lastStudentBackfillMs < 60_000) return 0;
@@ -3427,6 +3547,7 @@ async function syncAllStudentsToSupabaseSafely(force = false): Promise<number> {
     for (const s of studentIds) {
       const ok = await syncStudentToSupabaseSafely(s.id);
       if (ok) synced++;
+      else if (lastSupabaseStudentsWriteStatus === 'rls_blocked') break;
     }
     return synced;
   } catch {
@@ -3435,7 +3556,7 @@ async function syncAllStudentsToSupabaseSafely(force = false): Promise<number> {
 }
 
 async function deleteStudentFromSupabaseSafely(userId: number): Promise<void> {
-  const supa = getSupabaseServerAdminClient();
+  const supa = getSupabaseStudentsClient();
   if (!supa || !Number.isInteger(userId) || userId <= 0) return;
   try {
     await supa.from('students').delete().eq('local_user_id', userId);
@@ -3445,7 +3566,7 @@ async function deleteStudentFromSupabaseSafely(userId: number): Promise<void> {
 }
 
 async function fetchStudentsFromSupabaseAdmin(searchLower: string): Promise<any[] | null> {
-  const supa = getSupabaseServerAdminClient();
+  const supa = getSupabaseStudentsClient();
   if (!supa) return null;
   try {
     const { data, error } = await supa
@@ -3460,7 +3581,8 @@ async function fetchStudentsFromSupabaseAdmin(searchLower: string): Promise<any[
         String(s.full_name || '').toLowerCase().includes(searchLower) ||
         String(s.phone || '').toLowerCase().includes(searchLower) ||
         String(s.class_name || '').toLowerCase().includes(searchLower) ||
-        String(s.email || '').toLowerCase().includes(searchLower)
+        String(s.email || '').toLowerCase().includes(searchLower) ||
+        String(s.phone_model || '').toLowerCase().includes(searchLower)
     );
   } catch {
     return null;
@@ -3681,12 +3803,14 @@ app.post('/api/auth/signup', authRateLimit, async (req, res) => {
   }
 
   const rawClass = normalizeStudentClassName(req.body?.class_name);
+  const phoneModel = extractServerPhoneModel(req);
+  const nowIso = new Date().toISOString();
   const passwordHash = hashPassword(password);
   const result = db
     .prepare(
-      "INSERT INTO users (name, email, phone, class_name, password_hash, role, subscription_status, payment_request_status, last_login_at) VALUES (?, ?, ?, ?, ?, 'student', 'free', 'free', datetime('now'))"
+      "INSERT INTO users (name, email, phone, class_name, phone_model, password_hash, role, subscription_status, payment_request_status, last_login_at) VALUES (?, ?, ?, ?, ?, ?, 'student', 'free', 'free', ?)"
     )
-    .run(name, email, phone.slice(0, 20), rawClass, passwordHash);
+    .run(name, email, phone.slice(0, 20), rawClass, phoneModel, passwordHash, nowIso);
 
   const userId = Number(result.lastInsertRowid);
   getOrCreateReferralCode(userId);
@@ -3758,7 +3882,11 @@ app.post('/api/auth/login', authRateLimit, async (req, res) => {
     return;
   }
 
-  db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").run(row.id);
+  const loginPhoneModel = extractServerPhoneModel(req);
+  const loginNowIso = new Date().toISOString();
+  db.prepare(
+    "UPDATE users SET last_login_at = ?, phone_model = CASE WHEN ? != '' THEN ? ELSE phone_model END WHERE id = ?"
+  ).run(loginNowIso, loginPhoneModel, loginPhoneModel, row.id);
   if (row.role === 'student') {
     logStudentActivity(row.id, 'student', 'login', 'student_login', 'छात्र लॉगिन', 'Student Logged In', row.email);
     await syncStudentToSupabaseSafely(row.id);
@@ -3805,13 +3933,14 @@ app.post('/api/auth/sync-student-record', async (req, res) => {
     return;
   }
   try {
-    db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ? AND role = 'student'").run(
-      authCtx.userId
-    );
+    const syncPhoneModel = extractServerPhoneModel(req);
+    db.prepare(
+      "UPDATE users SET last_login_at = ?, phone_model = CASE WHEN ? != '' THEN ? ELSE phone_model END WHERE id = ? AND role = 'student'"
+    ).run(new Date().toISOString(), syncPhoneModel, syncPhoneModel, authCtx.userId);
     const supabaseSynced = await syncStudentToSupabaseSafely(authCtx.userId);
-    res.json({ ok: true, supabase_synced: supabaseSynced });
+    res.json({ ok: true, supabase_synced: supabaseSynced, write_status: lastSupabaseStudentsWriteStatus });
   } catch {
-    res.json({ ok: false, supabase_synced: false });
+    res.json({ ok: false, supabase_synced: false, write_status: lastSupabaseStudentsWriteStatus });
   }
 });
 
@@ -3950,9 +4079,22 @@ app.post('/api/auth/phone-login', authRateLimit, async (req, res) => {
   const deviceHash = sha256(`device-login:${effectiveDeviceKey}:${rawDigits}:${normalizedNameKey}`).slice(0, 32);
   const deviceEmail = `device_${deviceHash}@device.local`;
 
-  const existing = db
+  const phoneModel = extractServerPhoneModel(req);
+  const nowIso = new Date().toISOString();
+
+  // Deduplicate returning students by exact deviceEmail OR normalized 10-digit mobile number
+  // so logging in again updates the existing record instead of creating duplicate entries.
+  let existing = db
     .prepare("SELECT id, account_status FROM users WHERE role = 'student' AND email = ? LIMIT 1")
     .get(deviceEmail) as { id: number; account_status?: string } | undefined;
+
+  if (!existing) {
+    existing = db
+      .prepare(
+        "SELECT id, account_status FROM users WHERE role = 'student' AND (phone = ? OR phone = ?) ORDER BY id ASC LIMIT 1"
+      )
+      .get(rawDigits, `+91${rawDigits}`) as { id: number; account_status?: string } | undefined;
+  }
 
   let userId: number;
   if (existing) {
@@ -3961,12 +4103,9 @@ app.post('/api/auth/phone-login', authRateLimit, async (req, res) => {
       return;
     }
     userId = existing.id;
-    db.prepare("UPDATE users SET name = ?, phone = ?, class_name = ?, last_login_at = datetime('now') WHERE id = ?").run(
-      rawName,
-      rawDigits,
-      normalizedClassName,
-      userId
-    );
+    db.prepare(
+      "UPDATE users SET name = ?, phone = ?, class_name = ?, phone_model = CASE WHEN ? != '' THEN ? ELSE phone_model END, last_login_at = ? WHERE id = ?"
+    ).run(rawName, rawDigits, normalizedClassName, phoneModel, phoneModel, nowIso, userId);
     enforceSubscriptionExpiry(userId);
     logStudentActivity(
       userId,
@@ -3981,9 +4120,9 @@ app.post('/api/auth/phone-login', authRateLimit, async (req, res) => {
     const randomPassHash = hashPassword(crypto.randomBytes(24).toString('hex'));
     const info = db
       .prepare(
-        "INSERT INTO users (name, email, phone, class_name, password_hash, role, account_status, subscription_status, payment_request_status, last_login_at) VALUES (?, ?, ?, ?, ?, 'student', 'active', 'free', 'free', datetime('now'))"
+        "INSERT INTO users (name, email, phone, class_name, phone_model, password_hash, role, account_status, subscription_status, payment_request_status, last_login_at) VALUES (?, ?, ?, ?, ?, ?, 'student', 'active', 'free', 'free', ?)"
       )
-      .run(rawName, deviceEmail, rawDigits, normalizedClassName, randomPassHash);
+      .run(rawName, deviceEmail, rawDigits, normalizedClassName, phoneModel, randomPassHash, nowIso);
     userId = Number(info.lastInsertRowid);
     getOrCreateReferralCode(userId);
     if (req.body?.referral_code) {
@@ -4282,7 +4421,10 @@ app.post('/api/auth/firebase-session', authRateLimit, async (req, res) => {
     if (requestedName.length >= 2 && existing.name.startsWith('Student ')) {
       db.prepare('UPDATE users SET name = ? WHERE id = ?').run(requestedName, userId);
     }
-    db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").run(userId);
+    const fbPhoneModel = extractServerPhoneModel(req);
+    db.prepare(
+      "UPDATE users SET last_login_at = ?, phone_model = CASE WHEN ? != '' THEN ? ELSE phone_model END WHERE id = ?"
+    ).run(new Date().toISOString(), fbPhoneModel, fbPhoneModel, userId);
     logStudentActivity(
       userId,
       'student',
@@ -4294,11 +4436,12 @@ app.post('/api/auth/firebase-session', authRateLimit, async (req, res) => {
     );
   } else {
     const randomHash = hashPassword(crypto.randomBytes(24).toString('hex'));
+    const fbPhoneModel = extractServerPhoneModel(req);
     const inserted = db
       .prepare(
-        "INSERT INTO users (name, email, phone, password_hash, role, account_status, subscription_status, firebase_uid, last_login_at) VALUES (?, ?, ?, ?, 'student', 'active', 'free', ?, datetime('now'))"
+        "INSERT INTO users (name, email, phone, phone_model, password_hash, role, account_status, subscription_status, firebase_uid, last_login_at) VALUES (?, ?, ?, ?, ?, 'student', 'active', 'free', ?, ?)"
       )
-      .run(resolvedName, resolvedEmail, resolvedPhone, randomHash, verified.uid);
+      .run(resolvedName, resolvedEmail, resolvedPhone, fbPhoneModel, randomHash, verified.uid, new Date().toISOString());
     userId = Number(inserted.lastInsertRowid);
     getOrCreateReferralCode(userId);
     if (req.body?.referral_code) {
@@ -4316,7 +4459,7 @@ app.post('/api/auth/firebase-session', authRateLimit, async (req, res) => {
   }
 
   enforceSubscriptionExpiry(userId);
-  void syncStudentToSupabaseSafely(userId);
+  await syncStudentToSupabaseSafely(userId);
   const user = db
     .prepare(
       "SELECT id, name, email, phone, photo_url, class_name, role, account_status, subscription_status, COALESCE(payment_request_status, 'free') as payment_request_status, COALESCE(rejection_reason, '') as rejection_reason, subscription_expires_at, COALESCE(subscription_status_12, 'free') as subscription_status_12, COALESCE(payment_request_status_12, 'free') as payment_request_status_12, COALESCE(rejection_reason_12, '') as rejection_reason_12, subscription_expires_at_12, created_at, firebase_uid FROM users WHERE id = ?"
@@ -9036,7 +9179,8 @@ app.get('/api/admin/students', requireAdmin, async (req, res) => {
 
   const rawStudents = db
     .prepare(
-      `SELECT u.id, u.name, u.email, u.phone, u.photo_url, u.class_name, COALESCE(u.account_status, 'active') as account_status,
+      `SELECT u.id, u.name, u.email, u.phone, u.photo_url, u.class_name, COALESCE(u.phone_model, '') as phone_model,
+              COALESCE(u.account_status, 'active') as account_status,
               u.subscription_status, u.subscription_started_at, u.subscription_expires_at,
               u.razorpay_payment_id, u.created_at, u.last_login_at, u.firebase_uid,
               (SELECT COUNT(*) FROM student_progress sp WHERE sp.user_id = u.id AND sp.completed_notes = 1) as completed_chapters,
@@ -9049,7 +9193,7 @@ app.get('/api/admin/students', requireAdmin, async (req, res) => {
               (SELECT po.created_at FROM payment_orders po WHERE po.user_id = u.id AND po.status IN ('created', 'pending') ORDER BY po.id DESC LIMIT 1) as pending_order_created_at
        FROM users u
        WHERE ${where.join(' AND ')}
-       ORDER BY u.id DESC
+       ORDER BY COALESCE(u.last_login_at, u.created_at) DESC, u.id DESC
        LIMIT 1000`
     )
     .all(...params) as Array<any>;
@@ -9093,6 +9237,7 @@ app.get('/api/admin/students', requireAdmin, async (req, res) => {
       pending_order_created_at: st.pending_order_created_at || null,
       created_at: st.created_at,
       last_login_at: st.last_login_at || null,
+      phone_model: String(st.phone_model || ''),
       completed_chapters: st.completed_chapters,
       test_attempts_count: st.test_attempts_count,
       firebase_uid: st.firebase_uid,
@@ -9144,6 +9289,7 @@ app.get('/api/admin/students', requireAdmin, async (req, res) => {
         pending_order_created_at: null,
         created_at: sr.created_at || new Date().toISOString(),
         last_login_at: sr.last_login_at || sr.created_at || null,
+        phone_model: String(sr.phone_model || ''),
         completed_chapters: 0,
         test_attempts_count: 0,
         firebase_uid: sr.firebase_uid || null,
@@ -9153,7 +9299,16 @@ app.get('/api/admin/students', requireAdmin, async (req, res) => {
     }
   }
 
-  res.json({ students, total_count: students.length });
+  students.sort(
+    (a, b) =>
+      parseUtcMsServer(b.last_login_at || b.created_at) -
+        parseUtcMsServer(a.last_login_at || a.created_at) || b.id - a.id
+  );
+  const today_logins_count = students.filter((s) =>
+    isIstTodayServer(s.last_login_at || s.created_at)
+  ).length;
+
+  res.json({ students, total_count: students.length, today_logins_count });
 });
 
 app.patch('/api/admin/students/:id/status', requireAdmin, (req, res) => {
@@ -9390,6 +9545,7 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
     .prepare(
       `SELECT u.id, u.name, u.phone, u.email, u.firebase_uid,
               COALESCE(NULLIF(u.class_name, ''), 'Class 10') as class_name,
+              COALESCE(u.phone_model, '') as phone_model,
               u.created_at, u.last_login_at,
               u.subscription_status,
               u.subscription_expires_at,
@@ -9403,7 +9559,7 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
               (SELECT COUNT(*) FROM manual_upi_payments m WHERE m.student_id = u.id AND COALESCE(NULLIF(m.class_level, ''), '10') = '12' AND m.status = 'pending') as pending_count_12
        FROM users u
        WHERE u.role = 'student'${searchSql}
-       ORDER BY u.id DESC
+       ORDER BY COALESCE(u.last_login_at, u.created_at) DESC, u.id DESC
        LIMIT 500`
     )
     .all(...params) as Array<{
@@ -9413,6 +9569,7 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
     email: string;
     firebase_uid: string | null;
     class_name: string;
+    phone_model: string;
     created_at: string;
     last_login_at: string | null;
     subscription_status: 'free' | 'active';
@@ -9538,8 +9695,12 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
       email: sr?.email || r.email,
       firebase_uid: r.firebase_uid || sr?.firebase_uid || null,
       class_name: normalizedClass,
+      phone_model: String(r.phone_model || sr?.phone_model || ''),
       created_at: sr?.created_at || r.created_at,
-      last_login_at: sr?.last_login_at || r.last_login_at || r.created_at,
+      last_login_at:
+        parseUtcMsServer(r.last_login_at) >= parseUtcMsServer(sr?.last_login_at)
+          ? r.last_login_at || r.created_at
+          : sr?.last_login_at || r.last_login_at || r.created_at,
       subscription_status: isActive ? 'active' : 'free',
       payment_request_status: isActive ? 'active' : isPending ? 'pending' : isRejected ? 'rejected' : 'free',
       computed_status: isActive ? 'ACTIVE' : isPending ? 'PENDING' : isRejected ? 'REJECTED' : 'FREE',
@@ -9592,6 +9753,7 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
       email: String(sr.email || ''),
       firebase_uid: sr.firebase_uid || null,
       class_name: normalizeStudentClassName(sr.class_name),
+      phone_model: String(sr.phone_model || ''),
       created_at: String(sr.created_at || new Date().toISOString()),
       last_login_at: String(sr.last_login_at || sr.created_at || new Date().toISOString()),
       subscription_status: isActive ? 'active' : 'free',
@@ -9623,26 +9785,24 @@ app.get('/api/admin/students-simple', requireAdmin, async (req, res) => {
     });
   }
 
-  // Sort: Pending first, then Free/Rejected, then Active; newest login/id first inside each group
-  const statusRank = (s: { computed_status: string; computed_status_12: string }) => {
-    if (s.computed_status === 'PENDING' || s.computed_status_12 === 'PENDING') return 0;
-    if (s.computed_status === 'ACTIVE' || s.computed_status_12 === 'ACTIVE') return 2;
-    return 1;
-  };
+  // Sort strictly by newest Login Date + Time first (most recently logged-in student ALWAYS on top!)
   mappedLocal.sort(
     (a, b) =>
-      statusRank(a) - statusRank(b) ||
-      new Date(b.last_login_at || b.created_at || 0).getTime() -
-        new Date(a.last_login_at || a.created_at || 0).getTime() ||
-      b.id - a.id
+      parseUtcMsServer(b.last_login_at || b.created_at) -
+        parseUtcMsServer(a.last_login_at || a.created_at) || b.id - a.id
   );
+  const today_logins_count = mappedLocal.filter((s) =>
+    isIstTodayServer(s.last_login_at || s.created_at)
+  ).length;
 
   res.json({
     students: mappedLocal,
     total_count: mappedLocal.length,
+    today_logins_count,
     data_source: dataSource,
     supabase_configured: Boolean(getSupabaseServerAdminClient()),
     supabase_table_ready: supaRows !== null,
+    supabase_write_status: lastSupabaseStudentsWriteStatus,
   });
 });
 

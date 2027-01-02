@@ -142,7 +142,10 @@ export function PdfViewerModal({
         </div>
 
         {activeUrl && !viewerFailed ? (
-          <div className="relative flex flex-1 items-center justify-center overflow-auto bg-[#071124]">
+          <div
+            data-pdf-zoom="allow"
+            className="allow-pdf-zoom relative flex flex-1 items-center justify-center overflow-auto bg-[#071124]"
+          >
             {isImageBlob ? (
               <img
                 src={iframeSrc}

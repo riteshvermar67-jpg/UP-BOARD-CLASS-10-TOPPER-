@@ -36,6 +36,7 @@ import {
 } from './data/syllabus.ts';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { apiRequest, getAuthToken, isManualAuthInProgress, setAuthToken, t } from './lib/api.ts';
+import { getClientPhoneModel } from './lib/deviceModel.ts';
 import { SUPABASE_PROJECT_REF } from './lib/supabaseConfig.ts';
 import { auth } from './firebase.ts';
 import {
@@ -508,6 +509,7 @@ export default function App() {
     void apiRequest('/api/auth/sync-student-record', {
       method: 'POST',
       cache: 'no-store',
+      body: JSON.stringify({ phone_model: getClientPhoneModel() }),
     }).catch(() => {});
   }, [user]);
 
@@ -535,6 +537,7 @@ export default function App() {
           phone: cleanPhone,
           class_name: parsed?.class_name === 'Class 12' ? 'Class 12' : 'Class 10',
           device_key: deviceKey,
+          phone_model: getClientPhoneModel(),
         }),
       })
         .then((res) => {

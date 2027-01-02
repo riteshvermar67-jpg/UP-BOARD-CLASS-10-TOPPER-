@@ -16,6 +16,7 @@ import type { Language } from '../types.ts';
 import { apiRequest, t } from '../lib/api.ts';
 import { loadAllStudentsFromFirestore, syncStudentSubToFirestore } from '../lib/firestoreSync.ts';
 import { AuthProtectedImage } from './AuthProtectedImage.tsx';
+import { formatIstDateTime, isIstToday, parseUtcDateMs } from '../lib/deviceModel.ts';
 
 interface StudentPaymentSummary {
   id: number;
@@ -37,6 +38,7 @@ interface AdminSimpleStudent {
   email: string;
   firebase_uid?: string | null;
   class_name?: string;
+  phone_model?: string;
   created_at: string;
   last_login_at?: string;
   subscription_status: 'free' | 'active';
@@ -61,16 +63,7 @@ interface Props {
 }
 
 function formatDateTime(value?: string | null): string {
-  if (!value) return '—';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatIstDateTime(value);
 }
 
 function StatusBadge({ status }: { status: 'ACTIVE' | 'PENDING' | 'REJECTED' | 'FREE' }) {
@@ -103,6 +96,7 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
   const [dataSource, setDataSource] = useState<'supabase' | 'sqlite'>('sqlite');
   const [supabaseConfigured, setSupabaseConfigured] = useState(false);
   const [supabaseTableReady, setSupabaseTableReady] = useState(false);
+  const [supabaseWriteStatus, setSupabaseWriteStatus] = useState<'unknown' | 'ok' | 'rls_blocked' | 'error' | 'not_configured'>('unknown');
   const [firestoreCount, setFirestoreCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -136,9 +130,11 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
       const res = await apiRequest<{
         students: AdminSimpleStudent[];
         total_count?: number;
+        today_logins_count?: number;
         data_source?: 'supabase' | 'sqlite';
         supabase_configured?: boolean;
         supabase_table_ready?: boolean;
+        supabase_write_status?: 'unknown' | 'ok' | 'rls_blocked' | 'error' | 'not_configured';
       }>(`/api/admin/students-simple${qs}`, { cache: 'no-store' });
 
       const merged: AdminSimpleStudent[] = [...(res.students || [])];
@@ -198,10 +194,18 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
         }
       }
 
+      // Always keep newest login student at the very top (including merged Firestore cloud records)
+      merged.sort(
+        (a, b) =>
+          parseUtcDateMs(b.last_login_at || b.created_at) -
+            parseUtcDateMs(a.last_login_at || a.created_at) || b.id - a.id
+      );
+
       setStudents(merged);
       if (res.data_source) setDataSource(res.data_source);
       setSupabaseConfigured(Boolean(res.supabase_configured));
       setSupabaseTableReady(Boolean(res.supabase_table_ready));
+      if (res.supabase_write_status) setSupabaseWriteStatus(res.supabase_write_status);
     } catch (err: any) {
       if (!silent) {
         setFeedback({
@@ -329,6 +333,9 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
   const getPrimaryClass = (s: AdminSimpleStudent): '10' | '12' =>
     /12/.test(s.class_name || '') ? '12' : '10';
 
+  const todayLoginCount = students.filter((s) =>
+    isIstToday(s.last_login_at || s.created_at)
+  ).length;
   const class10Count = students.filter((s) => !/12/.test(s.class_name || '')).length;
   const class12Count = students.filter((s) => isClass12Student(s)).length;
   const pendingCount = students.filter(
@@ -391,26 +398,39 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
               </>
             )}
           </p>
-          {(!supabaseConfigured || !supabaseTableReady) && (
+          {supabaseWriteStatus === 'rls_blocked' && !supabaseConfigured && (
+            <p className="mt-1 text-[11px] text-amber-300/90">
+              {t(
+                lang,
+                `Live database active hai${firestoreCount > 0 ? ` + Cloud Backup (${firestoreCount})` : ''}. Supabase "students" table me RLS policy write rok rahi hai — SUPABASE_SERVICE_ROLE_KEY set karein ya students table policy open karein.`,
+                `Live database active${firestoreCount > 0 ? ` + Cloud Backup (${firestoreCount})` : ''}. Supabase "students" RLS policy is blocking anonymous writes — add SUPABASE_SERVICE_ROLE_KEY or allow table policy.`
+              )}
+            </p>
+          )}
+          {supabaseWriteStatus !== 'rls_blocked' && (!supabaseConfigured || !supabaseTableReady) && (
             <p className="mt-1 text-[11px] text-amber-300/90">
               {t(
                 lang,
                 !supabaseConfigured
-                  ? `Live database active hai${firestoreCount > 0 ? ` + Cloud Backup (${firestoreCount})` : ''}. Supabase "students" table sync tabhi chalu hoga jab SUPABASE_SERVICE_ROLE_KEY aur table set hon.`
+                  ? `Live database active hai${firestoreCount > 0 ? ` + Cloud Backup (${firestoreCount})` : ''}. Full cloud sync ke liye SUPABASE_SERVICE_ROLE_KEY set karein.`
                   : `Live database active hai. Supabase "students" table abhi bana nahi hai (supabase/schema.sql run karein).`,
                 !supabaseConfigured
-                  ? `Serving from live server database${firestoreCount > 0 ? ` + Cloud Backup (${firestoreCount})` : ''}. Supabase "students" table sync activates once SUPABASE_SERVICE_ROLE_KEY and table are configured.`
+                  ? `Serving from live server database${firestoreCount > 0 ? ` + Cloud Backup (${firestoreCount})` : ''}. Set SUPABASE_SERVICE_ROLE_KEY for full cloud table access.`
                   : `Serving from live server database. Create the Supabase "students" table (see supabase/schema.sql) to enable cloud table sync.`
               )}
             </p>
           )}
-          {supabaseConfigured && supabaseTableReady && dataSource === 'supabase' && (
+          {supabaseTableReady && dataSource === 'supabase' && supabaseWriteStatus === 'ok' && (
             <p className="mt-1 text-[11px] text-emerald-300">
               {t(lang, 'Central Supabase "students" table connected hai.', 'Synced with Central Supabase "students" table.')}
             </p>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-emerald-500/45 bg-emerald-950/35 px-3.5 text-xs font-bold text-emerald-200">
+            <span>{t(lang, 'Aaj Login Hue', 'Today Logins')}:</span>
+            <span className="font-mono text-sm text-emerald-300">{todayLoginCount}</span>
+          </div>
           <div className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#D9A93E]/55 bg-[#071124] px-3.5 text-xs font-bold text-[#F6DC8C]">
             <span>{t(lang, 'Total Bachhe', 'Total Students')}:</span>
             <span className="font-mono text-sm text-[#E8BE59]">{students.length}</span>
@@ -528,8 +548,13 @@ export function AdminQuickActivatePanel({ lang, firebaseAdminLinked = false, onS
                     <div>
                       <p className="text-[10px] uppercase text-[#959BB0]">{t(lang, 'Login Date / Time', 'Login Date / Time')}</p>
                       <p className="font-mono text-[11px] text-[#C7C4B8]">
-                        {formatDateTime(latestShot?.created_at || s.last_login_at || s.created_at)}
+                        {formatDateTime(s.last_login_at || s.created_at)}
                       </p>
+                      {s.phone_model && (
+                        <p className="truncate text-[10px] text-sky-300/90">
+                          {s.phone_model}
+                        </p>
+                      )}
                       {latestShot?.utr_number && (
                         <p className="truncate text-[10px] text-[#959BB0]">
                           UTR: {latestShot.utr_number}
