@@ -105,9 +105,10 @@ export function BrandLogo({ variant = 'icon', size = 'md', className = '' }: Bra
           <img
             src="/icons/icon-192x192.png"
             alt={APP_BRAND}
+            draggable={false}
             referrerPolicy="no-referrer"
             onError={() => setIconFailed(true)}
-            className="h-full w-full object-cover"
+            className="h-full w-full select-none object-cover"
           />
         ) : (
           <EducationCrestSvg />
@@ -133,9 +134,10 @@ export function BrandLogo({ variant = 'icon', size = 'md', className = '' }: Bra
               <img
                 src={crestEmblemImg}
                 alt={`${APP_BRAND} Official Education Logo`}
+                draggable={false}
                 referrerPolicy="no-referrer"
                 onError={() => setCrestFailed(true)}
-                className="h-full w-full scale-[1.06] object-cover"
+                className="h-full w-full scale-[1.06] select-none object-cover"
               />
             ) : (
               <EducationCrestSvg className="h-full w-full p-2" />

@@ -91,7 +91,7 @@ if (typeof window !== 'undefined') {
     (e: TouchEvent) => {
       if (isInsidePdfZoomArea(e.target)) return;
       const targetEl = e.target instanceof Element ? e.target : null;
-      if (targetEl?.closest('button, a, input, textarea, select, label, [role="button"]')) {
+      if (targetEl?.closest('button, a, input, textarea, select, label, [role="button"], [data-secret-admin-trigger="true"]')) {
         lastTouchEndTime = Date.now();
         return;
       }

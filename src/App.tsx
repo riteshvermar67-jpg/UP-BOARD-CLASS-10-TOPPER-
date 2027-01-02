@@ -84,6 +84,7 @@ import { PhoneLoginGate } from './components/PhoneLoginGate.tsx';
 import { PremiumLockModal } from './components/PremiumLockModal.tsx';
 import { SideMenuDrawer } from './components/SideMenuDrawer.tsx';
 import { SecretAdminModeModal } from './components/SecretAdminModeModal.tsx';
+import { useSecretAdminTrigger } from './hooks/useSecretAdminTrigger.ts';
 import { ClassPickerScreen } from './components/ClassPickerScreen.tsx';
 import { FrontPageQuickBox } from './components/FrontPageQuickBox.tsx';
 import { Class12Workspace } from './components/Class12Workspace.tsx';
@@ -240,7 +241,10 @@ export default function App() {
     }
   }, [authChecked, isAdminUser, selectedClass, classPickerOpen, page]);
   const [secretAdminOpen, setSecretAdminOpen] = useState(false);
-  const secretTapTimestampsRef = useRef<number[]>([]);
+  const { getLogoTriggerProps } = useSecretAdminTrigger({
+    enabled: user?.role !== 'admin',
+    onTrigger: () => setSecretAdminOpen(true),
+  });
   const overviewReqIdRef = useRef(0);
   const pageHistoryRef = useRef<AppPage[]>([]);
   const userRef = useRef<UserProfile | null>(null);
@@ -870,19 +874,6 @@ export default function App() {
     void loadOverview();
   };
 
-  const handleSecretFooterTap = () => {
-    if (user?.role === 'admin') return;
-    const now = Date.now();
-    const recent = secretTapTimestampsRef.current.filter((ts) => now - ts < 2500);
-    recent.push(now);
-    if (recent.length >= 5) {
-      secretTapTimestampsRef.current = [];
-      setSecretAdminOpen(true);
-    } else {
-      secretTapTimestampsRef.current = recent;
-    }
-  };
-
   const handleRetakeTestConfig = (config: RetakeTestConfig) => {
     setTestPreset((prev) => ({
       subjectId: config.subjectId,
@@ -1244,8 +1235,8 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('home')}
-                className="inline-flex min-w-0 items-center gap-1.5 text-left font-sans text-[11px] font-extrabold leading-[1.2] tracking-tight text-[#F6DC8C] sm:gap-2 sm:text-xs lg:text-sm"
+                {...getLogoTriggerProps(() => navigate('home'))}
+                className="-my-1.5 inline-flex min-w-0 select-none items-center gap-1.5 py-1.5 pr-2 text-left font-sans text-[11px] font-extrabold leading-[1.2] tracking-tight text-[#F6DC8C] touch-manipulation sm:gap-2 sm:text-xs lg:text-sm"
               >
                 <BrandLogo variant="icon" size="sm" />
                 <span className="whitespace-normal break-words">{APP_BRAND}</span>
@@ -1769,7 +1760,12 @@ export default function App() {
       <footer className="border-t border-[#1E3766] bg-[#050C1B] pb-20 md:pb-8">
         <div className="mx-auto flex max-w-7xl flex-col gap-5 px-4 py-8 text-xs text-[#959BB0] sm:px-6 md:flex-row md:items-center md:justify-between">
           <div>
-            <div onClick={handleSecretFooterTap} className="select-none">
+            <div
+              role="button"
+              tabIndex={0}
+              {...getLogoTriggerProps()}
+              className="-m-4 inline-block cursor-pointer select-none p-4 touch-manipulation"
+            >
               <BrandLogo variant="horizontal" size="md" />
               <p className="mt-2.5">
                 {t(
