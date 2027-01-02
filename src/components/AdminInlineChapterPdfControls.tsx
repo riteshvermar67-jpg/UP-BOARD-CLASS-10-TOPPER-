@@ -12,6 +12,8 @@ import {
 import { apiRequest } from '../lib/api.ts';
 import {
   IDLE_UPLOAD_PROGRESS,
+  MAX_PDF_UPLOAD_BYTES,
+  MAX_PDF_UPLOAD_ERROR,
   formatBytesCompact,
   uploadFileDirectToSupabase,
   type DirectUploadProgressState,
@@ -51,7 +53,7 @@ interface Props {
   compact?: boolean;
 }
 
-const DIRECT_UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
+const DIRECT_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
 
 export function AdminInlineChapterPdfControls(props: Props) {
   if (!props.isAdmin) return null;
@@ -129,6 +131,16 @@ function AdminInlineChapterPdfControlsInner({
       setPreviewUrl('');
       return;
     }
+    if (okPdf && !okImg && file.size > MAX_PDF_UPLOAD_BYTES) {
+      setNotice({
+        type: 'err',
+        text: MAX_PDF_UPLOAD_ERROR,
+      });
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setSelectedFile(null);
+      setPreviewUrl('');
+      return;
+    }
     setSelectedFile(file);
     setPreviewUrl(okImg ? URL.createObjectURL(file) : '');
   };
@@ -154,35 +166,60 @@ function AdminInlineChapterPdfControlsInner({
         customTitle.trim() || `${chapterTitle || `अध्याय ${chapterNumber}`} (पाठ्यपुस्तक PDF)`;
       const isImg = isImageFile(selectedFile);
 
+      if (!isImg && selectedFile.size > MAX_PDF_UPLOAD_BYTES) {
+        setNotice({ type: 'err', text: MAX_PDF_UPLOAD_ERROR });
+        return;
+      }
+
       if (classLevel === '10') {
         if (!isImg) {
-          setNotice({ type: 'ok', text: 'PDF upload ho raha hai...' });
+          setNotice({ type: 'ok', text: 'PDF upload ho raha hai... 0%' });
           setUploadProgress({
             status: 'uploading',
-            percent: 5,
+            percent: 0,
             bytesUploaded: 0,
             bytesTotal: selectedFile.size,
             bytesRemaining: selectedFile.size,
             fileName: selectedFile.name,
             bucket: 'pdfs',
-            mode: 'supabase',
+            mode: selectedFile.size > 5 * 1024 * 1024 ? 'chunked' : 'supabase',
+            saving: false,
           });
 
           const uploaded = await uploadPdfToSupabaseBucket({
             file: selectedFile,
             folder: `chapter-books/c10/${subjectId}/ch-${chapterNumber}`,
-            onProgress: (percent, loaded, total) => {
+            onStage: (stage, percent, loaded, total) => {
+              const isSaving = stage === 'saving' || percent >= 98;
+              setNotice({
+                type: 'ok',
+                text: isSaving ? 'Save ho raha hai...' : `PDF upload ho raha hai... ${percent}%`,
+              });
               setUploadProgress({
                 status: 'uploading',
                 percent,
                 bytesUploaded: Math.min(loaded, selectedFile.size),
                 bytesTotal: Math.max(total, selectedFile.size, 1),
-                bytesRemaining: Math.max(0, selectedFile.size - loaded),
+                bytesRemaining: isSaving ? 0 : Math.max(0, selectedFile.size - loaded),
                 fileName: selectedFile.name,
                 bucket: 'pdfs',
-                mode: 'supabase',
+                mode: selectedFile.size > 5 * 1024 * 1024 ? 'chunked' : 'supabase',
+                saving: isSaving,
               });
             },
+          });
+
+          setNotice({ type: 'ok', text: 'Save ho raha hai...' });
+          setUploadProgress({
+            status: 'uploading',
+            percent: 99,
+            bytesUploaded: selectedFile.size,
+            bytesTotal: selectedFile.size,
+            bytesRemaining: 0,
+            fileName: uploaded.file_name,
+            bucket: uploaded.provider === 'server' ? 'Server' : 'pdfs',
+            mode: uploaded.provider === 'server' ? 'chunked' : 'supabase',
+            saving: true,
           });
 
           await savePdfRecordToSupabaseTable({
@@ -207,8 +244,9 @@ function AdminInlineChapterPdfControlsInner({
             bytesTotal: selectedFile.size,
             bytesRemaining: 0,
             fileName: uploaded.file_name,
-            bucket: 'pdfs',
-            mode: 'supabase',
+            bucket: uploaded.provider === 'server' ? 'Server' : 'pdfs',
+            mode: uploaded.provider === 'server' ? 'chunked' : 'supabase',
+            saving: false,
           });
 
           resetForm();
@@ -313,10 +351,11 @@ function AdminInlineChapterPdfControlsInner({
       setAddOpen(false);
       setNotice({ type: 'ok', text: 'PDF Uplabdh! Isi chapter me lag gayi.' });
       emitUpdate();
-    } catch {
+    } catch (err: any) {
+      const msg = err instanceof Error ? err.message : String(err || '');
       setNotice({
         type: 'err',
-        text: 'Upload Fail - Dobara Try Karo',
+        text: msg === MAX_PDF_UPLOAD_ERROR ? MAX_PDF_UPLOAD_ERROR : 'Upload Fail - Dobara Try Karo',
       });
     } finally {
       setBusy(false);

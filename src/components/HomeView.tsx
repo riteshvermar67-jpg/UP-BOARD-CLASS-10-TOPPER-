@@ -37,7 +37,11 @@ import {
   subscribeAnnouncementsFromFirestore,
   subscribeQuickItemsFromFirestore,
 } from '../lib/firestoreAdminContent.ts';
-import { uploadFileDirectToSupabase } from '../lib/supabaseDirectUpload.ts';
+import {
+  MAX_PDF_UPLOAD_BYTES,
+  MAX_PDF_UPLOAD_ERROR,
+  uploadFileDirectToSupabase,
+} from '../lib/supabaseDirectUpload.ts';
 import {
   listPdfRecordsFromSupabaseTable,
   mapSupabasePdfToQuickCard,
@@ -404,16 +408,36 @@ export function HomeView({
       });
       return;
     }
+    if (file.size > MAX_PDF_UPLOAD_BYTES) {
+      setAttachCardStatus({
+        id: item.id,
+        ok: false,
+        msg: MAX_PDF_UPLOAD_ERROR,
+      });
+      return;
+    }
     setAttachingCardId(item.id);
     setAttachCardStatus({
       id: item.id,
       ok: true,
-      msg: 'PDF upload ho raha hai...',
+      msg: 'PDF upload ho raha hai... 0%',
     });
     try {
       const up = await uploadPdfToSupabaseBucket({
         file,
         folder: 'quick-pdfs',
+        onStage: (stage, percent) => {
+          setAttachCardStatus({
+            id: item.id,
+            ok: true,
+            msg: stage === 'saving' || percent >= 98 ? 'Save ho raha hai...' : `PDF upload ho raha hai... ${percent}%`,
+          });
+        },
+      });
+      setAttachCardStatus({
+        id: item.id,
+        ok: true,
+        msg: 'Save ho raha hai...',
       });
       const matchedSubject = matchSubjectForQuickCard(item) || 'general';
       const savedSb = await savePdfRecordToSupabaseTable({
@@ -456,11 +480,12 @@ export function HomeView({
         msg: 'PDF Save Ho Gaya',
       });
       setRefreshTick((n) => n + 1);
-    } catch {
+    } catch (err: any) {
+      const msg = err instanceof Error ? err.message : String(err || '');
       setAttachCardStatus({
         id: item.id,
         ok: false,
-        msg: 'Upload Fail - Dobara Try Karo',
+        msg: msg === MAX_PDF_UPLOAD_ERROR ? MAX_PDF_UPLOAD_ERROR : 'Upload Fail - Dobara Try Karo',
       });
     } finally {
       setAttachingCardId(null);

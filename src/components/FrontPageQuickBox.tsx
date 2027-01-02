@@ -19,6 +19,8 @@ import { SUBJECTS } from '../data/syllabus.ts';
 import { apiRequest, t } from '../lib/api.ts';
 import {
   IDLE_UPLOAD_PROGRESS,
+  MAX_PDF_UPLOAD_BYTES,
+  MAX_PDF_UPLOAD_ERROR,
   uploadFileDirectToSupabase,
   type DirectUploadProgressState,
 } from '../lib/supabaseDirectUpload.ts';
@@ -609,6 +611,9 @@ function FrontPageQuickBoxInner({
           if (!lowerName.endsWith('.pdf') && customPdf.type !== 'application/pdf') {
             throw new Error(t(lang, 'PDF Upload Fail Hua - कृपया केवल .pdf फाइल चुनें।', 'PDF upload failed — please select only a .pdf file.'));
           }
+          if (customPdf.size > MAX_PDF_UPLOAD_BYTES) {
+            throw new Error(MAX_PDF_UPLOAD_ERROR);
+          }
         }
         if (wasPhoto && customImage) {
           const lowerImg = customImage.name.toLowerCase();
@@ -624,33 +629,50 @@ function FrontPageQuickBoxInner({
         const finalSectionLabel = customSection.trim() || t(lang, 'नया अपडेट', 'New Update');
 
         if (wasPdf && customPdf) {
-          setStatusMsg('PDF upload ho raha hai...');
+          setStatusMsg('PDF upload ho raha hai... 0%');
           setUploadProgress({
             status: 'uploading',
-            percent: 5,
+            percent: 0,
             bytesUploaded: 0,
             bytesTotal: customPdf.size,
             bytesRemaining: customPdf.size,
             fileName: customPdf.name,
             bucket: 'pdfs',
-            mode: 'supabase',
+            mode: customPdf.size > 5 * 1024 * 1024 ? 'chunked' : 'supabase',
+            saving: false,
           });
 
           const uploaded = await uploadPdfToSupabaseBucket({
             file: customPdf,
             folder: 'quick-pdfs',
-            onProgress: (percent, loaded, total) => {
+            onStage: (stage, percent, loaded, total) => {
+              const isSaving = stage === 'saving' || percent >= 98;
+              setStatusMsg(isSaving ? 'Save ho raha hai...' : `PDF upload ho raha hai... ${percent}%`);
               setUploadProgress({
                 status: 'uploading',
                 percent,
                 bytesUploaded: Math.min(loaded, customPdf.size),
                 bytesTotal: Math.max(total, customPdf.size, 1),
-                bytesRemaining: Math.max(0, customPdf.size - loaded),
+                bytesRemaining: isSaving ? 0 : Math.max(0, customPdf.size - loaded),
                 fileName: customPdf.name,
                 bucket: 'pdfs',
-                mode: 'supabase',
+                mode: customPdf.size > 5 * 1024 * 1024 ? 'chunked' : 'supabase',
+                saving: isSaving,
               });
             },
+          });
+
+          setStatusMsg('Save ho raha hai...');
+          setUploadProgress({
+            status: 'uploading',
+            percent: 99,
+            bytesUploaded: customPdf.size,
+            bytesTotal: customPdf.size,
+            bytesRemaining: 0,
+            fileName: uploaded.file_name,
+            bucket: uploaded.provider === 'server' ? 'Server' : 'pdfs',
+            mode: uploaded.provider === 'server' ? 'chunked' : 'supabase',
+            saving: true,
           });
 
           const hay = `${customTitle} ${finalSectionLabel} ${customPdf.name}`.toLowerCase();

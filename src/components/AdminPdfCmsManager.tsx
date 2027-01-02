@@ -392,21 +392,36 @@ export function AdminPdfCmsManager({
         let originalNameVal = '';
         let sizeBytesVal = 0;
         let fileHashVal = '';
-        let storageProviderVal: 'server' = 'server';
+        let storageProviderVal: 'server' | 'supabase' = 'server';
         let uploadedFilenameVal = '';
 
         if (selectedFile) {
-          setUploadStage(t(lang, 'बड़ी फ़ाइल सुरक्षित अपलोड हो रही है...', 'Uploading PDF securely...'));
+          setUploadStage('PDF upload ho raha hai... 0%');
           const up = await uploadFileDirectToSupabase({
             file: selectedFile,
             kind: 'pdf',
             folder: `${subject}-${contentType}`,
-            onProgress: (st) => setUploadProgress(st.percent),
+            onProgress: (st) => {
+              setUploadProgress(st.percent);
+              if (st.saving || st.percent >= 98) {
+                setUploadStage('Save ho raha hai...');
+              } else {
+                setUploadStage(`PDF upload ho raha hai... ${st.percent}%`);
+              }
+            },
           });
-          storageProviderVal = 'server';
-          storageUrlVal = '';
-          storagePathVal = '';
-          uploadedFilenameVal = up.filename || up.objectPath;
+          setUploadStage('Save ho raha hai...');
+          if (up.provider === 'supabase') {
+            storageProviderVal = 'supabase';
+            storageUrlVal = up.publicUrl;
+            storagePathVal = up.objectPath;
+            uploadedFilenameVal = '';
+          } else {
+            storageProviderVal = 'server';
+            storageUrlVal = '';
+            storagePathVal = '';
+            uploadedFilenameVal = up.filename || up.objectPath;
+          }
           originalNameVal = up.originalName;
           sizeBytesVal = up.sizeBytes;
           fileHashVal = up.fileHash || selectedHash || '';
@@ -1382,8 +1397,8 @@ export function AdminPdfCmsManager({
             <p className="mt-0.5 text-xs text-[#959BB0]">
               {t(
                 lang,
-                'केवल .pdf फ़ाइलें (अधिकतम 25 MB) · स्वचालित डुप्लिकेट SHA-256 जाँच · लाइव अपलोड प्रोग्रेस · Firestore मेटाडेटा सिंक',
-                'PDF format only (max 25 MB) · Automatic SHA-256 duplicate check · Live upload progress · Firestore metadata sync'
+                'केवल .pdf फ़ाइलें (अधिकतम 200 MB) · स्वचालित डुप्लिकेट SHA-256 जाँच · लाइव अपलोड प्रोग्रेस · Firestore मेटाडेटा सिंक',
+                'PDF format only (max 200 MB) · Automatic SHA-256 duplicate check · Live upload progress · Firestore metadata sync'
               )}
             </p>
           </div>
@@ -1557,7 +1572,7 @@ export function AdminPdfCmsManager({
               <span className="text-xs font-semibold text-[#F6DC8C]">
                 {editingId
                   ? t(lang, 'नई PDF फ़ाइल चुनें (वैकल्पिक — बदलने हेतु)', 'Choose Replacement PDF (Optional)')
-                  : t(lang, 'फ़ोन या कंप्यूटर से PDF चुनें * (अधिकतम 25 MB)', 'Select PDF from Phone / Device Storage * (Max 25 MB)')}
+                  : t(lang, 'फ़ोन या कंप्यूटर से PDF चुनें * (अधिकतम 200 MB)', 'Select PDF from Phone / Device Storage * (Max 200 MB)')}
               </span>
               <Upload className="h-4 w-4 text-[#E8BE59]" />
             </div>

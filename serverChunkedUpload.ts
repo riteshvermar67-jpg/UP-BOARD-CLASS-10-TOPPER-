@@ -29,10 +29,10 @@ export interface ChunkSessionMeta {
   updatedAt: number;
 }
 
-const MAX_UPLOAD_BYTES = 250 * 1024 * 1024; // 250 MB — supports 5, 20, 50, 100+ MB files safely
-const DEFAULT_CHUNK_SIZE = 1 * 1024 * 1024; // 1 MB — guaranteed under proxy body limits (zero 413)
+const MAX_UPLOAD_BYTES = 200 * 1024 * 1024; // 200 MB max PDF/photo upload
+const DEFAULT_CHUNK_SIZE = 5 * 1024 * 1024; // 5 MB resumable chunks
 const MIN_CHUNK_SIZE = 256 * 1024;
-const MAX_CHUNK_SIZE = 1536 * 1024; // 1.5 MB ceiling per HTTP chunk
+const MAX_CHUNK_SIZE = 6 * 1024 * 1024; // 6 MB ceiling per HTTP chunk
 const SESSION_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours for resumable recovery
 
 const ALLOWED_PHOTO_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp']);
@@ -316,7 +316,7 @@ export function registerChunkedUploadRoutes(
       }
       if (totalSize > MAX_UPLOAD_BYTES) {
         res.status(400).json({
-          error: 'फ़ाइल 250 MB की अधिकतम सीमा से बड़ी है। कृपया PDF या फोटो को थोड़ा संपीड़ित (compress) करके अपलोड करें।',
+          error: '200 MB se badi file nahi hogi',
         });
         return;
       }
@@ -424,11 +424,11 @@ export function registerChunkedUploadRoutes(
     });
   });
 
-  // 3. Receive one binary chunk (<= 1.5 MB raw octet-stream — zero 413!)
+  // 3. Receive one binary chunk (up to 5 MB–6 MB raw octet-stream)
   app.put(
     '/api/admin/uploads/chunked/:uploadId/chunk',
     requireAdmin,
-    express.raw({ type: 'application/octet-stream', limit: '2mb' }),
+    express.raw({ type: 'application/octet-stream', limit: '7mb' }),
     (req, res) => {
       try {
         const uploadId = String(req.params.uploadId || '');

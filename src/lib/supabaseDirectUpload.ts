@@ -20,6 +20,7 @@ export interface DirectUploadProgressState {
   bucket?: DirectUploadBucket | 'Server';
   mode?: 'supabase' | 'chunked';
   resuming?: boolean;
+  saving?: boolean;
   error?: string;
 }
 
@@ -67,10 +68,16 @@ interface ChunkCompleteResponse {
   fileHash: string;
 }
 
-// 1 MB raw binary chunk size for server uploads — guaranteed below proxy limits (zero 413!)
-const SERVER_CHUNK_SIZE = 1 * 1024 * 1024;
+export const MAX_PDF_UPLOAD_BYTES = 200 * 1024 * 1024; // 200 MB max PDF limit
+export const MAX_PDF_UPLOAD_ERROR = '200 MB se badi file nahi hogi';
+
+// 5 MB raw binary chunk size for resumable server uploads (steps down to 2 MB -> 1 MB only if proxy returns 413)
+const SERVER_CHUNK_SIZE = 5 * 1024 * 1024;
+const SUPABASE_TUS_CHUNK_SIZE = 6 * 1024 * 1024; // Supabase official TUS chunk size (6 MB)
+const CHUNK_SIZE_FALLBACKS = [5 * 1024 * 1024, 2 * 1024 * 1024, 1 * 1024 * 1024];
 const CHUNK_RETRY_DELAYS_MS = [1000, 2500, 5000, 8000, 12000];
 const CHUNK_SESSION_PREFIX = 'topper_chunk_upload_';
+const TUS_SESSION_PREFIX = 'topper_tus_upload_';
 
 export const IDLE_UPLOAD_PROGRESS: DirectUploadProgressState = {
   status: 'idle',
@@ -132,7 +139,7 @@ export function formatUploadErrorHindi(err: unknown, currentPercent = 0): string
     lower.includes('entity too large') ||
     lower.includes('limit_file_size')
   ) {
-    return 'फ़ाइल काफी बड़ी है। स्वचालित टुकड़ा (chunk) अपलोड के लिए कृपया Retry दबाएं — 100 MB+ तक की फ़ाइल भी सुरक्षित अपलोड होगी।';
+    return 'फ़ाइल काफी बड़ी है। 5 MB टुकड़ा (chunk) अपलोड के लिए कृपया Retry दबाएं — 200 MB तक की फ़ाइल सुरक्षित अपलोड होगी।';
   }
   if (
     typeof navigator !== 'undefined' && navigator.onLine === false ||
@@ -248,13 +255,233 @@ function clearSavedChunkSession(fingerprint: string): void {
   }
 }
 
+function saveSavedTusSession(fingerprint: string, uploadUrl: string): void {
+  try {
+    window.localStorage.setItem(`${TUS_SESSION_PREFIX}${fingerprint}`, uploadUrl);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getSavedTusSession(fingerprint: string): string | null {
+  try {
+    return window.localStorage.getItem(`${TUS_SESSION_PREFIX}${fingerprint}`);
+  } catch {
+    return null;
+  }
+}
+
+function clearSavedTusSession(fingerprint: string): void {
+  try {
+    window.localStorage.removeItem(`${TUS_SESSION_PREFIX}${fingerprint}`);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function toBase64Utf8(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
 /**
- * Resumable 1 MB binary chunked upload to the Express server.
- * - Zero 413 errors even for 50 MB / 100 MB / 250 MB files
- * - Resumes from exact received byte after network drops (never restarts from 0%)
- * - Automatically retries dropped chunks with backoff
+ * Lightweight native-fetch TUS resumable upload directly to Supabase Storage (6 MB chunks).
+ * - Checks Upload-Length on the empty POST init so Free Tier (50 MB cap) returns 413 in <0.5s instead of at 98%.
+ * - Saves the TUS upload URL in localStorage so dropped connections resume from exact Upload-Offset.
  */
-async function uploadFileChunkedToServer(params: {
+export async function uploadPdfToSupabaseTus(params: {
+  file: File;
+  bucket: DirectUploadBucket;
+  objectPath: string;
+  supabaseUrl: string;
+  authKey: string;
+  contentType?: string;
+  onProgress: (bytesUploaded: number, bytesTotal: number, resuming: boolean) => void;
+  onSaving?: () => void;
+  signal?: AbortSignal;
+}): Promise<void> {
+  const {
+    file,
+    bucket,
+    objectPath,
+    supabaseUrl,
+    authKey,
+    contentType = 'application/pdf',
+    onProgress,
+    onSaving,
+    signal,
+  } = params;
+
+  const storageOrigin = getSafeStorageOrigin(supabaseUrl);
+  const tusEndpoint = `${storageOrigin}/storage/v1/upload/resumable`;
+  const fingerprint = `tus|${bucket}|${file.name}|${file.size}|${file.lastModified}`;
+  const totalSize = file.size;
+
+  const baseHeaders: Record<string, string> = {
+    apikey: authKey,
+    Authorization: `Bearer ${authKey}`,
+    'Tus-Resumable': '1.0.0',
+  };
+
+  let uploadUrl = getSavedTusSession(fingerprint);
+  let offset = 0;
+  let resumed = false;
+
+  // Try resuming an existing TUS upload session
+  if (uploadUrl) {
+    try {
+      const headResp = await fetch(uploadUrl, {
+        method: 'HEAD',
+        headers: baseHeaders,
+        signal,
+      });
+      if (headResp.ok) {
+        const serverOffset = Number(headResp.headers.get('Upload-Offset') || '0');
+        const serverLength = Number(headResp.headers.get('Upload-Length') || String(totalSize));
+        if (serverLength === totalSize && Number.isFinite(serverOffset) && serverOffset >= 0) {
+          offset = Math.min(serverOffset, totalSize);
+          resumed = offset > 0;
+        } else {
+          uploadUrl = null;
+          clearSavedTusSession(fingerprint);
+        }
+      } else {
+        uploadUrl = null;
+        clearSavedTusSession(fingerprint);
+      }
+    } catch {
+      uploadUrl = null;
+      clearSavedTusSession(fingerprint);
+    }
+  }
+
+  // Create a fresh TUS upload session (validates Upload-Length upfront!)
+  if (!uploadUrl) {
+    const metadata = [
+      `bucketName ${toBase64Utf8(bucket)}`,
+      `objectName ${toBase64Utf8(objectPath)}`,
+      `contentType ${toBase64Utf8(contentType)}`,
+      `cacheControl ${toBase64Utf8('3600')}`,
+    ].join(',');
+
+    const createResp = await fetch(tusEndpoint, {
+      method: 'POST',
+      headers: {
+        ...baseHeaders,
+        'Upload-Length': String(totalSize),
+        'Upload-Metadata': metadata,
+        'x-upsert': 'false',
+      },
+      signal,
+    });
+
+    if (!createResp.ok) {
+      const errBody = await createResp.text().catch(() => '');
+      throw new Error(`Supabase TUS init HTTP ${createResp.status}: ${errBody.slice(0, 160)}`);
+    }
+
+    const loc = createResp.headers.get('Location') || createResp.headers.get('location') || '';
+    if (!loc) {
+      throw new Error('Supabase TUS init missing Location header');
+    }
+    uploadUrl = loc.startsWith('http') ? loc : new URL(loc, storageOrigin).toString();
+    offset = 0;
+    saveSavedTusSession(fingerprint, uploadUrl);
+  }
+
+  onProgress(offset, totalSize, resumed);
+
+  // Send 6 MB chunks sequentially with automatic retry & resume from exact Upload-Offset
+  while (offset < totalSize) {
+    if (signal?.aborted) {
+      throw new Error('Upload cancel kiya gaya.');
+    }
+
+    const end = Math.min(totalSize, offset + SUPABASE_TUS_CHUNK_SIZE);
+    const chunkBlob = file.slice(offset, end);
+    let sent = false;
+    let lastErr: unknown = null;
+
+    for (let attempt = 0; attempt <= 3; attempt += 1) {
+      if (signal?.aborted) {
+        throw new Error('Upload cancel kiya gaya.');
+      }
+      try {
+        const patchResp = await fetch(uploadUrl, {
+          method: 'PATCH',
+          headers: {
+            ...baseHeaders,
+            'Content-Type': 'application/offset+octet-stream',
+            'Upload-Offset': String(offset),
+          },
+          body: chunkBlob,
+          signal,
+        });
+
+        if (patchResp.status === 409) {
+          // Resync offset from server
+          const headResp = await fetch(uploadUrl, { method: 'HEAD', headers: baseHeaders, signal });
+          if (headResp.ok) {
+            const next = Number(headResp.headers.get('Upload-Offset') || String(offset));
+            if (Number.isFinite(next) && next >= 0) {
+              offset = Math.min(next, totalSize);
+              onProgress(offset, totalSize, true);
+              sent = true;
+              break;
+            }
+          }
+        }
+
+        if (!patchResp.ok) {
+          const errBody = await patchResp.text().catch(() => '');
+          throw new Error(`Supabase TUS chunk HTTP ${patchResp.status}: ${errBody.slice(0, 140)}`);
+        }
+
+        const nextOffsetHeader = Number(patchResp.headers.get('Upload-Offset') || String(end));
+        offset = Number.isFinite(nextOffsetHeader) ? Math.max(end, nextOffsetHeader) : end;
+        onProgress(Math.min(offset, totalSize), totalSize, false);
+        sent = true;
+        break;
+      } catch (err: any) {
+        lastErr = err;
+        const msg = String(err?.message || '').toLowerCase();
+        if (
+          signal?.aborted ||
+          msg.includes('cancel') ||
+          msg.includes('http 413') ||
+          msg.includes('http 401') ||
+          msg.includes('http 403') ||
+          msg.includes('http 404')
+        ) {
+          break;
+        }
+        if (attempt < 3) {
+          onProgress(offset, totalSize, true);
+          await sleepMs(CHUNK_RETRY_DELAYS_MS[attempt] || 3000, signal);
+        }
+      }
+    }
+
+    if (!sent) {
+      throw lastErr instanceof Error ? lastErr : new Error('Supabase TUS upload failed');
+    }
+  }
+
+  onSaving?.();
+  clearSavedTusSession(fingerprint);
+}
+
+/**
+ * Resumable 5 MB binary chunked upload to the Express server.
+ * - Steps down automatically (5 MB -> 2 MB -> 1 MB) if an intermediate proxy returns HTTP 413.
+ * - Resumes from exact received byte after network drops (never restarts from 0%).
+ * - Automatically retries dropped chunks with backoff.
+ */
+export async function uploadFileChunkedToServer(params: {
   file: File;
   kind: DirectUploadKind;
   originalName: string;
@@ -262,9 +489,13 @@ async function uploadFileChunkedToServer(params: {
   classLevel: '10' | '12';
   target: ChunkUploadTarget;
   onProgress: (bytesUploaded: number, bytesTotal: number, resuming: boolean) => void;
+  onSaving?: () => void;
   signal?: AbortSignal;
 }): Promise<DirectUploadResult> {
-  const { file, kind, originalName, contentType, classLevel, target, onProgress, signal } = params;
+  const { file, kind, originalName, contentType, classLevel, target, onProgress, onSaving, signal } = params;
+  if (kind === 'pdf' && file.size > MAX_PDF_UPLOAD_BYTES) {
+    throw new Error(MAX_PDF_UPLOAD_ERROR);
+  }
   const fingerprint = `${kind}|${classLevel}|${target}|${originalName}|${file.size}|${file.lastModified}`;
   const totalSize = file.size;
 
@@ -287,7 +518,7 @@ async function uploadFileChunkedToServer(params: {
       });
       if (status.totalSize === totalSize) {
         receivedBytes = Math.max(0, Math.min(status.receivedBytes, totalSize));
-        chunkSize = Math.max(256 * 1024, Math.min(1536 * 1024, status.chunkSize || SERVER_CHUNK_SIZE));
+        chunkSize = Math.max(256 * 1024, Math.min(6 * 1024 * 1024, status.chunkSize || SERVER_CHUNK_SIZE));
         resumed = receivedBytes > 0;
       } else {
         uploadId = null;
@@ -315,22 +546,19 @@ async function uploadFileChunkedToServer(params: {
     });
     uploadId = init.uploadId;
     receivedBytes = Math.max(0, Math.min(init.receivedBytes || 0, totalSize));
-    chunkSize = Math.max(256 * 1024, Math.min(1536 * 1024, init.chunkSize || SERVER_CHUNK_SIZE));
+    chunkSize = Math.max(256 * 1024, Math.min(6 * 1024 * 1024, init.chunkSize || SERVER_CHUNK_SIZE));
     resumed = Boolean(init.resumed && receivedBytes > 0);
     saveSavedChunkSession(fingerprint, uploadId);
   }
 
   onProgress(receivedBytes, totalSize, resumed);
 
-  // Step 3: Stream remaining binary chunks sequentially with automatic retry & resume
+  // Step 3: Stream remaining binary chunks sequentially with automatic retry, 413 step-down & exact-byte resume
   let offset = receivedBytes;
   while (offset < totalSize) {
     if (signal?.aborted) {
       throw new Error('Upload cancel kiya gaya.');
     }
-
-    const end = Math.min(totalSize, offset + chunkSize);
-    const chunkBlob = file.slice(offset, end);
 
     let chunkSent = false;
     let lastErr: unknown = null;
@@ -339,6 +567,10 @@ async function uploadFileChunkedToServer(params: {
       if (signal?.aborted) {
         throw new Error('Upload cancel kiya gaya.');
       }
+
+      const end = Math.min(totalSize, offset + chunkSize);
+      const chunkBlob = file.slice(offset, end);
+
       try {
         const headers = new Headers({
           'Content-Type': 'application/octet-stream',
@@ -359,6 +591,16 @@ async function uploadFileChunkedToServer(params: {
           }
         );
 
+        if (resp.status === 413) {
+          // Proxy body limit hit — step down chunk size seamlessly at the EXACT same offset!
+          const smaller = CHUNK_SIZE_FALLBACKS.find((sz) => sz < chunkSize);
+          if (smaller) {
+            chunkSize = smaller;
+            onProgress(offset, totalSize, true);
+            continue;
+          }
+        }
+
         if (resp.status === 409) {
           const conflict = (await resp.json().catch(() => ({}))) as { receivedBytes?: number };
           if (typeof conflict.receivedBytes === 'number') {
@@ -371,9 +613,6 @@ async function uploadFileChunkedToServer(params: {
 
         if (!resp.ok) {
           const errJson = (await resp.json().catch(() => ({}))) as { error?: string };
-          if (resp.status === 404 || resp.status === 401 || resp.status === 403 || resp.status === 400) {
-            throw new Error(errJson?.error || `HTTP ${resp.status}`);
-          }
           throw new Error(errJson?.error || `HTTP ${resp.status}`);
         }
 
@@ -407,6 +646,7 @@ async function uploadFileChunkedToServer(params: {
   }
 
   // Step 4: Finalize on server (verifies exact byte size, magic bytes, SHA-256)
+  onSaving?.();
   const done = await apiRequest<ChunkCompleteResponse>(
     `/api/admin/uploads/chunked/${encodeURIComponent(uploadId)}/complete`,
     {
@@ -567,6 +807,7 @@ export async function uploadFileDirectToSupabase(params: {
       bucket: patch.bucket ?? activeBucket,
       mode: patch.mode ?? activeMode,
       resuming: patch.resuming ?? false,
+      saving: patch.saving ?? false,
       error: patch.error,
     });
   };
@@ -577,8 +818,19 @@ export async function uploadFileDirectToSupabase(params: {
     throw new Error(emptyErr);
   }
 
-  // Route ALL PDFs & Photos directly to Supabase Storage ("pdfs" / "Photo" bucket).
-  // Never fall back PDFs to ephemeral local server storage or blob URLs.
+  if (kind === 'pdf' && file.size > MAX_PDF_UPLOAD_BYTES) {
+    emit({
+      status: 'error',
+      percent: 0,
+      bytesUploaded: 0,
+      bytesTotal: file.size,
+      error: MAX_PDF_UPLOAD_ERROR,
+    });
+    throw new Error(MAX_PDF_UPLOAD_ERROR);
+  }
+
+  // 1) Try Supabase Storage first (fast direct POST for <= 5 MB, or 6 MB resumable TUS for > 5 MB).
+  //    On Free Tier (50 MB cap), TUS POST init fails fast with HTTP 413 in <0.5s instead of hanging at 98%.
   let supabaseFailedReason: unknown = null;
   activeMode = 'supabase';
   activeBucket = bucket;
@@ -590,6 +842,7 @@ export async function uploadFileDirectToSupabase(params: {
     bucket,
     mode: 'supabase',
     resuming: false,
+    saving: false,
   });
 
   try {
@@ -604,25 +857,66 @@ export async function uploadFileDirectToSupabase(params: {
         contentType,
       }),
     });
-    await uploadBlobToSupabaseDirectXhr({
-      init,
-      file,
-      contentType,
-      signal,
-      onProgress: (loaded, total) => {
-        const safeTotal = Math.max(total, file.size, 1);
-        const percent = Math.min(98, Math.round((loaded / safeTotal) * 98));
-        emit({
-          status: 'uploading',
-          percent,
-          bytesUploaded: Math.min(loaded, file.size),
-          bytesTotal: file.size,
-          bucket,
-          mode: 'supabase',
-          resuming: false,
-        });
-      },
-    });
+
+    if (kind === 'pdf' && file.size > 5 * 1024 * 1024 && init.publishableKey) {
+      await uploadPdfToSupabaseTus({
+        file,
+        bucket,
+        objectPath: init.objectPath,
+        supabaseUrl: init.supabaseUrl,
+        authKey: init.publishableKey,
+        contentType,
+        signal,
+        onProgress: (loaded, total, resuming) => {
+          const safeTotal = Math.max(total, file.size, 1);
+          const percent = Math.min(98, Math.round((loaded / safeTotal) * 98));
+          emit({
+            status: 'uploading',
+            percent,
+            bytesUploaded: Math.min(loaded, file.size),
+            bytesTotal: file.size,
+            bucket,
+            mode: 'supabase',
+            resuming,
+            saving: false,
+          });
+        },
+        onSaving: () => {
+          emit({
+            status: 'uploading',
+            percent: 99,
+            bytesUploaded: file.size,
+            bytesTotal: file.size,
+            bucket,
+            mode: 'supabase',
+            resuming: false,
+            saving: true,
+          });
+        },
+      });
+    } else {
+      await uploadBlobToSupabaseDirectXhr({
+        init,
+        file,
+        contentType,
+        signal,
+        onProgress: (loaded, total) => {
+          const safeTotal = Math.max(total, file.size, 1);
+          const percent = Math.min(98, Math.round((loaded / safeTotal) * 98));
+          emit({
+            status: 'uploading',
+            percent,
+            bytesUploaded: Math.min(loaded, file.size),
+            bytesTotal: file.size,
+            bucket,
+            mode: 'supabase',
+            resuming: false,
+            saving: percent >= 98,
+          });
+        },
+      });
+    }
+
     if (!init.publicUrl || !init.publicUrl.startsWith('https://')) {
       throw new Error('Upload Fail - Dobara Try Karo');
     }
@@ -633,6 +927,7 @@ export async function uploadFileDirectToSupabase(params: {
       bytesTotal: file.size,
       bucket,
       mode: 'supabase',
+      saving: false,
     });
     return {
       publicUrl: init.publicUrl,
@@ -652,60 +947,7 @@ export async function uploadFileDirectToSupabase(params: {
     supabaseFailedReason = supaErr;
   }
 
-  // For PDFs: fallback ONLY to direct public Supabase Storage "pdfs" bucket upload (never local ephemeral server disk).
-  if (kind === 'pdf') {
-    try {
-      const { uploadPdfToSupabaseBucket } = await import('./supabasePdfs.ts');
-      const directRes = await uploadPdfToSupabaseBucket({
-        file,
-        folder,
-        signal,
-        onProgress: (percent, loaded, total) => {
-          emit({
-            status: 'uploading',
-            percent,
-            bytesUploaded: Math.min(loaded, file.size),
-            bytesTotal: Math.max(total, file.size, 1),
-            bucket: 'pdfs',
-            mode: 'supabase',
-            resuming: false,
-          });
-        },
-      });
-      emit({
-        status: 'success',
-        percent: 100,
-        bytesUploaded: file.size,
-        bytesTotal: file.size,
-        bucket: 'pdfs',
-        mode: 'supabase',
-      });
-      return {
-        publicUrl: directRes.file_url,
-        objectPath: directRes.storage_path,
-        bucket: 'pdfs',
-        originalName: directRes.file_name,
-        sizeBytes: directRes.size_bytes,
-        mimeType: 'application/pdf',
-        provider: 'supabase',
-      };
-    } catch {
-      const friendly = 'Upload Fail - Dobara Try Karo';
-      emit({
-        status: 'error',
-        percent: lastPercent,
-        bytesUploaded: lastBytesUploaded,
-        bytesTotal: file.size,
-        bucket: 'pdfs',
-        mode: 'supabase',
-        resuming: false,
-        error: friendly,
-      });
-      throw new Error(friendly);
-    }
-  }
-
-  // For photos only: fallback to chunked server upload if Supabase Storage failed
+  // 2) Seamless fallback to 5 MB Resumable Chunked Server Upload (supports up to 200 MB reliably!)
   activeMode = 'chunked';
   activeBucket = 'Server';
   emit({
@@ -716,6 +958,7 @@ export async function uploadFileDirectToSupabase(params: {
     bucket: 'Server',
     mode: 'chunked',
     resuming: false,
+    saving: false,
   });
 
   try {
@@ -729,7 +972,7 @@ export async function uploadFileDirectToSupabase(params: {
       signal,
       onProgress: (bytesUploaded, bytesTotal, resuming) => {
         const safeTotal = Math.max(bytesTotal, file.size, 1);
-        const percent = Math.min(100, Math.round((bytesUploaded / safeTotal) * 100));
+        const percent = Math.min(98, Math.round((bytesUploaded / safeTotal) * 98));
         emit({
           status: 'uploading',
           percent,
@@ -738,6 +981,19 @@ export async function uploadFileDirectToSupabase(params: {
           bucket: 'Server',
           mode: 'chunked',
           resuming,
+          saving: false,
+        });
+      },
+      onSaving: () => {
+        emit({
+          status: 'uploading',
+          percent: 99,
+          bytesUploaded: file.size,
+          bytesTotal: file.size,
+          bucket: 'Server',
+          mode: 'chunked',
+          resuming: false,
+          saving: true,
         });
       },
     });
@@ -753,10 +1009,26 @@ export async function uploadFileDirectToSupabase(params: {
       bytesTotal: file.size,
       bucket: 'Server',
       mode: 'chunked',
+      saving: false,
     });
 
     return result;
   } catch (fallbackErr) {
+    const rawMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr || '');
+    if (rawMsg === MAX_PDF_UPLOAD_ERROR) {
+      emit({
+        status: 'error',
+        percent: 0,
+        bytesUploaded: 0,
+        bytesTotal: file.size,
+        bucket: 'Server',
+        mode: 'chunked',
+        resuming: false,
+        saving: false,
+        error: MAX_PDF_UPLOAD_ERROR,
+      });
+      throw new Error(MAX_PDF_UPLOAD_ERROR);
+    }
     const detail = formatUploadErrorHindi(fallbackErr || supabaseFailedReason, lastPercent);
     const friendly = detail.includes('Upload Fail')
       ? detail
@@ -769,6 +1041,7 @@ export async function uploadFileDirectToSupabase(params: {
       bucket: 'Server',
       mode: 'chunked',
       resuming: false,
+      saving: false,
       error: friendly,
     });
     throw new Error(friendly);

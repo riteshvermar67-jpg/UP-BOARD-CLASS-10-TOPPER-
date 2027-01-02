@@ -3,7 +3,7 @@ import { FIREBASE_PROJECT_ID, FIREBASE_STORAGE_BUCKET, storage } from '../fireba
 import { getAuthToken } from './api.ts';
 import type { CmsPdfContentType, SubjectId } from '../types.ts';
 
-export const MAX_PDF_SIZE_BYTES = 250 * 1024 * 1024; // 250 MB
+export const MAX_PDF_SIZE_BYTES = 200 * 1024 * 1024; // 200 MB
 export const MAX_QR_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export interface FirebaseStorageStatus {
@@ -75,6 +75,13 @@ export async function validatePdfFileClient(
       errorEn: 'Selected PDF file is empty (0 KB).',
     };
   }
+  if (file.size > MAX_PDF_SIZE_BYTES) {
+    return {
+      valid: false,
+      errorHi: '200 MB se badi file nahi hogi',
+      errorEn: '200 MB se badi file nahi hogi',
+    };
+  }
 
   // Verify genuine %PDF- header magic bytes
   try {
@@ -99,7 +106,8 @@ export async function validatePdfFileClient(
 }
 
 export async function computeFileSha256(file: File): Promise<string> {
-  if (!window.crypto?.subtle) {
+  // Avoid allocating 200 MB in mobile browser RAM; server computes streaming SHA-256 on finalize.
+  if (!window.crypto?.subtle || file.size > 25 * 1024 * 1024) {
     return `${file.name.toLowerCase()}_${file.size}_${file.lastModified}`;
   }
   const buffer = await file.arrayBuffer();

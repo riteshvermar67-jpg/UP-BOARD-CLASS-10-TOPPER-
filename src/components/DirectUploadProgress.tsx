@@ -40,9 +40,11 @@ export function DirectUploadProgress({ state, onRetry, className = '' }: Props) 
           {isError && <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />}
           <span className="truncate font-bold">
             {isUploading
-              ? state.resuming
-                ? `${state.percent}% से दोबारा चालू: ${state.fileName}`
-                : `${modeLabel}: ${state.fileName}`
+              ? state.saving || state.percent >= 98
+                ? `Save ho raha hai... ${state.fileName}`
+                : state.resuming
+                  ? `${state.percent}% से दोबारा चालू: ${state.fileName}`
+                  : `${modeLabel}: ${state.fileName}`
               : isSuccess
                 ? `Upload Poora Hua: ${state.fileName}`
                 : `Upload Ruka (${state.percent}%): ${state.fileName || 'File'}`}
@@ -52,10 +54,14 @@ export function DirectUploadProgress({ state, onRetry, className = '' }: Props) 
         <div className="flex shrink-0 items-center gap-2 font-mono-tabular font-extrabold">
           {isUploading && (
             <>
-              <span className="text-[#F6DC8C]">{`${state.percent}%`}</span>
-              <span className="text-[11px] font-semibold text-[#C7C4B8]">
-                {`(${formatBytesCompact(state.bytesUploaded)} / ${formatBytesCompact(state.bytesTotal)} · बाकी ${formatBytesCompact(remainingBytes)})`}
+              <span className="text-[#F6DC8C]">
+                {state.saving || state.percent >= 98 ? 'Save ho raha hai...' : `${state.percent}%`}
               </span>
+              {!(state.saving || state.percent >= 98) && (
+                <span className="text-[11px] font-semibold text-[#C7C4B8]">
+                  {`(${formatBytesCompact(state.bytesUploaded)} / ${formatBytesCompact(state.bytesTotal)} · बाकी ${formatBytesCompact(remainingBytes)})`}
+                </span>
+              )}
             </>
           )}
           {isSuccess && (

@@ -1,5 +1,12 @@
 import { ensureSupabaseClient } from './supabase.ts';
 import { SUPABASE_LEGACY_ANON_KEY, SUPABASE_PROJECT_URL } from './supabaseConfig.ts';
+import {
+  MAX_PDF_UPLOAD_BYTES,
+  MAX_PDF_UPLOAD_ERROR,
+  getChunkUploadTarget,
+  uploadFileChunkedToServer,
+  uploadPdfToSupabaseTus,
+} from './supabaseDirectUpload.ts';
 import type { CmsPdfItem, SubjectId } from '../types.ts';
 
 export const PDFS_BUCKET_NAME = 'pdfs';
@@ -70,16 +77,23 @@ export interface SupabaseQuickCardItem {
   created_at: string;
 }
 
+const SAFE_RELATIVE_PDF_URL_RE = /^\/api\/pdfs\/[a-zA-Z0-9._\-]+\.pdf(?:\?mode=view)?$/i;
+
 export function isValidPublicPdfUrl(raw: unknown): boolean {
   const val = String(raw || '').trim();
   if (!val) return false;
   if (/^(blob:|data:|javascript:)/i.test(val)) return false;
+  if (SAFE_RELATIVE_PDF_URL_RE.test(val)) return true;
   try {
     const parsed = new URL(val);
     return parsed.protocol === 'https:' && parsed.hostname.length > 0;
   } catch {
     return false;
   }
+}
+
+export function isServerRelativePdfUrl(raw: unknown): boolean {
+  return SAFE_RELATIVE_PDF_URL_RE.test(String(raw || '').trim());
 }
 
 export function extractPdfStoragePath(
@@ -276,19 +290,24 @@ export async function uploadPdfToSupabaseBucket(params: {
   file: File;
   folder?: string;
   onProgress?: (percent: number, loaded: number, total: number) => void;
+  onStage?: (stage: 'uploading' | 'saving', percent: number, loaded: number, total: number) => void;
   signal?: AbortSignal;
-}): Promise<{ file_url: string; storage_path: string; file_name: string; size_bytes: number }> {
-  const { file, folder = 'uploads', onProgress, signal } = params;
+}): Promise<{
+  file_url: string;
+  storage_path: string;
+  file_name: string;
+  size_bytes: number;
+  provider?: 'supabase' | 'server';
+}> {
+  const { file, folder = 'uploads', onProgress, onStage, signal } = params;
   if (!file || file.size <= 0) {
     throw new Error('Upload Fail - Dobara Try Karo');
   }
+  if (file.size > MAX_PDF_UPLOAD_BYTES) {
+    throw new Error(MAX_PDF_UPLOAD_ERROR);
+  }
   const lowerName = (file.name || '').toLowerCase();
   if (!lowerName.endsWith('.pdf') && file.type !== 'application/pdf') {
-    throw new Error('Upload Fail - Dobara Try Karo');
-  }
-
-  const client = await ensureSupabaseClient();
-  if (!client) {
     throw new Error('Upload Fail - Dobara Try Karo');
   }
 
@@ -301,44 +320,110 @@ export async function uploadPdfToSupabaseBucket(params: {
   const uniquePrefix = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const objectPath = `${safeFolder}/${uniquePrefix}-${safeStorageLeaf}.pdf`;
 
-  let uploaded = false;
-  try {
-    await uploadViaPublicXhr({ objectPath, file, onProgress, signal });
-    uploaded = true;
-  } catch (xhrErr: any) {
-    if (signal?.aborted || String(xhrErr?.message || '').toLowerCase().includes('cancel')) {
-      throw new Error('Upload Fail - Dobara Try Karo');
-    }
-    // Fallback to official supabase-js Storage upload into the public "pdfs" bucket
-    const { error: sdkErr } = await client.storage
-      .from(PDFS_BUCKET_NAME)
-      .upload(objectPath, file, {
-        contentType: 'application/pdf',
-        upsert: false,
-      });
-    if (sdkErr) {
-      throw new Error('Upload Fail - Dobara Try Karo');
-    }
-    uploaded = true;
-    onProgress?.(100, file.size, file.size);
-  }
-
-  if (!uploaded) {
-    throw new Error('Upload Fail - Dobara Try Karo');
-  }
-
-  const { data: pub } = client.storage.from(PDFS_BUCKET_NAME).getPublicUrl(objectPath);
-  const publicUrl = String(pub?.publicUrl || '').trim();
-  if (!isValidPublicPdfUrl(publicUrl) || !publicUrl.includes(`/storage/v1/object/public/${PDFS_BUCKET_NAME}/`)) {
-    throw new Error('Upload Fail - Dobara Try Karo');
-  }
-
-  return {
-    file_url: publicUrl,
-    storage_path: objectPath,
-    file_name: displayFileName,
-    size_bytes: file.size,
+  const emitProgress = (percent: number, loaded: number, total: number) => {
+    const safePct = Math.max(0, Math.min(99, percent));
+    onProgress?.(safePct, loaded, total);
+    onStage?.(safePct >= 98 ? 'saving' : 'uploading', safePct, loaded, total);
   };
+
+  // 1) Try Supabase Storage first:
+  //    - Files > 5 MB use 6 MB resumable TUS (Free Tier 50 MB cap fails fast with 413 in <0.5s, NOT at 98%)
+  //    - Files <= 5 MB use fast direct XHR POST
+  const client = await ensureSupabaseClient();
+  let supabaseUploaded = false;
+
+  try {
+    if (file.size > 5 * 1024 * 1024) {
+      await uploadPdfToSupabaseTus({
+        file,
+        bucket: 'pdfs',
+        objectPath,
+        supabaseUrl: SUPABASE_PROJECT_URL,
+        authKey: SUPABASE_LEGACY_ANON_KEY,
+        contentType: 'application/pdf',
+        signal,
+        onProgress: (loaded, total) => {
+          const safeTotal = Math.max(total, file.size, 1);
+          const pct = Math.min(98, Math.round((loaded / safeTotal) * 98));
+          emitProgress(pct, Math.min(loaded, file.size), safeTotal);
+        },
+        onSaving: () => {
+          onProgress?.(99, file.size, file.size);
+          onStage?.('saving', 99, file.size, file.size);
+        },
+      });
+      supabaseUploaded = true;
+    } else {
+      await uploadViaPublicXhr({
+        objectPath,
+        file,
+        signal,
+        onProgress: (percent, loaded, total) => {
+          const pct = Math.min(98, percent);
+          emitProgress(pct, loaded, total);
+        },
+      });
+      supabaseUploaded = true;
+    }
+  } catch (supaErr: any) {
+    if (signal?.aborted || String(supaErr?.message || '').toLowerCase().includes('cancel')) {
+      throw new Error('Upload Fail - Dobara Try Karo');
+    }
+    supabaseUploaded = false;
+  }
+
+  if (supabaseUploaded && client) {
+    const { data: pub } = client.storage.from(PDFS_BUCKET_NAME).getPublicUrl(objectPath);
+    const publicUrl = String(pub?.publicUrl || '').trim();
+    if (isValidPublicPdfUrl(publicUrl) && publicUrl.includes(`/storage/v1/object/public/${PDFS_BUCKET_NAME}/`)) {
+      onStage?.('saving', 99, file.size, file.size);
+      return {
+        file_url: publicUrl,
+        storage_path: objectPath,
+        file_name: displayFileName,
+        size_bytes: file.size,
+        provider: 'supabase',
+      };
+    }
+  }
+
+  // 2) Seamless fallback to 5 MB Resumable Server Chunked Upload (handles 50 MB – 200 MB reliably!)
+  try {
+    const inferred = getChunkUploadTarget('pdf', folder);
+    const chunkRes = await uploadFileChunkedToServer({
+      file,
+      kind: 'pdf',
+      originalName: displayFileName,
+      contentType: 'application/pdf',
+      classLevel: inferred.classLevel,
+      target: inferred.target,
+      signal,
+      onProgress: (bytesUploaded, bytesTotal) => {
+        const safeTotal = Math.max(bytesTotal, file.size, 1);
+        const pct = Math.min(98, Math.round((bytesUploaded / safeTotal) * 98));
+        emitProgress(pct, Math.min(bytesUploaded, file.size), safeTotal);
+      },
+      onSaving: () => {
+        onProgress?.(99, file.size, file.size);
+        onStage?.('saving', 99, file.size, file.size);
+      },
+    });
+    if (!isValidPublicPdfUrl(chunkRes.publicUrl)) {
+      throw new Error('Upload Fail - Dobara Try Karo');
+    }
+    return {
+      file_url: chunkRes.publicUrl,
+      storage_path: chunkRes.filename || chunkRes.objectPath,
+      file_name: chunkRes.originalName || displayFileName,
+      size_bytes: chunkRes.sizeBytes || file.size,
+      provider: 'server',
+    };
+  } catch (err: any) {
+    if (err instanceof Error && err.message === MAX_PDF_UPLOAD_ERROR) {
+      throw err;
+    }
+    throw new Error('Upload Fail - Dobara Try Karo');
+  }
 }
 
 export async function removePdfFileFromSupabaseBucket(
@@ -419,6 +504,14 @@ export async function savePdfRecordToSupabaseTable(
   const subject = String(input.subject || 'general').trim() || 'general';
   const title = String(input.title || '').trim() || input.file_name.replace(/\.pdf$/i, '') || 'PDF Document';
   const section = String(input.section || 'नया अपडेट').trim() || 'नया अपडेट';
+  const isServerPdf = isServerRelativePdfUrl(input.file_url);
+  const storageProvider = isServerPdf ? 'server' : 'supabase';
+
+  const cleanupOnFailure = async () => {
+    if (!isServerPdf) {
+      await removePdfFileFromSupabaseBucket(input.file_url, input.storage_path);
+    }
+  };
 
   // Try richest schema first, then fall back cleanly ONLY on missing-column schema mismatch (PGRST204 / 42703)
   const candidatePayloads: Array<Record<string, unknown>> = [
@@ -430,7 +523,7 @@ export async function savePdfRecordToSupabaseTable(
       class_level: classLevel,
       chapter: encodedChapter,
       file_name: input.file_name,
-      storage_provider: 'supabase',
+      storage_provider: storageProvider,
       storage_path: input.storage_path,
       chapter_id: input.chapter_id ?? null,
       chapter_number: input.chapter_number ?? null,
@@ -444,7 +537,7 @@ export async function savePdfRecordToSupabaseTable(
       section,
       subject,
       file_name: input.file_name,
-      storage_provider: 'supabase',
+      storage_provider: storageProvider,
     },
     {
       file_url: input.file_url,
@@ -458,7 +551,7 @@ export async function savePdfRecordToSupabaseTable(
       chapter: encodedChapter,
       file_name: input.file_name,
       file_url: input.file_url,
-      storage_provider: 'supabase',
+      storage_provider: storageProvider,
     },
   ];
 
@@ -488,12 +581,12 @@ export async function savePdfRecordToSupabaseTable(
     }
 
     if (error && !isMissingColumnError(error)) {
-      await removePdfFileFromSupabaseBucket(input.file_url, input.storage_path);
+      await cleanupOnFailure();
       throw new Error('Upload Fail - Dobara Try Karo');
     }
   }
 
-  await removePdfFileFromSupabaseBucket(input.file_url, input.storage_path);
+  await cleanupOnFailure();
   throw new Error('Upload Fail - Dobara Try Karo');
 }
 
@@ -601,6 +694,8 @@ export function mapSupabasePdfToCmsPdf(
 ): CmsPdfItem & { supabase_pdf_id: number | string; storage_source?: 'supabase_pdfs' } {
   const isPrem = rec.is_premium === 0 ? 0 : 1;
   const locked = isPrem === 1 && !canAccessPremium;
+  const isServerPdf = isServerRelativePdfUrl(rec.file_url);
+  const serverFileMatch = isServerPdf ? rec.file_url.match(/^\/api\/pdfs\/([a-zA-Z0-9._\-]+\.pdf)/i) : null;
   return {
     id: getSyntheticSupabasePdfId(rec.id),
     supabase_pdf_id: rec.id,
@@ -613,10 +708,10 @@ export function mapSupabasePdfToCmsPdf(
     chapter: rec.chapter || (rec.chapter_number ? `Ch ${rec.chapter_number}` : ''),
     exam_year: null,
     content_type: 'book',
-    storage_provider: 'supabase',
-    pdf_filename: null,
+    storage_provider: isServerPdf ? 'server' : 'supabase',
+    pdf_filename: serverFileMatch ? serverFileMatch[1] : null,
     pdf_original_name: rec.file_name,
-    storage_path: rec.storage_path || extractPdfStoragePath(rec.file_url),
+    storage_path: rec.storage_path || (isServerPdf ? (serverFileMatch?.[1] || '') : extractPdfStoragePath(rec.file_url)),
     storage_url: locked ? null : rec.file_url,
     bookPdfUrl: locked ? null : rec.file_url,
     file_size_bytes: 0,
