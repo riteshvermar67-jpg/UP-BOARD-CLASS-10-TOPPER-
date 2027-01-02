@@ -1365,6 +1365,8 @@ export default function App() {
           setAuthToken(token);
           setUser(adminUser);
           setSecretAdminOpen(false);
+          setPage('admin');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
           void loadOverview();
         }}
       />

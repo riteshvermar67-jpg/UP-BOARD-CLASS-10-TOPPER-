@@ -447,6 +447,8 @@ export function Class12Workspace({
           setAuthToken(token);
           onUserUpdated(adminUser);
           setSecretAdminOpen(false);
+          setPage('admin');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
           void loadOverview();
         }}
       />
