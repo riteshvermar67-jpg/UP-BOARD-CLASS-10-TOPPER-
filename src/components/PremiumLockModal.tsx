@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
-  CheckCircle2,
   ImagePlus,
   Lock,
   MessageCircle,
-  QrCode,
   Send,
   Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
-import type { Language, UserProfile } from '../types.ts';
+import type { Language, ManualUpiPaymentRecord, UserProfile } from '../types.ts';
+import { auth } from '../firebase.ts';
 import { apiRequest, t } from '../lib/api.ts';
+import { syncManualUpiSubmissionToFirestore } from '../lib/firestoreSync.ts';
 import {
   buildWhatsAppRedirectHref,
   usePaymentCheckoutConfig,
@@ -20,7 +20,11 @@ import {
   DEFAULT_BATCH_PRICE_INR,
   DEFAULT_PAYEE_NAME,
   DynamicUpiQr,
+  UPI_APP_BUTTON_LIST,
+  buildUpiAppDeepLink,
   buildUpiPaymentUri,
+  sanitizeUpiPayeeName,
+  type UpiAppTarget,
 } from './DynamicUpiQr.tsx';
 
 interface Props {
@@ -36,15 +40,17 @@ const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
 const ALLOWED_SCREENSHOT_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
 
 export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose, onPaymentRequested }: Props) {
-  const [activeTab, setActiveTab] = useState<'qr' | 'upi'>('qr');
   const [submitting, setSubmitting] = useState(false);
   const [uploadingShot, setUploadingShot] = useState(false);
   const [requestedOk, setRequestedOk] = useState(false);
+  const [utrNumber, setUtrNumber] = useState('');
   const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
   const [screenshotPreviewUrl, setScreenshotPreviewUrl] = useState<string | null>(null);
   const [upiNotice, setUpiNotice] = useState('');
+  const [selectedUpiApp, setSelectedUpiApp] = useState<UpiAppTarget>('other_upi');
   const [errorMsg, setErrorMsg] = useState('');
   const upiTimerRef = useRef<number | null>(null);
+  const qrContainerRef = useRef<HTMLDivElement | null>(null);
   const checkoutConfig = usePaymentCheckoutConfig(open);
   const UPI_ID = checkoutConfig.upiId;
   const PAYEE_NAME = checkoutConfig.payeeName || DEFAULT_PAYEE_NAME;
@@ -58,6 +64,8 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
   useEffect(() => {
     setRequestedOk(false);
     setScreenshotFile(null);
+    setUtrNumber('');
+    setSelectedUpiApp('other_upi');
     setErrorMsg('');
   }, [classLevel, open]);
 
@@ -89,8 +97,6 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
       }
       return;
     }
-
-    setActiveTab('qr');
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -139,15 +145,39 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
     classLevel,
   });
 
-  const handleUpiPayClick = () => {
+  const launchUpiTarget = (targetApp: UpiAppTarget, targetLabel: string) => {
+    setSelectedUpiApp(targetApp);
     setUpiNotice('');
     if (upiTimerRef.current !== null) {
       window.clearTimeout(upiTimerRef.current);
+      upiTimerRef.current = null;
+    }
+
+    const targetLink =
+      targetApp === 'other_upi'
+        ? upiDeepLink
+        : buildUpiAppDeepLink({
+            app: targetApp,
+            upiId: UPI_ID,
+            payeeName: PAYEE_NAME,
+            amountInr: BATCH_PRICE_INR,
+            classLevel,
+          });
+
+    if (!targetLink) {
+      setUpiNotice(
+        t(
+          lang,
+          'Payment details load ho rahi hain, 2 second ruk kar dobara dabao ya QR Code scan karo.',
+          'Payment details are still loading. Please try again shortly or scan the QR Code.'
+        )
+      );
+      return;
     }
 
     try {
       const link = document.createElement('a');
-      link.href = upiDeepLink;
+      link.href = targetLink;
       link.style.display = 'none';
       document.body.appendChild(link);
       link.click();
@@ -156,8 +186,12 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
       setUpiNotice(
         t(
           lang,
-          'Koi UPI App nahi mila, QR Code scan karke pay karein',
-          'No UPI app found. Please scan the QR Code to pay.'
+          targetApp === 'other_upi'
+            ? `UPI App nahi khula? Upar QR Code scan karke ₹${BATCH_PRICE_INR} pay karein.`
+            : `${targetLabel} aapke phone me nahi khula — upar QR Code scan karke ₹${BATCH_PRICE_INR} pay karein.`,
+          targetApp === 'other_upi'
+            ? `UPI app did not open? Scan the QR Code above to pay ₹${BATCH_PRICE_INR}.`
+            : `${targetLabel} did not open on your phone — scan the QR Code above to pay ₹${BATCH_PRICE_INR}.`
         )
       );
       return;
@@ -168,13 +202,21 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
         setUpiNotice(
           t(
             lang,
-            'Koi UPI App nahi mila, QR Code scan karke pay karein',
-            'No UPI app found. Please scan the QR Code to pay.'
+            targetApp === 'other_upi'
+              ? `UPI App nahi khula? Upar QR Code scan karke ₹${BATCH_PRICE_INR} pay karein.`
+              : `${targetLabel} aapke phone me nahi khula — upar QR Code scan karke ₹${BATCH_PRICE_INR} pay karein.`,
+            targetApp === 'other_upi'
+              ? `UPI app did not open? Scan the QR Code above to pay ₹${BATCH_PRICE_INR}.`
+              : `${targetLabel} did not open on your phone — scan the QR Code above to pay ₹${BATCH_PRICE_INR}.`
           )
         );
       }
       upiTimerRef.current = null;
-    }, 1200);
+    }, 1250);
+  };
+
+  const handleUpiPayClick = () => {
+    launchUpiTarget('other_upi', 'UPI App');
   };
 
   const handleScreenshotChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -206,12 +248,23 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
   };
 
   const handleSubmitScreenshot = async () => {
-    if (!screenshotFile) {
+    const cleanedUtr = utrNumber.replace(/\s+/g, '').trim();
+    if (!screenshotFile && !cleanedUtr) {
       setErrorMsg(
         t(
           lang,
-          'Pehle payment screenshot select karein.',
-          'Please select your payment screenshot first.'
+          'Pehle payment screenshot select karein (ya UTR number likhein).',
+          'Please select your payment screenshot (or enter your UTR number) first.'
+        )
+      );
+      return;
+    }
+    if (cleanedUtr && (cleanedUtr.length < 6 || cleanedUtr.length > 64 || !/^[a-zA-Z0-9_\-]+$/.test(cleanedUtr))) {
+      setErrorMsg(
+        t(
+          lang,
+          'Sahi 6–64 akshar ka UTR / Transaction ID likhein (ya khali chhod kar sirf screenshot bhejein).',
+          'Enter a valid 6–64 character UTR / Transaction ID (or leave blank and send screenshot only).'
         )
       );
       return;
@@ -220,14 +273,27 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
     setUploadingShot(true);
     try {
       const formData = new FormData();
-      formData.append('screenshot', screenshotFile);
+      if (screenshotFile) {
+        formData.append('screenshot', screenshotFile);
+      }
+      if (cleanedUtr) {
+        formData.append('utr_number', cleanedUtr);
+      }
       formData.append('class_level', classLevel);
-      formData.append('upi_app', 'phonepe');
-      await apiRequest('/api/payments/upi-manual-submit', {
+      formData.append('upi_app', selectedUpiApp);
+      const res = await apiRequest<{
+        ok: boolean;
+        submission?: ManualUpiPaymentRecord;
+      }>('/api/payments/upi-manual-submit', {
         method: 'POST',
         body: formData,
       });
+      const firebaseUid = auth.currentUser?.uid || user?.firebase_uid || null;
+      if (firebaseUid && res?.submission) {
+        void syncManualUpiSubmissionToFirestore(res.submission, firebaseUid).catch(() => {});
+      }
       setScreenshotFile(null);
+      setUtrNumber('');
       setRequestedOk(true);
       onPaymentRequested();
     } catch (err: any) {
@@ -235,8 +301,8 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
         err?.message ||
           t(
             lang,
-            'Screenshot bhejne me dikkat aayi. Dobara koshish karein.',
-            'Failed to upload screenshot. Please try again.'
+            'Payment proof bhejne me dikkat aayi. Dobara koshish karein.',
+            'Failed to upload payment proof. Please try again.'
           )
       );
     } finally {
@@ -372,113 +438,124 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
           )}
         </div>
 
-        {/* Tabs: QR Scan karke FIRST by default */}
-        <div
-          className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#1E3766] bg-[#071124] p-1"
-          role="tablist"
-          aria-label="Payment method"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'qr'}
-            onClick={() => setActiveTab('qr')}
-            className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors sm:text-sm ${
-              activeTab === 'qr'
-                ? 'bg-[#D9A93E] text-[#071124]'
-                : 'text-[#C7C4B8] hover:bg-[#14284C] hover:text-white'
-            }`}
+        {/* Ek hi QR + peela Pay Button + 5 bade rang-birange UPI App buttons */}
+        <div className="space-y-3 pt-1">
+          <div
+            ref={qrContainerRef}
+            className="mx-auto flex h-[210px] w-[210px] items-center justify-center rounded-2xl border-2 border-[#D9A93E]/70 bg-white p-2 shadow-lg"
           >
-            <QrCode className="h-4 w-4 shrink-0" />
-            <span>{t(lang, 'QR Scan karke', 'Scan QR')}</span>
-          </button>
+            <DynamicUpiQr
+              upiId={UPI_ID}
+              payeeName={PAYEE_NAME}
+              amountInr={BATCH_PRICE_INR}
+              classLevel={classLevel}
+              width={420}
+            />
+          </div>
+
+          <p className="text-xs font-extrabold text-[#F6DC8C] sm:text-sm">
+            {t(
+              lang,
+              `Scan karte hi ₹${BATCH_PRICE_INR} aur ${sanitizeUpiPayeeName(PAYEE_NAME)} apne-aap bhara aayega`,
+              `Scanning auto-fills ₹${BATCH_PRICE_INR} and ${sanitizeUpiPayeeName(PAYEE_NAME)}`
+            )}
+          </p>
 
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === 'upi'}
-            onClick={() => setActiveTab('upi')}
-            className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors sm:text-sm ${
-              activeTab === 'upi'
-                ? 'bg-[#D9A93E] text-[#071124]'
-                : 'text-[#C7C4B8] hover:bg-[#14284C] hover:text-white'
-            }`}
+            onClick={handleUpiPayClick}
+            className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl border border-[#D9A93E]/70 bg-gradient-to-r from-[#D9A93E] to-[#E8BE59] px-4 py-2.5 text-sm font-extrabold text-[#071124] transition hover:brightness-105"
           >
             <Smartphone className="h-4 w-4 shrink-0" />
-            <span>UPI App</span>
-          </button>
-        </div>
-
-        {activeTab === 'qr' ? (
-          <div className="space-y-3 pt-1" role="tabpanel">
-            <div className="mx-auto flex h-[220px] w-[220px] items-center justify-center rounded-2xl border-2 border-[#D9A93E]/70 bg-white p-2 shadow-lg">
-              <DynamicUpiQr
-                upiId={UPI_ID}
-                payeeName={PAYEE_NAME}
-                amountInr={BATCH_PRICE_INR}
-                classLevel={classLevel}
-                width={440}
-              />
-            </div>
-
-            <p className="text-sm font-extrabold text-[#F6DC8C]">
+            <span>
               {t(
                 lang,
-                `Kisi bhi UPI App se Scan Karein — ₹49 khud aa jayega (${PAYEE_NAME})`,
-                `Scan with any UPI App — ₹49 auto-fills (${PAYEE_NAME})`
+                `₹${BATCH_PRICE_INR} Pay Karein (Kisi Bhi UPI App Se)`,
+                `Pay ₹${BATCH_PRICE_INR} (Any UPI App)`
               )}
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-2.5 pt-0.5" role="tabpanel">
-            <button
-              type="button"
-              onClick={handleUpiPayClick}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-[#D9A93E]/60 bg-[#5F259F] px-4 py-2.5 text-sm font-extrabold text-white transition-opacity hover:opacity-90"
-            >
-              <Smartphone className="h-4 w-4 shrink-0" />
-              <span>Pay ₹49 with PhonePe</span>
-            </button>
+            </span>
+          </button>
 
-            <button
-              type="button"
-              onClick={handleUpiPayClick}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-[#D9A93E]/60 bg-[#1A73E8] px-4 py-2.5 text-sm font-extrabold text-white transition-opacity hover:opacity-90"
-            >
-              <Smartphone className="h-4 w-4 shrink-0" />
-              <span>Pay ₹49 with Google Pay</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleUpiPayClick}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-[#D9A93E]/60 bg-[#00BAF2] px-4 py-2.5 text-sm font-extrabold text-[#051424] transition-opacity hover:opacity-90"
-            >
-              <Smartphone className="h-4 w-4 shrink-0" />
-              <span>Pay ₹49 with Paytm</span>
-            </button>
-
-            {upiNotice && (
-              <div
-                role="alert"
-                className="rounded-xl border border-amber-400/50 bg-amber-950/40 p-3 text-xs font-semibold text-amber-200"
+          <div className="flex flex-col gap-2.5 pt-1">
+            {UPI_APP_BUTTON_LIST.map((app) => (
+              <button
+                key={app.id}
+                type="button"
+                onClick={() => launchUpiTarget(app.id, app.label)}
+                className={`flex min-h-[54px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left shadow-md transition active:scale-[0.99] ${app.buttonClass}`}
               >
-                {upiNotice}
-              </div>
-            )}
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${app.badgeClass}`}
+                  >
+                    <Smartphone className="h-4 w-4 shrink-0" />
+                  </span>
+                  <div className="min-w-0">
+                    <p
+                      className={`truncate text-sm font-extrabold leading-tight ${
+                        app.id === 'google_pay'
+                          ? 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]'
+                          : ''
+                      }`}
+                    >
+                      {app.label}
+                    </p>
+                    <p
+                      className={`truncate text-[11px] font-semibold opacity-95 ${
+                        app.id === 'google_pay'
+                          ? 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]'
+                          : ''
+                      }`}
+                    >
+                      {t(lang, app.subtitleHi, app.subtitleEn)}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 rounded-lg px-2 py-0.5 font-mono-tabular text-xs font-extrabold ${app.badgeClass} ${
+                    app.id === 'google_pay'
+                      ? 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]'
+                      : ''
+                  }`}
+                >
+                  ₹{BATCH_PRICE_INR}
+                </span>
+              </button>
+            ))}
           </div>
-        )}
 
-        {/* Instant Screenshot Upload directly to Admin Pending queue */}
+          {upiNotice && (
+            <div
+              role="alert"
+              className="space-y-2 rounded-xl border border-amber-400/50 bg-amber-950/40 p-3 text-xs font-semibold leading-5 text-amber-200"
+            >
+              <p>{upiNotice}</p>
+              <button
+                type="button"
+                onClick={() =>
+                  qrContainerRef.current?.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'center',
+                  })
+                }
+                className="inline-flex min-h-[32px] items-center justify-center rounded-lg border border-[#D9A93E]/70 bg-[#14284C] px-3 py-1 text-[11px] font-extrabold text-[#F6DC8C] hover:bg-[#1E3766]"
+              >
+                {t(lang, 'Upar QR Code Dekhein', 'View QR Code Above')}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Payment Proof: Screenshot + Optional UTR straight to Admin Pending queue */}
         {!isPending && (
-          <div className="space-y-2.5 rounded-xl border border-dashed border-[#D9A93E]/55 bg-[#071124] p-3.5 text-left">
+          <div className="space-y-3 rounded-xl border border-dashed border-[#D9A93E]/55 bg-[#071124] p-3.5 text-left">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
                 <p className="text-xs font-extrabold text-[#F6DC8C]">
-                  {t(lang, 'Payment Screenshot Yahan Bhejein', 'Upload Payment Screenshot Here')}
+                  {t(lang, 'Payment ho gaya? Screenshot / UTR bhejein', 'Paid? Send Screenshot / UTR')}
                 </p>
                 <p className="text-[11px] text-[#959BB0]">
-                  {t(lang, 'Seedha Admin ko Pending me dikhega (JPG/PNG/WebP)', 'Goes straight to Admin Pending (JPG/PNG/WebP)')}
+                  {t(lang, 'Seedha Admin ko Pending me dikhega', 'Goes straight to Admin Pending')}
                 </p>
               </div>
               <label className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#D9A93E]/70 bg-[#14284C] px-3 py-1.5 text-xs font-bold text-[#F6DC8C] hover:bg-[#1E3766]">
@@ -521,21 +598,34 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
               </div>
             )}
 
-            {screenshotFile && (
-              <button
-                type="button"
-                disabled={uploadingShot}
-                onClick={() => void handleSubmitScreenshot()}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 py-2 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59] disabled:opacity-60"
-              >
-                <Send className="h-4 w-4" />
-                <span>
-                  {uploadingShot
-                    ? t(lang, 'Screenshot Bhej Rahe Hain...', 'Uploading Screenshot...')
-                    : t(lang, 'Screenshot Bhejo & Confirm Karo', 'Submit Screenshot for Approval')}
-                </span>
-              </button>
-            )}
+            <input
+              type="text"
+              maxLength={64}
+              value={utrNumber}
+              onChange={(e) => setUtrNumber(e.target.value)}
+              placeholder={t(lang, 'UTR / Transaction ID (optional)', 'UTR / Transaction ID (optional)')}
+              className="min-h-[40px] w-full rounded-lg border border-[#1E3766] bg-[#0B1830] px-3 font-mono-tabular text-xs text-[#F4F1E8] placeholder:text-[#7E87A1]"
+            />
+
+            <button
+              type="button"
+              disabled={uploadingShot || submitting}
+              onClick={() => {
+                if (screenshotFile || utrNumber.trim()) {
+                  void handleSubmitScreenshot();
+                } else {
+                  void handlePaidClick();
+                }
+              }}
+              className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 py-2.5 text-xs font-extrabold text-[#071124] hover:bg-[#E8BE59] disabled:opacity-60 sm:text-sm"
+            >
+              <Send className="h-4 w-4 shrink-0" />
+              <span>
+                {uploadingShot || submitting
+                  ? t(lang, 'Bhej Rahe Hain...', 'Sending...')
+                  : t(lang, 'Payment ho gaya, Screenshot bhejo', 'Payment Done, Send Screenshot')}
+              </span>
+            </button>
           </div>
         )}
 
@@ -554,24 +644,6 @@ export function PremiumLockModal({ open, lang, user, classLevel = '10', onClose,
         {errorMsg && (
           <div className="rounded-xl border border-rose-500/45 bg-rose-950/45 p-3 text-xs font-semibold text-rose-200">
             {errorMsg}
-          </div>
-        )}
-
-        {!isPending && !screenshotFile && (
-          <div className="border-t border-[#1E3766] pt-3">
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void handlePaidClick()}
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#D9A93E] px-4 py-2.5 text-xs font-extrabold text-[#071124] transition-colors hover:bg-[#E8BE59] disabled:opacity-60"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              <span>
-                {submitting
-                  ? t(lang, 'Request Bhej Rahe Hain...', 'Sending Request...')
-                  : t(lang, 'Maine Payment Kar Diya Hai', 'I Have Completed Payment')}
-              </span>
-            </button>
           </div>
         )}
       </div>

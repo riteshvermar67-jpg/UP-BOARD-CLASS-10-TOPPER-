@@ -2,12 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_PAYEE_NAME,
   DynamicUpiQr,
+  UPI_APP_BUTTON_LIST,
+  buildUpiAppDeepLink,
+  buildUpiPaymentUri,
+  sanitizeUpiPayeeName,
+  type UpiAppTarget,
 } from './DynamicUpiQr.tsx';
 import { buildWhatsAppRedirectHref } from '../lib/ownerContact.ts';
 import {
   AlertCircle,
   Calendar,
-  Check,
   CheckCircle2,
   Clock,
   Crown,
@@ -75,51 +79,14 @@ function formatPaymentMethodLabel(id: string): string {
       return 'BHIM UPI';
     case 'navi':
       return 'Navi UPI';
+    case 'other_upi':
+      return 'UPI App (PhonePe / GPay / Paytm / BHIM)';
     default:
-      return 'PhonePe / UPI';
+      return 'UPI App';
   }
 }
 
-const OWNER_UPI_TXN_NOTE = 'UP Board Class 10 Topper Batch';
-
-type UpiAppId = 'phonepe' | 'google_pay' | 'paytm' | 'navi' | 'bhim';
-
-const UPI_APP_BUTTONS: { id: UpiAppId; label: string }[] = [
-  { id: 'phonepe', label: 'PhonePe' },
-  { id: 'google_pay', label: 'Google Pay' },
-  { id: 'paytm', label: 'Paytm' },
-  { id: 'navi', label: 'Navi' },
-  { id: 'bhim', label: 'BHIM / Other UPI App' },
-];
-
-function buildUpiQuery(upiId: string, payeeName: string, amountInr: number): string {
-  const cleanUpi = (upiId || '').trim();
-  if (!cleanUpi) return '';
-  const cleanPayee = (payeeName || DEFAULT_PAYEE_NAME).trim() || DEFAULT_PAYEE_NAME;
-  const pa = encodeURIComponent(cleanUpi).replace(/%40/g, '@');
-  const pn = encodeURIComponent(cleanPayee);
-  const am = Number(amountInr || 49).toFixed(2);
-  const tn = encodeURIComponent(OWNER_UPI_TXN_NOTE);
-  return `pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
-}
-
-function buildUpiDeepLink(appId: UpiAppId, upiId: string, payeeName: string, amountInr: number): string {
-  const query = buildUpiQuery(upiId, payeeName, amountInr);
-  if (!query) return '';
-  switch (appId) {
-    case 'phonepe':
-      return `phonepe://pay?${query}`;
-    case 'google_pay':
-      return `tez://upi/pay?${query}`;
-    case 'paytm':
-      return `paytmmp://pay?${query}`;
-    case 'navi':
-      return `navi://pay?${query}`;
-    case 'bhim':
-    default:
-      return `upi://pay?${query}`;
-  }
-}
+type UpiAppId = 'phonepe' | 'google_pay' | 'paytm' | 'navi' | 'bhim' | 'other_upi';
 
 export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth }: Props) {
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
@@ -131,7 +98,7 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
     type: 'info' | 'warning';
     text: string;
   } | null>(null);
-  const [selectedUpiApp, setSelectedUpiApp] = useState<UpiAppId>('phonepe');
+  const [selectedUpiApp, setSelectedUpiApp] = useState<UpiAppId>('other_upi');
   const upiCleanupRef = useRef<(() => void) | null>(null);
   const [downloadingQr, setDownloadingQr] = useState(false);
   const [utrNumber, setUtrNumber] = useState('');
@@ -313,19 +280,37 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
     }
   };
 
-  const handleLaunchUpiApp = (appId: UpiAppId, appLabel: string) => {
-    setSelectedUpiApp(appId);
+  const launchUpiWithFallback = (targetApp: UpiAppTarget, targetLabel: string) => {
+    setSelectedUpiApp(targetApp);
     if (upiCleanupRef.current) {
       upiCleanupRef.current();
       upiCleanupRef.current = null;
     }
 
-    const primaryUrl = buildUpiDeepLink(appId, configuredUpiId, configuredPayeeName, priceInr);
-    const genericUrl = buildUpiDeepLink('bhim', configuredUpiId, configuredPayeeName, priceInr);
-    if (!primaryUrl) {
+    const deepLinkUrl =
+      targetApp === 'other_upi'
+        ? buildUpiPaymentUri({
+            upiId: configuredUpiId,
+            payeeName: configuredPayeeName,
+            amountInr: priceInr,
+            classLevel: '10',
+          })
+        : buildUpiAppDeepLink({
+            app: targetApp,
+            upiId: configuredUpiId,
+            payeeName: configuredPayeeName,
+            amountInr: priceInr,
+            classLevel: '10',
+          });
+
+    if (!deepLinkUrl) {
       setUpiLaunchFeedback({
         type: 'warning',
-        text: t(lang, 'UPI जानकारी लोड हो रही है, कृपया कुछ सेकंड बाद पुनः प्रयास करें।', 'UPI details are still loading. Please try again in a moment.'),
+        text: t(
+          lang,
+          'Payment details load ho rahi hain, 2 second ruk kar dobara dabao ya upar QR Code scan karo.',
+          'Payment details are still loading. Please try again in 2 seconds or scan the QR Code above.'
+        ),
       });
       return;
     }
@@ -334,20 +319,19 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
       type: 'info',
       text: t(
         lang,
-        `${appLabel} खोल रहे हैं (₹${priceInr})...`,
-        `Opening ${appLabel} (₹${priceInr})...`
+        targetApp === 'other_upi'
+          ? `Phone ke sabhi UPI Apps ki list khul rahi hai (₹${priceInr} + ${sanitizeUpiPayeeName(configuredPayeeName)})...`
+          : `${targetLabel} khul raha hai — ₹${priceInr} apne-aap bhara aayega...`,
+        targetApp === 'other_upi'
+          ? `Opening your phone's UPI apps list (₹${priceInr} + ${sanitizeUpiPayeeName(configuredPayeeName)})...`
+          : `Opening ${targetLabel} — ₹${priceInr} will be auto-filled...`
       ),
     });
 
     let appOpened = false;
-    let fallbackTimer: number | null = null;
     let warningTimer: number | null = null;
 
     const cleanup = () => {
-      if (fallbackTimer !== null) {
-        window.clearTimeout(fallbackTimer);
-        fallbackTimer = null;
-      }
       if (warningTimer !== null) {
         window.clearTimeout(warningTimer);
         warningTimer = null;
@@ -371,15 +355,7 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
     window.addEventListener('blur', onLeave);
     upiCleanupRef.current = cleanup;
 
-    triggerDeepLinkUrl(primaryUrl);
-
-    if (appId !== 'bhim') {
-      fallbackTimer = window.setTimeout(() => {
-        if (appOpened || document.visibilityState === 'hidden') return;
-        // Fallback to generic UPI chooser so any installed UPI app can open
-        triggerDeepLinkUrl(genericUrl);
-      }, 900);
-    }
+    triggerDeepLinkUrl(deepLinkUrl);
 
     warningTimer = window.setTimeout(() => {
       cleanup();
@@ -389,11 +365,19 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
         type: 'warning',
         text: t(
           lang,
-          'UPI App nahi khula? QR Code scan karke payment karein',
-          'UPI app did not open? Scan the QR Code to pay.'
+          targetApp === 'other_upi'
+            ? `UPI App nahi khula? Upar wala QR Code scan karke ₹${priceInr} pay karein.`
+            : `${targetLabel} aapke phone me nahi khula — upar wala QR Code scan karke ₹${priceInr} pay karein.`,
+          targetApp === 'other_upi'
+            ? `UPI app did not open? Scan the QR Code above to pay ₹${priceInr}.`
+            : `${targetLabel} did not open on your phone — scan the QR Code above to pay ₹${priceInr}.`
         ),
       });
-    }, appId !== 'bhim' ? 2200 : 1400);
+    }, 1250);
+  };
+
+  const handleLaunchUniversalUpi = () => {
+    launchUpiWithFallback('other_upi', 'UPI App');
   };
 
   const handleOpenManualQrPayment = () => {
@@ -971,39 +955,99 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
                   </button>
                 </div>
 
-                {/* 2. Kisi bhi UPI App se Pay Karo + 5 buttons */}
-                <div className="space-y-2.5 rounded-xl border border-[#1E3766] bg-[#0B1830] p-4">
-                  <p className="text-sm font-bold text-[#F4F1E8]">
-                    {t(lang, 'किसी भी UPI ऐप से भुगतान करें:', 'Pay with any UPI App:')}
+                {/* 2. Upar peela Pay Button + neeche 5 alag-alag bade rang-birange UPI App buttons */}
+                <div className="space-y-3 rounded-xl border border-[#1E3766] bg-[#0B1830] p-4">
+                  <button
+                    type="button"
+                    onClick={handleLaunchUniversalUpi}
+                    className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl border border-[#D9A93E]/70 bg-gradient-to-r from-[#D9A93E] to-[#E8BE59] px-5 py-3 text-sm font-extrabold text-[#071124] transition hover:brightness-105"
+                  >
+                    <Smartphone className="h-4 w-4 shrink-0" />
+                    <span>
+                      {t(
+                        lang,
+                        `₹${priceInr} Pay Karein (Kisi Bhi UPI App Se)`,
+                        `Pay ₹${priceInr} (Any UPI App)`
+                      )}
+                    </span>
+                  </button>
+
+                  <p className="text-center text-xs font-bold text-[#F6DC8C]">
+                    {t(
+                      lang,
+                      'Apna UPI App chunein (₹49 apne-aap bhara hua aayega):',
+                      'Choose your UPI app (₹49 auto-fills):'
+                    )}
                   </p>
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                    {UPI_APP_BUTTONS.map((app) => (
+
+                  <div className="flex flex-col gap-3">
+                    {UPI_APP_BUTTON_LIST.map((app) => (
                       <button
                         key={app.id}
                         type="button"
-                        onClick={() => handleLaunchUpiApp(app.id, app.label)}
-                        className={`inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
-                          selectedUpiApp === app.id
-                            ? 'border-[#D9A93E] bg-[#14284C] text-[#F6DC8C]'
-                            : 'border-[#254073] bg-[#071124] text-[#F4F1E8] hover:border-[#D9A93E]/60 hover:bg-[#14284C]'
-                        }`}
+                        onClick={() => launchUpiWithFallback(app.id, app.label)}
+                        className={`flex min-h-[58px] w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left shadow-md transition active:scale-[0.99] ${app.buttonClass}`}
                       >
-                        <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#E8BE59]" />
-                        <span className="truncate">{app.label}</span>
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${app.badgeClass}`}
+                          >
+                            <Smartphone className="h-4 w-4 shrink-0" />
+                          </span>
+                          <div className="min-w-0">
+                            <p
+                              className={`truncate text-base font-extrabold leading-tight ${
+                                app.id === 'google_pay'
+                                  ? 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]'
+                                  : ''
+                              }`}
+                            >
+                              {app.label}
+                            </p>
+                            <p
+                              className={`truncate text-[11px] font-semibold opacity-95 ${
+                                app.id === 'google_pay'
+                                  ? 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]'
+                                  : ''
+                              }`}
+                            >
+                              {t(lang, app.subtitleHi, app.subtitleEn)}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-lg px-2.5 py-1 font-mono-tabular text-xs font-extrabold ${app.badgeClass} ${
+                            app.id === 'google_pay'
+                              ? 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]'
+                              : ''
+                          }`}
+                        >
+                          ₹{priceInr}
+                        </span>
                       </button>
                     ))}
                   </div>
+
                   {upiLaunchFeedback && (
-                    <p
+                    <div
                       role={upiLaunchFeedback.type === 'warning' ? 'alert' : 'status'}
-                      className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+                      className={`space-y-2 rounded-lg border px-3 py-2.5 text-xs font-semibold leading-5 ${
                         upiLaunchFeedback.type === 'warning'
                           ? 'border-amber-400/50 bg-amber-950/45 text-amber-200'
                           : 'border-[#D9A93E]/40 bg-[#14284C]/80 text-[#F6DC8C]'
                       }`}
                     >
-                      {upiLaunchFeedback.text}
-                    </p>
+                      <p>{upiLaunchFeedback.text}</p>
+                      {upiLaunchFeedback.type === 'warning' && (
+                        <button
+                          type="button"
+                          onClick={handleOpenManualQrPayment}
+                          className="inline-flex min-h-[34px] items-center justify-center rounded-lg border border-[#D9A93E]/70 bg-[#14284C] px-3 py-1 text-[11px] font-extrabold text-[#F6DC8C] hover:bg-[#1E3766]"
+                        >
+                          {t(lang, 'Upar QR Code Dekhein', 'View QR Code Above')}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -1012,8 +1056,8 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
                   <p className="font-bold leading-6 text-[#F6DC8C]">
                     {t(
                       lang,
-                      `1. QR स्कैन करें या UPI ऐप चुनें, 2. ₹${priceInr} भेजें, 3. स्क्रीनशॉट यहाँ अपलोड करें`,
-                      `1. Scan QR or choose a UPI app, 2. Send ₹${priceInr}, 3. Upload payment screenshot here`
+                      `1. QR Code scan karein ya neeche apna UPI App button dabayein, 2. PhonePe, GPay, Paytm, Navi ya kisi bhi UPI app me ₹${priceInr} bhejein, 3. Neeche Screenshot / UTR bhejein`,
+                      `1. Scan the QR Code or tap your UPI app button below, 2. Send ₹${priceInr} in PhonePe, GPay, Paytm, Navi, or any UPI app, 3. Send Screenshot / UTR below`
                     )}
                   </p>
                 </div>
@@ -1158,7 +1202,7 @@ export function SubscriptionView({ lang, user, config, onUserUpdated, onOpenAuth
                         <span>
                           {submittingUtr
                             ? t(lang, 'भेजा जा रहा है...', 'Submitting...')
-                            : t(lang, 'मैंने भुगतान कर दिया (जाँच के लिए भेजें)', 'Submit for Verification')}
+                            : t(lang, 'Payment ho gaya, Screenshot bhejo', 'Payment Done, Send Screenshot')}
                         </span>
                       </button>
                     ) : (
